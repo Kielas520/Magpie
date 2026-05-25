@@ -1,0 +1,8 @@
+[submodule "src/camera_driver_pkg/OrbbecSDK_ROS2"]
+	path = src/camera_driver_pkg/OrbbecSDK_ROS2
+	url = https://github.com/happydrones/OrbbecSDK_ROS2.git
+	branch = v2-main
+[submodule "src/pytracking-fix"]
+	path = src/pytracking-fix
+	url = git@gitee.com:synapath/pytracking-fix.git
+	branch = master

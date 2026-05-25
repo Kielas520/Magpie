@@ -1,0 +1,5 @@
+string command        # 发送给 VLM 的文本指令
+---
+bool success          # 是否处理成功
+string result_json    # LLM 返回的 JSON 结果字符串
+string message        # 附加信息（如错误描述）

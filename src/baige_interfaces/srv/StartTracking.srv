@@ -1,0 +1,8 @@
+# 单次调用可传入 1 个或多个对象；本次调用会先关闭上一次的全部追踪器，再创建本次的
+sensor_msgs/Image frame
+string[] object_names
+float32[] bboxes
+---
+bool success
+string[] session_ids
+string message

@@ -1,0 +1,18 @@
+# Goal definition
+# Target pose for the robot end-effector
+geometry_msgs/PoseStamped target_pose
+---
+# Result definition
+# Whether the action completed successfully
+bool success
+# Error message if the action failed
+string error_message
+---
+# Feedback definition
+# Current pose of the arm
+geometry_msgs/PoseStamped current_pose
+# Completion percentage (0.0 to 1.0)
+float64 progress
+# Remaining time in seconds
+float64 time_remaining
+

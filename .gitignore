@@ -1,0 +1,10 @@
+/build
+/install
+/log
+/Log
+/.vscode/*
+*.log
+
+# Python cache
+__pycache__/
+*.pyc

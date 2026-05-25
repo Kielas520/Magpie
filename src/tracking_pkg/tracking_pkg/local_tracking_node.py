@@ -1,0 +1,192 @@
+import uuid
+
+import cv2
+import rclpy
+from rclpy.node import Node
+from sensor_msgs.msg import Image
+from cv_bridge import CvBridge
+
+from baige_interfaces.srv import StartTracking, StopTracking
+from baige_interfaces.msg import TrackingResult
+
+
+class TrackingNode(Node):
+    def __init__(self):
+        super().__init__('tracking_node')
+
+        self.declare_parameter('update_rate', 30.0)
+        update_rate = self.get_parameter('update_rate').value
+
+        self.bridge = CvBridge()
+        self.latest_frame = None
+        # 支持多对象：session_id -> {'tracker': cv2.Tracker, 'object_name': str}
+        self._sessions = {}
+
+        # Subscriber: camera image
+        self.image_sub = self.create_subscription(
+            Image,
+            '/camera/color/image_raw',
+            self._image_callback,
+            1
+        )
+
+        # Services
+        self.start_srv = self.create_service(
+            StartTracking, '/tracking/start', self._start_callback
+        )
+        self.stop_srv = self.create_service(
+            StopTracking, '/tracking/stop', self._stop_callback
+        )
+
+        # Publishers
+        self.result_pub = self.create_publisher(TrackingResult, '/tracking/result', 10)
+        self.debug_image_pub = self.create_publisher(Image, '/tracking/debug_image', 1)
+
+        # Timer for tracking updates
+        period = 1.0 / update_rate
+        self.timer = self.create_timer(period, self._timer_callback)
+
+        self.get_logger().info(f'TrackingNode started (local CSRT), rate={update_rate}Hz')
+
+    def _image_callback(self, msg):
+        self.latest_frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
+
+    def _start_callback(self, request, response):
+        # 每次新调用先关闭上一次的全部追踪器，再为本批对象创建新追踪器
+        self._sessions.clear()
+
+        try:
+            frame = self.bridge.imgmsg_to_cv2(request.frame, desired_encoding='bgr8')
+        except Exception as e:
+            response.success = False
+            response.session_ids = []
+            response.message = f'Failed to decode frame: {e}'
+            return response
+
+        names = list(request.object_names) if request.object_names else []
+        bboxes_raw = list(request.bboxes) if request.bboxes else []
+        n = len(names)
+        if n == 0 or len(bboxes_raw) != 4 * n:
+            response.success = False
+            response.session_ids = []
+            response.message = (
+                f'object_names length ({n}) and bboxes length ({len(bboxes_raw)}) '
+                f'must satisfy bboxes.length == 4 * object_names.length'
+            )
+            return response
+
+        session_ids_out = []
+        for i in range(n):
+            obj_name = names[i]
+            bbox_raw = bboxes_raw[4 * i : 4 * i + 4]
+            bbox_pixel = tuple(int(v) for v in bbox_raw)
+            try:
+                tracker = cv2.TrackerCSRT.create()
+                tracker.init(frame, bbox_pixel)
+                session_id = uuid.uuid4().hex[:8]
+                self._sessions[session_id] = {
+                    'tracker': tracker,
+                    'object_name': obj_name,
+                }
+                session_ids_out.append(session_id)
+            except Exception as e:
+                self.get_logger().error(f'Failed to init tracker for {obj_name}: {e}')
+                # 已创建的保留，本对象失败
+                response.success = False
+                response.session_ids = list(session_ids_out)
+                response.message = f'Partial failure at object {i} ({obj_name}): {e}'
+                return response
+
+        self.get_logger().info(
+            f'StartTracking: {n} object(s), session_ids={session_ids_out}'
+        )
+        response.success = True
+        response.session_ids = session_ids_out
+        response.message = 'Tracking started'
+        return response
+
+    def _stop_callback(self, request, response):
+        if not self._sessions:
+            response.success = True
+            response.message = 'No active tracking session (already stopped)'
+            return response
+
+        sid = (request.session_id or '').strip()
+        if sid and sid in self._sessions:
+            del self._sessions[sid]
+            response.success = True
+            response.message = f'Tracking stopped: session={sid}'
+            self.get_logger().info(response.message)
+        elif sid:
+            response.success = True
+            response.message = f'Session {sid} not found, no-op'
+        else:
+            self._sessions.clear()
+            response.success = True
+            response.message = 'All tracking sessions stopped'
+            self.get_logger().info(response.message)
+        return response
+
+    def _timer_callback(self):
+        if not self._sessions or self.latest_frame is None:
+            return
+
+        debug_frame = self.latest_frame.copy()
+        stamp = self.get_clock().now().to_msg()
+
+        for idx, (session_id, data) in enumerate(list(self._sessions.items())):
+            tracker = data['tracker']
+            object_name = data['object_name']
+            try:
+                success, bbox = tracker.update(self.latest_frame)
+            except Exception as e:
+                self.get_logger().error(f'Tracker update error [{session_id}]: {e}')
+                success, bbox = False, None
+
+            msg = TrackingResult()
+            msg.header.stamp = stamp
+            msg.session_id = session_id
+            msg.object_name = object_name
+            msg.tracking_success = success
+
+            if success and bbox is not None:
+                x, y, w, h = [int(v) for v in bbox]
+                msg.bbox.center.position.x = float(x + w / 2.0)
+                msg.bbox.center.position.y = float(y + h / 2.0)
+                msg.bbox.center.theta = 0.0
+                msg.bbox.size_x = float(w)
+                msg.bbox.size_y = float(h)
+                cv2.rectangle(debug_frame, (x, y), (x + w, y + h), (0, 255, 0), 2)
+                label = object_name if object_name else 'tracking'
+                cv2.putText(debug_frame, label, (x, y - 8),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+            else:
+                msg.bbox.center.position.x = 0.0
+                msg.bbox.center.position.y = 0.0
+                msg.bbox.center.theta = 0.0
+                msg.bbox.size_x = 0.0
+                msg.bbox.size_y = 0.0
+                cv2.putText(debug_frame, f'{object_name}:lost', (10, 30 + idx * 22),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
+
+            self.result_pub.publish(msg)
+
+        debug_msg = self.bridge.cv2_to_imgmsg(debug_frame, encoding='bgr8')
+        debug_msg.header.stamp = stamp
+        self.debug_image_pub.publish(debug_msg)
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = TrackingNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
