@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""
+kalman_predictor_node — 结合前馈预测与动态参数热更新的卡尔曼滤波节点。
+
+输入: /object_pose/target     (ObjectPoseArray, 包含低通滤波的原始视觉位姿)
+输出: /object_pose/predicted  (ObjectPoseArray, 状态机拦截/前馈延时补偿后的未来位姿)
+"""
+
+import numpy as np
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import QoSProfile, HistoryPolicy, ReliabilityPolicy
+from rcl_interfaces.msg import SetParametersResult
+from rclpy.parameter import Parameter
+
+from baige_interfaces.msg import ObjectPoseArray, ObjectPose
+from kalman_predictor.kalman3D import Kalman3D
+
+
+class KalmanPredictorNode(Node):
+
+    def __init__(self):
+        super().__init__("kalman_predictor_node")
+
+        # ── 1. 声明参数（建立与 YAML 的映射通道） ───────────────────────────────
+        self.declare_parameter("predict_mode", "hybrid")         # 预测档位
+        self.declare_parameter("manual_predict_time", 0.1)       # 手动延时补偿量
+        self.declare_parameter("lost_timeout_sec", 0.5)          # 彻底丢失的判定阈值
+        self.declare_parameter("publish_rate", 30.0)             # 输出频率
+        self.declare_parameter("q_pos", 1e-3)                    # 位置过程噪声
+        self.declare_parameter("q_vel", 0.1)                     # 速度过程噪声
+        self.declare_parameter("r_xyz", 5e-3)                    # 观测噪声
+        self.declare_parameter("max_jump_dist", 0.15)            # 跳变阻断阈值 (m)
+
+        # 缓存当前参数值
+        self._predict_mode = self.get_parameter("predict_mode").value
+        self._manual_time = self.get_parameter("manual_predict_time").value
+        self._lost_timeout = self.get_parameter("lost_timeout_sec").value
+        self._publish_rate = self.get_parameter("publish_rate").value
+        self._q_pos = self.get_parameter("q_pos").value
+        self._q_vel = self.get_parameter("q_vel").value
+        self._r_xyz = self.get_parameter("r_xyz").value
+        self._max_jump = self.get_parameter("max_jump_dist").value
+
+        # ── 2. 注册动态调参回调（支持运行时 rqt_reconfigure 热更新） ───────────────
+        self.add_on_set_parameters_callback(self._param_callback)
+
+        # ── 3. 核心状态存储区（严格分离时间戳） ──────────────────────────────────
+        self._trackers: dict[str, Kalman3D] = {}
+        # Watchdog: 仅在收到真实视觉数据时更新，用于判定超时消亡
+        self._last_obs_time: dict[str, float] = {}       
+        # Physics dt: 每次物理推演(真实收到或盲推)都会更新，用于计算 Kalman 步长
+        self._last_predict_time: dict[str, float] = {}   
+        
+        self._last_pose: dict[str, ObjectPose] = {}
+        self._observed: set = set() # 本周期内收到真实观测的目标集合
+
+        # ── 4. 通信拓扑构建 ──────────────────────────────────────────────────
+        qos = QoSProfile(
+            reliability=ReliabilityPolicy.RELIABLE,
+            history=HistoryPolicy.KEEP_LAST,
+            depth=10
+        )
+
+        self.create_subscription(
+            ObjectPoseArray, "/object_pose/target",
+            self._on_target, qos,
+        )
+        self._pub = self.create_publisher(
+            ObjectPoseArray, "/object_pose/predicted", qos,
+        )
+        self._timer = self.create_timer(1.0 / self._publish_rate, self._timer_cb)
+
+        self.get_logger().info(
+            f"Kalman Predictor Node initialized with settings from YAML.\n"
+            f"Mode: {self._predict_mode} | Manual Time: {self._manual_time}s | Rate: {self._publish_rate}Hz"
+        )
+
+    def _param_callback(self, params: list[Parameter]):
+        """处理外部动态参数变更，实时广播至所有存活的卡尔曼状态机中"""
+        for p in params:
+            if p.name == "predict_mode":
+                self._predict_mode = p.value
+                for kf in self._trackers.values():
+                    kf.set_predict_mode(mode=self._predict_mode)
+                self.get_logger().info(f"Parameter switch: predict_mode -> {self._predict_mode}")
+
+            elif p.name == "manual_predict_time":
+                self._manual_time = p.value
+                for kf in self._trackers.values():
+                    kf.set_predict_mode(mode=self._predict_mode, manual_time=self._manual_time)
+                self.get_logger().info(f"Parameter switch: manual_predict_time -> {self._manual_time}s")
+
+            elif p.name == "lost_timeout_sec":
+                self._lost_timeout = p.value
+            
+            elif p.name == "publish_rate":
+                self._publish_rate = p.value
+                self._timer.cancel()
+                self._timer = self.create_timer(1.0 / self._publish_rate, self._timer_cb)
+                self.get_logger().info(f"Timer rescheduled: publish_rate -> {self._publish_rate}Hz")
+
+            elif p.name == "q_pos":
+                self._q_pos = p.value
+            elif p.name == "q_vel":
+                self._q_vel = p.value
+            elif p.name == "r_xyz":
+                self._r_xyz = p.value
+            elif p.name == "max_jump_dist":
+                self._max_jump = p.value
+
+        return SetParametersResult(successful=True)
+
+    def _on_target(self, msg: ObjectPoseArray):
+        """订阅回调：处理真实观测帧，推进物理模型并实施滤波校准"""
+        now = self.get_clock().now().nanoseconds * 1e-9
+
+        for obj in msg.objects:
+            name = obj.item
+            z = np.array([obj.pose.position.x,
+                          obj.pose.position.y,
+                          obj.pose.position.z], dtype=np.float64)
+
+            if name not in self._trackers:
+                # ── 新目标: 初始化 ──
+                self._init_new_tracker(name, z)
+            else:
+                kf = self._trackers[name]
+                # ── 异常保护：计算观测点与平滑点(x[0:3])的欧氏距离 ──
+                dist = np.linalg.norm(z - kf.x[0:3])
+                
+                if dist > self._max_jump:
+                    self.get_logger().warn(
+                        f"跳变阻断: [{name}] 瞬移了 {dist:.3f}m (阈值 {self._max_jump}m)! "
+                        f"强制重置该目标状态机..."
+                    )
+                    # 销毁旧实例并原地重建，状态机自动跌回 DETECTING(预热期)
+                    self._init_new_tracker(name, z)
+                else:
+                    # ── 正常追踪: 先推演逝去的时间，再用观测点修正 ──
+                    dt = now - self._last_predict_time.get(name, now)
+                    if dt > 0.0:
+                        kf.predict(dt, pos_noise=self._q_pos, vel_noise=self._q_vel)
+                    kf.update(z, meas_noise=self._r_xyz)
+
+            # ── 统一更新状态字典 ──
+            # 只要进了这个回调，就说明在本周期收到了真实的视觉数据
+            self._last_predict_time[name] = now   # 刷新推演时间戳
+            self._last_obs_time[name] = now       # 刷新存活(看门狗)时间戳
+            self._last_pose[name] = obj           # 缓存用于透传的朝向信息
+            self._observed.add(name)
+
+    def _init_new_tracker(self, name: str, z: np.ndarray):
+        """辅助方法：初始化或重启目标追踪器"""
+        self._trackers[name] = Kalman3D(
+            init_x=z[0], init_y=z[1], init_z=z[2],
+            predict_mode=self._predict_mode,
+            manual_predict_time=self._manual_time
+        )
+
+    def _timer_cb(self):
+        """定时器回调：处理超时剔除、短暂丢失时的匀速盲推，并向下游发布最终前馈位姿"""
+        now = self.get_clock().now().nanoseconds * 1e-9
+
+        arr = ObjectPoseArray()
+        arr.header.stamp = self.get_clock().now().to_msg()
+        arr.header.frame_id = "base_link"
+
+        to_remove = []
+
+        for name, kf in list(self._trackers.items()):
+            
+            # ── 1. 生命周期看门狗 (严格使用真实的最后观测时间) ─────────────────
+            time_since_obs = now - self._last_obs_time.get(name, now)
+            if time_since_obs > self._lost_timeout:
+                to_remove.append(name)
+                continue
+
+            # ── 2. 盲推处理 (触发 TMP_LOST 状态，无真实观测但未彻底超时) ───────
+            if name not in self._observed:
+                # 使用上一次物理推演的时间计算 dt
+                dt_predict = now - self._last_predict_time.get(name, now)
+                if dt_predict > 0.0:
+                    kf.predict(dt_predict, pos_noise=self._q_pos, vel_noise=self._q_vel)
+                    # 关键分离点：盲推只更新推演时间，绝不触碰看门狗观测时间！
+                    self._last_predict_time[name] = now  
+
+            # ── 3. 提取前馈位姿 ──────────────────────────────────────────
+            # (底层 Kalman3D 会拦截 DETECTING 状态的预测请求，吐出纯平滑值)
+            future_pos = kf.get_future_pose()
+
+            # ── 4. 装配 ROS 2 总线消息 ───────────────────────────────────
+            obj_pose = ObjectPose()
+            obj_pose.header = arr.header
+            obj_pose.header.frame_id = "base_link"
+            obj_pose.item = name
+            
+            obj_pose.pose.position.x = float(future_pos[0])
+            obj_pose.pose.position.y = float(future_pos[1])
+            obj_pose.pose.position.z = float(future_pos[2])
+            
+            # 朝向(Orientation)不参与卡尔曼动态预测，继续维持原样透传
+            last = self._last_pose.get(name)
+            if last is not None:
+                obj_pose.pose.orientation = last.pose.orientation
+            else:
+                obj_pose.pose.orientation.x = 0.0
+                obj_pose.pose.orientation.y = 0.0
+                obj_pose.pose.orientation.z = 0.0
+                obj_pose.pose.orientation.w = 1.0
+                
+            arr.objects.append(obj_pose)
+
+        # ── 5. 统一清理消亡目标 ─────────────────────────────────────────
+        for name in to_remove:
+            del self._trackers[name]
+            self._last_predict_time.pop(name, None)
+            self._last_obs_time.pop(name, None)
+            self._last_pose.pop(name, None)
+
+        if arr.objects:
+            self._pub.publish(arr)
+
+        self._observed.clear()
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = KalmanPredictorNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()
