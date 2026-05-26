@@ -297,19 +297,7 @@ def execute_move_to(*, node, object_name: str) -> bool:
     while time.monotonic() < deadline:
         latest_pose = _get_object_pose_in_base(node=node, object_name=object_name)
         if latest_pose is not None:
-            if last_valid_pose is None:
-                last_valid_pose = latest_pose
-            else:
-                jump = _distance_xyz(
-                    latest_pose.pose.position,
-                    last_valid_pose.pose.position,
-                )
-                if jump <= float(node.move_to_pose_jump_reject):
-                    last_valid_pose = latest_pose
-                else:
-                    node.get_logger().warn(
-                        f"Reject unstable pose jump for '{object_name}': {jump:.3f} m"
-                    )
+            last_valid_pose = latest_pose
 
         if last_valid_pose is None:
             time.sleep(float(node.move_to_poll_sec))
@@ -426,35 +414,18 @@ def execute_move_to_new(*, node, object_name: str) -> bool:
 
     while time.monotonic() < deadline:
         latest_pose = _get_object_pose_in_base(node=node, object_name=object_name)
-        #物体位姿跳变过滤处理
         if latest_pose is not None:
-            if last_valid_pose is None:
-                last_valid_pose = latest_pose
-            else:
-                jump = _distance_xyz(
-                    latest_pose.pose.position,
-                    last_valid_pose.pose.position,
-                )
-                if jump <= float(node.move_to_pose_jump_reject):
-                    last_valid_pose = latest_pose
-                else:
-                    node.get_logger().warn(
-                        f"Reject unstable pose jump for '{object_name}': {jump:.3f} m"
-                    )
+            last_valid_pose = latest_pose
 
-        #物体位姿不可用，等待下一轮
         if last_valid_pose is None:
             time.sleep(float(node.move_to_poll_sec))
             continue
 
-        #获取当前末端位姿
         ee_pose = _get_current_ee_pose_in_base(node=node)
-        #末端位姿不可用，取消旧goal并返回false
         if ee_pose is None:
             if active_motion is not None:
                 _cancel_active_goal(node=node, active_motion=active_motion)
             return False
-        #远近场判断
         obj_x = float(last_valid_pose.pose.position.x)
         obj_y = float(last_valid_pose.pose.position.y)
         obj_z = float(last_valid_pose.pose.position.z)
@@ -464,10 +435,8 @@ def execute_move_to_new(*, node, object_name: str) -> bool:
         xy_dist = _distance_xy_xyz_vals(ee_x, ee_y, obj_x, obj_y)
         near_z = ee_z <= (obj_z + float(node.move_to_lock_z_margin))
 
-        #近场判断
         if xy_dist < float(node.move_to_lock_xy_thresh) or near_z:
             locked_pose = last_valid_pose
-            #锁定物体位姿
             node._locked_object_poses[object_name] = locked_pose
             #记录锁定物体位姿
             node.get_logger().info(

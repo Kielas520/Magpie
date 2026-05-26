@@ -37,13 +37,15 @@ class GripperController:
 class ObjectPoseManager:
     """管理物体位姿缓存，提供查询接口"""
     
-    def __init__(self, node: Node, pose_timeout_sec: float = 2.0):
+    def __init__(self, node: Node, pose_timeout_sec: float = 2.0,
+                 topic_name: str = '/object_pose/target'):
         """
         初始化ObjectPoseManager
         
         Args:
             node: ROS 2节点实例
             pose_timeout_sec: 位姿超时时间（秒），超过此时间的位姿将被视为过期
+            topic_name: 订阅的位姿话题名称
         """
         self.node = node
         self.pose_timeout = Duration(seconds=pose_timeout_sec)
@@ -54,13 +56,13 @@ class ObjectPoseManager:
         # 订阅位姿topic
         self.pose_sub = node.create_subscription(
             ObjectPoseArray,
-            '/object_pose/target',
+            topic_name,
             self._pose_callback,
             10
         )
         
         node.get_logger().info(
-            f"ObjectPoseManager initialized (timeout: {pose_timeout_sec}s)"
+            f"ObjectPoseManager initialized (topic: {topic_name}, timeout: {pose_timeout_sec}s)"
         )
     
     def _pose_callback(self, msg: ObjectPoseArray):
