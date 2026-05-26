@@ -296,8 +296,24 @@ def execute_move_to(*, node, object_name: str) -> bool:
 
     while time.monotonic() < deadline:
         latest_pose = _get_object_pose_in_base(node=node, object_name=object_name)
-        if latest_pose is not None:
-            last_valid_pose = latest_pose
+        if node.use_predicted_pose:
+            if latest_pose is not None:
+                last_valid_pose = latest_pose
+        else:
+            if latest_pose is not None:
+                if last_valid_pose is None:
+                    last_valid_pose = latest_pose
+                else:
+                    jump = _distance_xyz(
+                        latest_pose.pose.position,
+                        last_valid_pose.pose.position,
+                    )
+                    if jump <= float(node.move_to_pose_jump_reject):
+                        last_valid_pose = latest_pose
+                    else:
+                        node.get_logger().warn(
+                            f"Reject unstable pose jump for '{object_name}': {jump:.3f} m"
+                        )
 
         if last_valid_pose is None:
             time.sleep(float(node.move_to_poll_sec))
@@ -414,8 +430,24 @@ def execute_move_to_new(*, node, object_name: str) -> bool:
 
     while time.monotonic() < deadline:
         latest_pose = _get_object_pose_in_base(node=node, object_name=object_name)
-        if latest_pose is not None:
-            last_valid_pose = latest_pose
+        if node.use_predicted_pose:
+            if latest_pose is not None:
+                last_valid_pose = latest_pose
+        else:
+            if latest_pose is not None:
+                if last_valid_pose is None:
+                    last_valid_pose = latest_pose
+                else:
+                    jump = _distance_xyz(
+                        latest_pose.pose.position,
+                        last_valid_pose.pose.position,
+                    )
+                    if jump <= float(node.move_to_pose_jump_reject):
+                        last_valid_pose = latest_pose
+                    else:
+                        node.get_logger().warn(
+                            f"Reject unstable pose jump for '{object_name}': {jump:.3f} m"
+                        )
 
         if last_valid_pose is None:
             time.sleep(float(node.move_to_poll_sec))

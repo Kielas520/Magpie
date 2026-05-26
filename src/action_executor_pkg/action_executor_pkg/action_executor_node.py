@@ -93,6 +93,7 @@ class ActionExecutorNode(Node):
         self.move_to_final_hover_timeout_sec = self.get_parameter(
             'move_to_final_hover_timeout_sec'
         ).get_parameter_value().double_value
+        self.use_predicted_pose = self.get_parameter('use_predicted_pose').get_parameter_value().bool_value
         legacy_tf_wait_timeout_sec = self.get_parameter('tf_wait_timeout_sec').get_parameter_value().double_value
         legacy_tf_wait_poll_sec = self.get_parameter('tf_wait_poll_sec').get_parameter_value().double_value
         if self.pose_wait_timeout_sec == 3.0 and legacy_tf_wait_timeout_sec != 3.0:
