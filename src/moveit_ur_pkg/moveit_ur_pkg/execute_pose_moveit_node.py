@@ -124,7 +124,7 @@ class ExecutePoseMoveItNode(Node):
         # For simplicity, we assume target_pose is expressed in MoveIt's planning frame.
         # If not, you can transform it with TF2 here.
 
-
+        try:
             # 如果没有抛异常，则认为执行成功
             result.success = True
             result.error_message = ""

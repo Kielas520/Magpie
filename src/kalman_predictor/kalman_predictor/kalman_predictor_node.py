@@ -23,23 +23,29 @@ class KalmanPredictorNode(Node):
         super().__init__("kalman_predictor_node")
 
         # ── 1. 声明参数（建立与 YAML 的映射通道） ───────────────────────────────
-        self.declare_parameter("predict_mode", "hybrid")         # 预测档位
-        self.declare_parameter("manual_predict_time", 0.1)       # 手动延时补偿量
-        self.declare_parameter("lost_timeout_sec", 0.5)          # 彻底丢失的判定阈值
-        self.declare_parameter("publish_rate", 30.0)             # 输出频率
-        self.declare_parameter("q_pos", 1e-3)                    # 位置过程噪声
-        self.declare_parameter("q_vel", 0.1)                     # 速度过程噪声
-        self.declare_parameter("r_xyz", 5e-3)                    # 观测噪声
-        self.declare_parameter("max_jump_dist", 0.15)            # 跳变阻断阈值 (m)
+        self.declare_parameter("predict_mode", "hybrid")         
+        self.declare_parameter("manual_predict_time", 0.1)       
+        self.declare_parameter("lost_timeout_sec", 0.5)          
+        self.declare_parameter("publish_rate", 30.0)             
+        self.declare_parameter("q_pos_xy", 1e-3)                 # XY 位置过程噪声
+        self.declare_parameter("q_pos_z", 1e-3)                  # Z 位置过程噪声
+        self.declare_parameter("q_vel_xy", 0.1)                  # XY 速度过程噪声
+        self.declare_parameter("q_vel_z", 0.1)                   # Z 速度过程噪声
+        self.declare_parameter("r_xy", 5e-3)                     # XY 观测噪声
+        self.declare_parameter("r_z", 1e-2)                      # Z 观测噪声
+        self.declare_parameter("max_jump_dist", 0.15)            
 
         # 缓存当前参数值
         self._predict_mode = self.get_parameter("predict_mode").value
         self._manual_time = self.get_parameter("manual_predict_time").value
         self._lost_timeout = self.get_parameter("lost_timeout_sec").value
         self._publish_rate = self.get_parameter("publish_rate").value
-        self._q_pos = self.get_parameter("q_pos").value
-        self._q_vel = self.get_parameter("q_vel").value
-        self._r_xyz = self.get_parameter("r_xyz").value
+        self._q_pos_xy = self.get_parameter("q_pos_xy").value
+        self._q_pos_z = self.get_parameter("q_pos_z").value
+        self._q_vel_xy = self.get_parameter("q_vel_xy").value
+        self._q_vel_z = self.get_parameter("q_vel_z").value
+        self._r_xy = self.get_parameter("r_xy").value
+        self._r_z = self.get_parameter("r_z").value
         self._max_jump = self.get_parameter("max_jump_dist").value
 
         # ── 2. 注册动态调参回调（支持运行时 rqt_reconfigure 热更新） ───────────────
@@ -100,12 +106,18 @@ class KalmanPredictorNode(Node):
                 self._timer = self.create_timer(1.0 / self._publish_rate, self._timer_cb)
                 self.get_logger().info(f"Timer rescheduled: publish_rate -> {self._publish_rate}Hz")
 
-            elif p.name == "q_pos":
-                self._q_pos = p.value
-            elif p.name == "q_vel":
-                self._q_vel = p.value
-            elif p.name == "r_xyz":
-                self._r_xyz = p.value
+            elif p.name == "q_pos_xy":
+                self._q_pos_xy = p.value
+            elif p.name == "q_pos_z":
+                self._q_pos_z = p.value
+            elif p.name == "q_vel_xy":
+                self._q_vel_xy = p.value
+            elif p.name == "q_vel_z":
+                self._q_vel_z = p.value
+            elif p.name == "r_xy":
+                self._r_xy = p.value
+            elif p.name == "r_z":
+                self._r_z = p.value
             elif p.name == "max_jump_dist":
                 self._max_jump = p.value
 
@@ -140,8 +152,11 @@ class KalmanPredictorNode(Node):
                     # ── 正常追踪: 先推演逝去的时间，再用观测点修正 ──
                     dt = now - self._last_predict_time.get(name, now)
                     if dt > 0.0:
-                        kf.predict(dt, pos_noise=self._q_pos, vel_noise=self._q_vel)
-                    kf.update(z, meas_noise=self._r_xyz)
+                        kf.predict(dt, 
+                                   pos_noise_xy=self._q_pos_xy, pos_noise_z=self._q_pos_z,
+                                   vel_noise_xy=self._q_vel_xy, vel_noise_z=self._q_vel_z)
+                    kf.update(z, 
+                              meas_noise_xy=self._r_xy, meas_noise_z=self._r_z)
 
             # ── 统一更新状态字典 ──
             # 只要进了这个回调，就说明在本周期收到了真实的视觉数据
@@ -178,12 +193,12 @@ class KalmanPredictorNode(Node):
 
             # ── 2. 盲推处理 (触发 TMP_LOST 状态，无真实观测但未彻底超时) ───────
             if name not in self._observed:
-                # 使用上一次物理推演的时间计算 dt
                 dt_predict = now - self._last_predict_time.get(name, now)
                 if dt_predict > 0.0:
-                    kf.predict(dt_predict, pos_noise=self._q_pos, vel_noise=self._q_vel)
-                    # 关键分离点：盲推只更新推演时间，绝不触碰看门狗观测时间！
-                    self._last_predict_time[name] = now  
+                    kf.predict(dt_predict, 
+                               pos_noise_xy=self._q_pos_xy, pos_noise_z=self._q_pos_z,
+                               vel_noise_xy=self._q_vel_xy, vel_noise_z=self._q_vel_z)
+                    self._last_predict_time[name] = now 
 
             # ── 3. 提取前馈位姿 ──────────────────────────────────────────
             # (底层 Kalman3D 会拦截 DETECTING 状态的预测请求，吐出纯平滑值)

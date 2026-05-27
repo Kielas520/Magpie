@@ -40,7 +40,7 @@ class Kalman3D:
 
         # ── 初始协方差 P ─────────────────────────────────────
         self.P = np.diag([0.1, 0.1, 0.01,   # 位置不确定性
-                          1.0, 1.0, 0.0])   # 速度不确定性 (Z轴速度初值为0)
+                          1.0, 1.0, 1.0])   # 速度不确定性
 
         # ── 测量矩阵 H ───────────────────────────────────────
         self.H = np.array([[1, 0, 0, 0, 0, 0],
@@ -49,7 +49,9 @@ class Kalman3D:
 
         self.I = np.eye(6, dtype=np.float64)
 
-    def predict(self, dt: float, pos_noise: float = 1e-3, vel_noise: float = 0.1):
+    def predict(self, dt: float, 
+                pos_noise_xy: float = 1e-3, pos_noise_z: float = 1e-3,
+                vel_noise_xy: float = 0.1, vel_noise_z: float = 0.1):
         """
         【状态更新 - 预测步】时间推移 dt 秒，更新内部状态。
         """
@@ -62,24 +64,32 @@ class Kalman3D:
                       [0, 0, 0, 0,  1,  0],
                       [0, 0, 0, 0,  0,  1]], dtype=np.float64)
 
-        qp = (pos_noise * dt) ** 2
-        qv = (vel_noise * dt) ** 2
-        Q = np.diag([qp, qp, qp, qv, qv, 0.0])  
+        # 分离 XY 和 Z 轴的过程噪声
+        qp_xy = (pos_noise_xy * dt) ** 2
+        qp_z = (pos_noise_z * dt) ** 2
+        qv_xy = (vel_noise_xy * dt) ** 2
+        qv_z = (vel_noise_z * dt) ** 2
+        
+        Q = np.diag([qp_xy, qp_xy, qp_z, qv_xy, qv_xy, qv_z])  
 
         self.x = F @ self.x
         self.P = F @ self.P @ F.T + Q
 
-    def update(self, z: np.ndarray, meas_noise: float = 5e-3):
+    def update(self, z: np.ndarray, 
+               meas_noise_xy: float = 5e-3, meas_noise_z: float = 1e-2):
         """
         【状态更新 - 观测步】用最新传感器数据校准当前状态。
         """
         self.last_raw_z = z.copy()
         
-        # 累加有效观测帧数，推动状态机进入 TRACKING
         self.frame_count += 1
 
         y = z - self.H @ self.x
-        S = self.H @ self.P @ self.H.T + meas_noise**2 * np.eye(3)
+        
+        # 构造分离的观测噪声矩阵 R
+        R = np.diag([meas_noise_xy**2, meas_noise_xy**2, meas_noise_z**2])
+        S = self.H @ self.P @ self.H.T + R
+        
         K = self.P @ self.H.T @ np.linalg.inv(S)
 
         self.x = self.x + K @ y
@@ -109,7 +119,7 @@ class Kalman3D:
 
         # 3. 0 预测时间时，直接回退到传感器原始观测
         if t == 0.0:
-            return self.last_raw_z
+            return self.x[0:3].copy() # 替换掉 return self.last_raw_z
 
         # 4. 匀速直线运动前馈推算: pos_future = pos_now + vel_now * t
         pos_now = self.x[0:3]
