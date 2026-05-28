@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-kalman_predictor_node — 结合前馈预测与动态参数热更新的卡尔曼滤波节点。
+kalman_predictor_node — 结合前馈预测与动态参数热更新的 6D 卡尔曼滤波节点。
 
 输入: /object_pose/target     (ObjectPoseArray, 包含低通滤波的原始视觉位姿)
 输出: /object_pose/predicted  (ObjectPoseArray, 状态机拦截/前馈延时补偿后的未来位姿)
@@ -14,7 +14,7 @@ from rcl_interfaces.msg import SetParametersResult
 from rclpy.parameter import Parameter
 
 from baige_interfaces.msg import ObjectPoseArray, ObjectPose
-from kalman_predictor.kalman3D import Kalman3D
+from kalman_predictor.kalman6D import Kalman6D
 
 
 class KalmanPredictorNode(Node):
@@ -27,12 +27,20 @@ class KalmanPredictorNode(Node):
         self.declare_parameter("manual_predict_time", 0.1)       
         self.declare_parameter("lost_timeout_sec", 0.5)          
         self.declare_parameter("publish_rate", 30.0)             
+        
+        # 平移噪声参数
         self.declare_parameter("q_pos_xy", 1e-3)                 # XY 位置过程噪声
         self.declare_parameter("q_pos_z", 1e-3)                  # Z 位置过程噪声
         self.declare_parameter("q_vel_xy", 0.1)                  # XY 速度过程噪声
         self.declare_parameter("q_vel_z", 0.1)                   # Z 速度过程噪声
         self.declare_parameter("r_xy", 5e-3)                     # XY 观测噪声
         self.declare_parameter("r_z", 1e-2)                      # Z 观测噪声
+        
+        # 旋转噪声参数 (为 6D 版本新增)
+        self.declare_parameter("q_rot", 1e-2)                    # 角度过程噪声
+        self.declare_parameter("q_vel_rot", 0.1)                 # 角速度过程噪声
+        self.declare_parameter("r_rot", 1e-2)                    # 角度观测噪声
+        
         self.declare_parameter("max_jump_dist", 0.15)            
 
         # 缓存当前参数值
@@ -40,19 +48,25 @@ class KalmanPredictorNode(Node):
         self._manual_time = self.get_parameter("manual_predict_time").value
         self._lost_timeout = self.get_parameter("lost_timeout_sec").value
         self._publish_rate = self.get_parameter("publish_rate").value
+        
         self._q_pos_xy = self.get_parameter("q_pos_xy").value
         self._q_pos_z = self.get_parameter("q_pos_z").value
         self._q_vel_xy = self.get_parameter("q_vel_xy").value
         self._q_vel_z = self.get_parameter("q_vel_z").value
         self._r_xy = self.get_parameter("r_xy").value
         self._r_z = self.get_parameter("r_z").value
+        
+        self._q_rot = self.get_parameter("q_rot").value
+        self._q_vel_rot = self.get_parameter("q_vel_rot").value
+        self._r_rot = self.get_parameter("r_rot").value
+        
         self._max_jump = self.get_parameter("max_jump_dist").value
 
         # ── 2. 注册动态调参回调（支持运行时 rqt_reconfigure 热更新） ───────────────
         self.add_on_set_parameters_callback(self._param_callback)
 
         # ── 3. 核心状态存储区（严格分离时间戳） ──────────────────────────────────
-        self._trackers: dict[str, Kalman3D] = {}
+        self._trackers: dict[str, Kalman6D] = {}
         # Watchdog: 仅在收到真实视觉数据时更新，用于判定超时消亡
         self._last_obs_time: dict[str, float] = {}       
         # Physics dt: 每次物理推演(真实收到或盲推)都会更新，用于计算 Kalman 步长
@@ -77,7 +91,7 @@ class KalmanPredictorNode(Node):
         self._timer = self.create_timer(1.0 / self._publish_rate, self._timer_cb)
 
         self.get_logger().info(
-            f"Kalman Predictor Node initialized with settings from YAML.\n"
+            f"Kalman Predictor Node initialized with 6D setup.\n"
             f"Mode: {self._predict_mode} | Manual Time: {self._manual_time}s | Rate: {self._publish_rate}Hz"
         )
 
@@ -105,20 +119,19 @@ class KalmanPredictorNode(Node):
                 self._timer = self.create_timer(1.0 / self._publish_rate, self._timer_cb)
                 self.get_logger().info(f"Timer rescheduled: publish_rate -> {self._publish_rate}Hz")
 
-            elif p.name == "q_pos_xy":
-                self._q_pos_xy = p.value
-            elif p.name == "q_pos_z":
-                self._q_pos_z = p.value
-            elif p.name == "q_vel_xy":
-                self._q_vel_xy = p.value
-            elif p.name == "q_vel_z":
-                self._q_vel_z = p.value
-            elif p.name == "r_xy":
-                self._r_xy = p.value
-            elif p.name == "r_z":
-                self._r_z = p.value
-            elif p.name == "max_jump_dist":
-                self._max_jump = p.value
+            elif p.name == "q_pos_xy": self._q_pos_xy = p.value
+            elif p.name == "q_pos_z": self._q_pos_z = p.value
+            elif p.name == "q_vel_xy": self._q_vel_xy = p.value
+            elif p.name == "q_vel_z": self._q_vel_z = p.value
+            elif p.name == "r_xy": self._r_xy = p.value
+            elif p.name == "r_z": self._r_z = p.value
+            
+            # 旋转参数热更新
+            elif p.name == "q_rot": self._q_rot = p.value
+            elif p.name == "q_vel_rot": self._q_vel_rot = p.value
+            elif p.name == "r_rot": self._r_rot = p.value
+            
+            elif p.name == "max_jump_dist": self._max_jump = p.value
 
         return SetParametersResult(successful=True)
 
@@ -142,7 +155,7 @@ class KalmanPredictorNode(Node):
             else:
                 kf = self._trackers[name]
                 # ── 异常保护：计算观测位置与平滑位置(x[0:3])的欧氏距离 ──
-                dist = np.linalg.norm(z_pos - kf.x[0:3])
+                dist = np.linalg.norm(z_pos - kf.X[np.array([0, 2, 4])])
                 
                 if dist > self._max_jump:
                     self.get_logger().warn(
@@ -157,9 +170,12 @@ class KalmanPredictorNode(Node):
                     if dt > 0.0:
                         kf.predict(dt, 
                                    pos_noise_xy=self._q_pos_xy, pos_noise_z=self._q_pos_z,
-                                   vel_noise_xy=self._q_vel_xy, vel_noise_z=self._q_vel_z)
+                                   vel_noise_xy=self._q_vel_xy, vel_noise_z=self._q_vel_z,
+                                   rot_noise=self._q_rot, rot_vel_noise=self._q_vel_rot)
+                    
                     kf.update(z_pos, z_quat, 
-                              meas_noise_xy=self._r_xy, meas_noise_z=self._r_z)
+                              meas_noise_xy=self._r_xy, meas_noise_z=self._r_z,
+                              meas_noise_rot=self._r_rot)
 
             # ── 统一更新状态字典 ──
             # 只要进了这个回调，就说明在本周期收到了真实的视觉数据
@@ -169,7 +185,7 @@ class KalmanPredictorNode(Node):
 
     def _init_new_tracker(self, name: str, z_pos: np.ndarray, z_quat: np.ndarray):
         """辅助方法：初始化或重启目标追踪器"""
-        self._trackers[name] = Kalman3D(
+        self._trackers[name] = Kalman6D(
             init_pos=z_pos, init_quat=z_quat,
             predict_mode=self._predict_mode,
             manual_predict_time=self._manual_time
@@ -199,11 +215,12 @@ class KalmanPredictorNode(Node):
                 if dt_predict > 0.0:
                     kf.predict(dt_predict, 
                                pos_noise_xy=self._q_pos_xy, pos_noise_z=self._q_pos_z,
-                               vel_noise_xy=self._q_vel_xy, vel_noise_z=self._q_vel_z)
+                               vel_noise_xy=self._q_vel_xy, vel_noise_z=self._q_vel_z,
+                               rot_noise=self._q_rot, rot_vel_noise=self._q_vel_rot)
                     self._last_predict_time[name] = now 
 
             # ── 3. 提取前馈位姿与透传姿态 ──────────────────────────────────
-            # (底层 Kalman3D 会拦截 DETECTING 状态的预测请求，吐出纯平滑值)
+            # (底层 Kalman6D 会拦截 DETECTING 状态的预测请求，吐出纯平滑值)
             future_pos, future_quat = kf.get_future_pose()
 
             # ── 4. 装配 ROS 2 总线消息 ───────────────────────────────────
