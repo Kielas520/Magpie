@@ -58,7 +58,6 @@ class KalmanPredictorNode(Node):
         # Physics dt: 每次物理推演(真实收到或盲推)都会更新，用于计算 Kalman 步长
         self._last_predict_time: dict[str, float] = {}   
         
-        self._last_pose: dict[str, ObjectPose] = {}
         self._observed: set = set() # 本周期内收到真实观测的目标集合
 
         # ── 4. 通信拓扑构建 ──────────────────────────────────────────────────
@@ -129,17 +128,21 @@ class KalmanPredictorNode(Node):
 
         for obj in msg.objects:
             name = obj.item
-            z = np.array([obj.pose.position.x,
-                          obj.pose.position.y,
-                          obj.pose.position.z], dtype=np.float64)
+            z_pos = np.array([obj.pose.position.x,
+                              obj.pose.position.y,
+                              obj.pose.position.z], dtype=np.float64)
+            z_quat = np.array([obj.pose.orientation.x,
+                               obj.pose.orientation.y,
+                               obj.pose.orientation.z,
+                               obj.pose.orientation.w], dtype=np.float64)
 
             if name not in self._trackers:
                 # ── 新目标: 初始化 ──
-                self._init_new_tracker(name, z)
+                self._init_new_tracker(name, z_pos, z_quat)
             else:
                 kf = self._trackers[name]
-                # ── 异常保护：计算观测点与平滑点(x[0:3])的欧氏距离 ──
-                dist = np.linalg.norm(z - kf.x[0:3])
+                # ── 异常保护：计算观测位置与平滑位置(x[0:3])的欧氏距离 ──
+                dist = np.linalg.norm(z_pos - kf.x[0:3])
                 
                 if dist > self._max_jump:
                     self.get_logger().warn(
@@ -147,7 +150,7 @@ class KalmanPredictorNode(Node):
                         f"强制重置该目标状态机..."
                     )
                     # 销毁旧实例并原地重建，状态机自动跌回 DETECTING(预热期)
-                    self._init_new_tracker(name, z)
+                    self._init_new_tracker(name, z_pos, z_quat)
                 else:
                     # ── 正常追踪: 先推演逝去的时间，再用观测点修正 ──
                     dt = now - self._last_predict_time.get(name, now)
@@ -155,20 +158,19 @@ class KalmanPredictorNode(Node):
                         kf.predict(dt, 
                                    pos_noise_xy=self._q_pos_xy, pos_noise_z=self._q_pos_z,
                                    vel_noise_xy=self._q_vel_xy, vel_noise_z=self._q_vel_z)
-                    kf.update(z, 
+                    kf.update(z_pos, z_quat, 
                               meas_noise_xy=self._r_xy, meas_noise_z=self._r_z)
 
             # ── 统一更新状态字典 ──
             # 只要进了这个回调，就说明在本周期收到了真实的视觉数据
             self._last_predict_time[name] = now   # 刷新推演时间戳
             self._last_obs_time[name] = now       # 刷新存活(看门狗)时间戳
-            self._last_pose[name] = obj           # 缓存用于透传的朝向信息
             self._observed.add(name)
 
-    def _init_new_tracker(self, name: str, z: np.ndarray):
+    def _init_new_tracker(self, name: str, z_pos: np.ndarray, z_quat: np.ndarray):
         """辅助方法：初始化或重启目标追踪器"""
         self._trackers[name] = Kalman3D(
-            init_x=z[0], init_y=z[1], init_z=z[2],
+            init_pos=z_pos, init_quat=z_quat,
             predict_mode=self._predict_mode,
             manual_predict_time=self._manual_time
         )
@@ -200,9 +202,9 @@ class KalmanPredictorNode(Node):
                                vel_noise_xy=self._q_vel_xy, vel_noise_z=self._q_vel_z)
                     self._last_predict_time[name] = now 
 
-            # ── 3. 提取前馈位姿 ──────────────────────────────────────────
+            # ── 3. 提取前馈位姿与透传姿态 ──────────────────────────────────
             # (底层 Kalman3D 会拦截 DETECTING 状态的预测请求，吐出纯平滑值)
-            future_pos = kf.get_future_pose()
+            future_pos, future_quat = kf.get_future_pose()
 
             # ── 4. 装配 ROS 2 总线消息 ───────────────────────────────────
             obj_pose = ObjectPose()
@@ -214,15 +216,11 @@ class KalmanPredictorNode(Node):
             obj_pose.pose.position.y = float(future_pos[1])
             obj_pose.pose.position.z = float(future_pos[2])
             
-            # 朝向(Orientation)不参与卡尔曼动态预测，继续维持原样透传
-            last = self._last_pose.get(name)
-            if last is not None:
-                obj_pose.pose.orientation = last.pose.orientation
-            else:
-                obj_pose.pose.orientation.x = 0.0
-                obj_pose.pose.orientation.y = 0.0
-                obj_pose.pose.orientation.z = 0.0
-                obj_pose.pose.orientation.w = 1.0
+            # 从卡尔曼实例中获取透传的朝向
+            obj_pose.pose.orientation.x = float(future_quat[0])
+            obj_pose.pose.orientation.y = float(future_quat[1])
+            obj_pose.pose.orientation.z = float(future_quat[2])
+            obj_pose.pose.orientation.w = float(future_quat[3])
                 
             arr.objects.append(obj_pose)
 
@@ -231,7 +229,6 @@ class KalmanPredictorNode(Node):
             del self._trackers[name]
             self._last_predict_time.pop(name, None)
             self._last_obs_time.pop(name, None)
-            self._last_pose.pop(name, None)
 
         if arr.objects:
             self._pub.publish(arr)
