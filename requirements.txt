@@ -1,0 +1,4 @@
+tiktoken
+python-dotenv
+openai
+numpy<2
