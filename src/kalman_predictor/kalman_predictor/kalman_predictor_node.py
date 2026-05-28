@@ -12,7 +12,7 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, HistoryPolicy, ReliabilityPolicy
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.parameter import Parameter
-
+from visualization_msgs.msg import Marker, MarkerArray
 from baige_interfaces.msg import ObjectPoseArray, ObjectPose
 from kalman_predictor.kalman6D import Kalman6D
 
@@ -93,6 +93,11 @@ class KalmanPredictorNode(Node):
         self.get_logger().info(
             f"Kalman Predictor Node initialized with 6D setup.\n"
             f"Mode: {self._predict_mode} | Manual Time: {self._manual_time}s | Rate: {self._publish_rate}Hz"
+        )
+
+        # 新增：RViz 可视化发布器
+        self._marker_pub = self.create_publisher(
+            MarkerArray, "/object_pose/predicted_markers", qos,
         )
 
     def _param_callback(self, params: list[Parameter]):
@@ -199,6 +204,9 @@ class KalmanPredictorNode(Node):
         arr.header.stamp = self.get_clock().now().to_msg()
         arr.header.frame_id = "base_link"
 
+        # 新增：用于可视化的 Marker 数组
+        marker_arr = MarkerArray()
+
         to_remove = []
 
         for name, kf in list(self._trackers.items()):
@@ -241,14 +249,50 @@ class KalmanPredictorNode(Node):
                 
             arr.objects.append(obj_pose)
 
+            # 新增：装配正常追踪状态的可视化 Marker (绿色的球体)
+            marker = Marker()
+            marker.header = arr.header
+            marker.ns = "kalman_prediction"
+            marker.id = abs(hash(name)) % 2147483647  # 将字符串名称哈希为唯一的整形 ID
+            marker.type = Marker.SPHERE
+            marker.action = Marker.ADD
+            marker.pose = obj_pose.pose
+            
+            marker.scale.x = 0.1  # 直径 10cm
+            marker.scale.y = 0.1
+            marker.scale.z = 0.1
+            
+            marker.color.r = 0.0
+            marker.color.g = 1.0
+            marker.color.b = 0.0
+            marker.color.a = 0.8
+            
+            # 双保险：即使节点崩溃未发 DELETE 指令，RViz 也会在略高于超时时间后自动清理它
+            marker.lifetime.sec = int(self._lost_timeout) + 1
+            
+            marker_arr.markers.append(marker)
+
         # ── 5. 统一清理消亡目标 ─────────────────────────────────────────
         for name in to_remove:
+            
+            # 新增：装配清理指令 Marker
+            del_marker = Marker()
+            del_marker.header = arr.header
+            del_marker.ns = "kalman_prediction"
+            del_marker.id = abs(hash(name)) % 2147483647
+            del_marker.action = Marker.DELETE
+            marker_arr.markers.append(del_marker)
+
             del self._trackers[name]
             self._last_predict_time.pop(name, None)
             self._last_obs_time.pop(name, None)
 
+        # 数据下发
         if arr.objects:
             self._pub.publish(arr)
+            
+        if marker_arr.markers:
+            self._marker_pub.publish(marker_arr)
 
         self._observed.clear()
 

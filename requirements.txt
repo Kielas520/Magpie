@@ -2,3 +2,9 @@ tiktoken
 python-dotenv
 openai
 numpy<2
+rich
+Pillow
+looptick
+pyzmq
+minimalmodbus
+scipy
