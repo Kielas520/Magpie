@@ -1,10 +1,46 @@
-tiktoken
-python-dotenv
-openai
-numpy<2
-rich
-Pillow
-looptick
-pyzmq
-minimalmodbus
-scipy
+# ──────────────────────────────────────────────────────────────────
+# 百舸 (Baige) — Python 依赖
+# 安装: pip install -r requirements.txt
+# ROS 2 Humble 系统依赖需通过 apt/rosdep 安装，见教程。
+# ──────────────────────────────────────────────────────────────────
+
+# === VLM 引擎 (vlm_engine_pkg) ===
+openai>=1.0.0              # 通义千问 / 智谱 GLM API
+tiktoken                   # Token 计数
+python-dotenv              # .env API Key 管理
+Pillow                     # 图像处理
+rich                       # CLI 格式化输出
+looptick                   # 异步循环定时器
+
+# === 视觉追踪 (tracking_pkg) ===
+pyzmq                      # ZMQ 远程追踪 (可选)
+
+# === 位姿估计 (object_pose_pkg) ===
+numpy<2                    # 数值计算 (低通滤波、TF 变换)
+opencv-python              # cv2 图像处理 (object_pose 用到)
+scipy                      # 四元数/欧拉角转换 (piper_control)
+
+# === 卡尔曼预测器 (kalman_predictor) ===
+numba                      # Numba JIT 加速 12 维 EKF
+
+# === 夹爪控制 (gripper_pkg) ===
+minimalmodbus              # ChangingTek 夹爪 Modbus RTU
+pyserial                   # USB 串口通信
+
+# === 编译工具 (colcon build 所需) ===
+catkin_pkg                 # ROS 包解析
+empy                       # rosidl 模板引擎
+
+# ──────────────────────────────────────────────────────────────────
+# 以下包通过 rosdep / apt 安装:
+#   ros-humble-cv-bridge  → cv_bridge (Python)
+#   ros-humble-tf2-ros    → tf2_ros
+#   ros-humble-tf2-geometry-msgs → tf2_geometry_msgs
+#   ros-humble-message-filters → message_filters
+#   colcon-common-extensions → colcon
+#
+# 以下 SDK 需单独部署:
+#   piper_sdk  → Piper 机械臂 CAN 控制 (来自 piper_ros 源码)
+#   pymoveit2  → MoveIt Python 接口 (来自 pymoveit2 源码)
+#   ruckig     → 在线轨迹生成 (来自 ruckig 源码, UR 场景)
+# ──────────────────────────────────────────────────────────────────
