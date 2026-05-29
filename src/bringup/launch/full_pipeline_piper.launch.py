@@ -16,18 +16,13 @@
   ros2 launch object_pose_pkg full_pipeline.launch.py
 """
 
-import os
-
+from ament_index_python.packages import get_package_share_path
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, LogInfo
-from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
 def generate_launch_description():
-    calib_json = os.path.join(
-        os.path.dirname(__file__), '../json/2026-05-07_16-07-04_calibration_cambase.json'
-    )
+    calib_json = str(get_package_share_path('object_pose_pkg') / 'json/2026-05-07_16-07-04_calibration_cambase.json')
 
     return LaunchDescription([
 

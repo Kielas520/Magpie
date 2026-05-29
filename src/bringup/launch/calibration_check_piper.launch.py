@@ -1,7 +1,5 @@
 """Launch calibration check: RViz + Piper model + calibration visualizer."""
 
-import os
-
 from ament_index_python.packages import get_package_share_path
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
@@ -12,18 +10,11 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 def generate_launch_description():
     # ── 标定 JSON 路径 ──────────────────────────────────────────────
-    default_calib = os.path.join(
-        get_package_share_path('object_pose_pkg'),
-        'json/2026-05-07_16-07-04_calibration.json',
-    )
-    # 用绝对路径，因为 json 放在 src 而非 install
-    fallback_calib = os.path.join(
-        os.path.dirname(__file__), '../json/2026-05-07_16-07-04_calibration.json'
-    )
+    calib_json = str(get_package_share_path('object_pose_pkg') / 'json/2026-05-07_16-07-04_calibration.json')
 
     calib_arg = DeclareLaunchArgument(
         'calibration_json',
-        default_value=fallback_calib,
+        default_value=calib_json,
         description='Path to hand-eye calibration JSON',
     )
 

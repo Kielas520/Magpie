@@ -6,10 +6,8 @@
   source /home/tsingtech/piper_ros/install/setup.bash
   source /home/tsingtech/Azure_Kinect_ROS_Driver/install/setup.bash
   source install/setup.bash
-  ros2 launch bringup simulation.launch.py
+  ros2 launch bringup piper_simulation.launch.py
 """
-
-import os
 
 from ament_index_python.packages import get_package_share_path
 from launch import LaunchDescription
@@ -21,9 +19,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 def generate_launch_description():
     # ── 标定 JSON ───────────────────────────────────────────────────
-    calib_json = os.path.join(
-        os.path.dirname(__file__), '../json/2026-05-07_16-07-04_calibration.json'
-    )
+    calib_json = str(get_package_share_path('object_pose_pkg') / 'json/2026-05-07_16-07-04_calibration.json')
     calib_arg = DeclareLaunchArgument(
         'calibration_json',
         default_value=calib_json,
