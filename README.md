@@ -479,6 +479,20 @@ ros2 run piper_control_pkg sim_piper_node
 pip install catkin_pkg empy
 ```
 
+**orbbec_camera 编译报 `cannot find -lOrbbecSDK: No such file or directory`**
+
+OrbbecSDK 捆绑库中缺少链接器所需的 `libOrbbecSDK.so` 符号链接：
+
+```bash
+cd src/camera_driver_pkg/OrbbecSDK_ROS2/orbbec_camera/SDK/lib/x64
+ln -sf libOrbbecSDK.so.2 libOrbbecSDK.so
+```
+
+然后重新编译：
+```bash
+colcon build --packages-select orbbec_camera
+```
+
 **子模块未初始化**
 
 ```bash
@@ -607,7 +621,7 @@ CSRT 追踪
 | `moveit_ur_pkg` | 不可用 | 旧 UR MoveIt 方案 |
 | `voice_command_pkg` | 占位 | ASR 语音输入（未实现） |
 | `isaac_sim_adapter_pkg` | 独立模块 | Isaac Sim 仿真桥接 |
-| `camera_driver_pkg` | 备选 | Orbbec Gemini 相机驱动（未启用） |
+| `camera_driver_pkg` | 可用 | Orbbec Gemini 相机驱动（OrbbecSDK v2.7.2） |
 
 ### 10.3 关键接口
 

@@ -72,6 +72,13 @@ colcon build --symlink-install
 source install/setup.bash
 ```
 
+> **注意：** 如 `orbbec_camera` 编译报 `cannot find -lOrbbecSDK`，需先创建符号链接：
+> ```bash
+> cd src/camera_driver_pkg/OrbbecSDK_ROS2/orbbec_camera/SDK/lib/x64
+> ln -sf libOrbbecSDK.so.2 libOrbbecSDK.so
+> ```
+> 然后重新编译。详见 [README.md → 9.1 编译问题](../../README.md#91-编译问题)。
+
 ### 6. 如仍有 ModuleNotFoundError
 
 按报错提示逐个 pip install 即可，常见还可能缺少的有：

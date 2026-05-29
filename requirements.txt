@@ -43,4 +43,11 @@ empy                       # rosidl 模板引擎
 #   piper_sdk  → Piper 机械臂 CAN 控制 (来自 piper_ros 源码)
 #   pymoveit2  → MoveIt Python 接口 (来自 pymoveit2 源码)
 #   ruckig     → 在线轨迹生成 (来自 ruckig 源码, UR 场景)
+#
+# 以下系统依赖通过 apt 安装 (Orbbec 相机驱动):
+#   libgflags-dev nlohmann-json3-dev libgoogle-glog-dev
+#   ros-humble-image-transport ros-humble-image-transport-plugins
+#   ros-humble-compressed-image-transport ros-humble-camera-info-manager
+#   ros-humble-diagnostic-updater ros-humble-xacro
+#   ros-humble-backward-ros libdw-dev libssl-dev mesa-utils libgl1
 # ──────────────────────────────────────────────────────────────────

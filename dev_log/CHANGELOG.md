@@ -1,5 +1,30 @@
 # 开发变更日志
 
+> 日期：2026-05-28
+> 分支：`feature/q5-dual-arm`
+
+---
+
+## 变更概述
+
+修复 `orbbec_camera` 编译失败问题——OrbbecSDK 捆绑库缺少 `libOrbbecSDK.so` 符号链接，导致链接器无法找到 `-lOrbbecSDK`，进而阻塞全工作空间编译。
+
+### 根因
+
+`orbbec_camera/SDK/lib/x64/` 目录下只有 `libOrbbecSDK.so.2`（soname）和 `libOrbbecSDK.so.2.7.2`（实际库），缺少链接器所需的 `libOrbbecSDK.so`。
+
+### 修复
+
+```bash
+ln -sf libOrbbecSDK.so.2 libOrbbecSDK.so
+```
+
+### 影响
+
+`orbbec_camera` 编译通过，其余 12 个被中止的包可正常编译。
+
+---
+
 > 日期：2026-05-26
 > 分支：`feature/q5-dual-arm`
 
