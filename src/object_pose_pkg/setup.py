@@ -16,7 +16,6 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
-        ("share/" + package_name + "/launch", ["launch/calibration_check.launch.py", "launch/kinect_system.launch.py", "launch/full_pipeline.launch.py"]),
     ]
     + [(f"share/{package_name}/{os.path.dirname(j)}", [j]) for j in json_files],
     install_requires=["setuptools"],

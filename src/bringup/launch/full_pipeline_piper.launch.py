@@ -91,7 +91,15 @@ def generate_launch_description():
             }],
         ),
 
-        # ── 6. 动作执行器 ────────────────────────────────────────────
+        # ── 6. 卡尔曼预测器 ──────────────────────────────────────────
+        Node(
+            package='kalman_predictor',
+            executable='kalman_predictor_node',
+            name='kalman_predictor_node',
+            output='screen',
+        ),
+
+        # ── 7. 动作执行器 ────────────────────────────────────────────
         # ee_down_orientation 已改为 Piper 的末端朝下姿态
         Node(
             package='action_executor_pkg',
@@ -106,7 +114,7 @@ def generate_launch_description():
             }],
         ),
 
-        # ── 7. Piper 真机控制 ─────────────────────────────────────────
+        # ── 8. Piper 真机控制 ─────────────────────────────────────────
         # 安全第一步: auto_enable=true, move_speed_rate=10 (慢速)
         # 手放在急停上再测试！
         Node(

@@ -81,11 +81,20 @@ def generate_launch_description():
         # or VLM pipeline to start
     )
 
+    # ── 卡尔曼预测器 ─────────────────────────────────────────────────
+    kalman_node = Node(
+        package='kalman_predictor',
+        executable='kalman_predictor_node',
+        name='kalman_predictor_node',
+        output='screen',
+    )
+
     return LaunchDescription([
         calib_arg,
         robot_state_pub,
         joint_state_pub,
         rviz_node,
         visualizer,
+        kalman_node,
         # object_pose,   # uncomment when VLM/tracker pipeline is ready
     ])

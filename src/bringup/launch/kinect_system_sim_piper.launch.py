@@ -107,6 +107,14 @@ def generate_launch_description():
         }],
     )
 
+    # ── 6. 卡尔曼预测器 ──────────────────────────────────────────────
+    kalman_node = Node(
+        package='kalman_predictor',
+        executable='kalman_predictor_node',
+        name='kalman_predictor_node',
+        output='screen',
+    )
+
     return LaunchDescription([
         calib_arg,
         kinect_node,
@@ -114,4 +122,5 @@ def generate_launch_description():
         object_pose,
         vlm_node,
         tracking_node,
+        kalman_node,
     ])
