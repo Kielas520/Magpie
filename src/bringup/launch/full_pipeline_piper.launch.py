@@ -26,7 +26,7 @@ def generate_launch_description():
 
     return LaunchDescription([
 
-        # ── 1. Kinect ────────────────────────────────────────────────
+        # ── 1. Kinect ────────────────────────────────────────────────robot_ip:=192.168.10.174
         Node(
             package='azure_kinect_ros_driver',
             executable='node',

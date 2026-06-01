@@ -1,7 +1,6 @@
 # ──────────────────────────────────────────────────────────────────
 # 百舸 (Baige) — Python 依赖
 # 安装: pip install -r requirements.txt
-# ROS 2 Humble 系统依赖需通过 apt/rosdep 安装，见教程。
 # ──────────────────────────────────────────────────────────────────
 
 # === VLM 引擎 (vlm_engine_pkg) ===
@@ -18,7 +17,7 @@ pyzmq                      # ZMQ 远程追踪 (可选)
 # === 位姿估计 (object_pose_pkg) ===
 numpy<2                    # 数值计算 (低通滤波、TF 变换)
 opencv-python              # cv2 图像处理 (object_pose 用到)
-scipy                      # 四元数/欧拉角转换 (piper_control)
+scipy                      # 四元数/欧拉角转换
 
 # === 卡尔曼预测器 (kalman_predictor) ===
 numba                      # Numba JIT 加速 12 维 EKF
@@ -31,23 +30,8 @@ pyserial                   # USB 串口通信
 catkin_pkg                 # ROS 包解析
 empy                       # rosidl 模板引擎
 
-# ──────────────────────────────────────────────────────────────────
-# 以下包通过 rosdep / apt 安装:
-#   ros-humble-cv-bridge  → cv_bridge (Python)
-#   ros-humble-tf2-ros    → tf2_ros
-#   ros-humble-tf2-geometry-msgs → tf2_geometry_msgs
-#   ros-humble-message-filters → message_filters
-#   colcon-common-extensions → colcon
-#
-# 以下 SDK 需单独部署:
-#   piper_sdk  → Piper 机械臂 CAN 控制 (来自 piper_ros 源码)
-#   pymoveit2  → MoveIt Python 接口 (来自 pymoveit2 源码)
-#   ruckig     → 在线轨迹生成 (来自 ruckig 源码, UR 场景)
-#
-# 以下系统依赖通过 apt 安装 (Orbbec 相机驱动):
-#   libgflags-dev nlohmann-json3-dev libgoogle-glog-dev
-#   ros-humble-image-transport ros-humble-image-transport-plugins
-#   ros-humble-compressed-image-transport ros-humble-camera-info-manager
-#   ros-humble-diagnostic-updater ros-humble-xacro
-#   ros-humble-backward-ros libdw-dev libssl-dev mesa-utils libgl1
-# ──────────────────────────────────────────────────────────────────
+# === UR5 测试 (tools/test_ur5_safe.py) ===
+# 无额外 pip 依赖，均使用 rclpy / rcl_interfaces / tf2_ros 等 ROS 包
+
+# === UR5 Ruckig 在线轨迹生成 ===
+ruckig                     # Ruckig 轨迹插值库 (C++ 绑定)
