@@ -22,7 +22,7 @@ from launch_ros.actions import Node
 
 
 def generate_launch_description():
-    calib_json = str(get_package_share_path('object_pose_pkg') / 'json/2026-05-07_16-07-04_calibration_cambase.json')
+    calib_json = str(get_package_share_path('object_pose_pkg') / 'json/2026-06-01_01-34-09_calibration_cambase.json')
 
     return LaunchDescription([
 

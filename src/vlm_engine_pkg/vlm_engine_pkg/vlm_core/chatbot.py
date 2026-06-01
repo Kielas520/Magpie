@@ -2,6 +2,7 @@ import base64
 import json
 import time
 from typing import Dict, Any
+import httpx
 from rich import print
 from openai import OpenAI
 import tiktoken
@@ -15,6 +16,7 @@ class ChatBot:
         self.client = OpenAI(
             api_key=config.get("api_key", ""),
             base_url=config.get("base_url"),
+            http_client=httpx.Client(proxy=None, trust_env=False),
         )
         system_prompt = config.get("system_prompt", "")
         self.conversation = [{"role": "system", "content": system_prompt}]
@@ -116,7 +118,7 @@ class ChatBot:
         """普通聊天接口"""
         msg_content = self._build_message_content(user_input, img_base64)
         messages = self._build_messages(msg_content, use_history)
-        params = self._build_api_params(messages, json_mode)
+        params = self._build_api_params(messages=messages, json_mode=json_mode)
 
         response = self.client.chat.completions.create(**params)
         text, _ = self._stream_response(response)
