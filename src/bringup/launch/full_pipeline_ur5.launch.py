@@ -47,7 +47,7 @@ def _get_ur_driver_actions(context):
 
 def generate_launch_description():
     calib_json = str(get_package_share_path('object_pose_pkg')
-                     / 'json/2026-06-01_01-34-09_calibration_cambase.json')
+                     / 'json/2026-06-02_05-13-22_calibration_cambase.json')
 
     return LaunchDescription([
         DeclareLaunchArgument('robot_ip', default_value='192.168.10.174',
