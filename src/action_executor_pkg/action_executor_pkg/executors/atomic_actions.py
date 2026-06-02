@@ -599,40 +599,11 @@ def execute_release(*, node) -> bool:
         action_timeout_sec=float(node.action_timeout_sec),
     ):
         return False
-    #返回初始位置 (Piper home)
-    initial_position = [0.056, -0.002, 0.209]
-    initial_orientation = [0.098, 0.590, 0.134, 0.790]
-
-    target_pose = PoseStamped()
-    target_pose.header.frame_id = "base_link"
-    target_pose.header.stamp = node.get_clock().now().to_msg()
-    target_pose.pose.position.x = float(initial_position[0])
-    target_pose.pose.position.y = float(initial_position[1])
-    target_pose.pose.position.z = float(initial_position[2])
- 
-    ox, oy, oz, ow = initial_orientation
-    target_pose.pose.orientation.x = ox
-    target_pose.pose.orientation.y = oy
-    target_pose.pose.orientation.z = oz
-    target_pose.pose.orientation.w = ow
-
+    # release 完成后保持在抬升位置，不再返回硬编码位姿
     node.get_logger().info(
-        "Release return-to-initial pose in base_link: "
-        f"({target_pose.pose.position.x:.3f}, "
-        f"{target_pose.pose.position.y:.3f}, "
-        f"{target_pose.pose.position.z:.3f}, "
-        f"{target_pose.pose.orientation.x}, "
-        f"{target_pose.pose.orientation.y}, "
-        f"{target_pose.pose.orientation.z}, "
-        f"{target_pose.pose.orientation.w})"
+        node._green("Release done, arm stays at lifted position.")
     )
-
-    return call_execute_pose_action(
-        node=node,
-        action_client=node.action_client,
-        target_pose=target_pose,
-        action_timeout_sec=float(node.action_timeout_sec),
-    )
+    return True
 
 
 def execute_grip(*, node, object_name: str) -> bool:

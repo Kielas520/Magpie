@@ -1,37 +1,34 @@
 """全流程 launch：Kinect + VLM + Tracking + 位姿 + 动作执行 + UR5 真机控制。
 
-启动全部节点后执行:
-  python3 scripts/terminal_vlm.py "找到盒子的位置"
-
-数据流:
-  VLM bbox → tracking (CSRT) → object_pose (3D) → action_executor → /execute_pose action
-                   → execute_pose_action_node → target_ee_pose (topic)
-                   → ruckig_pose_trajectory_node → /servo_node/delta_twist_cmds
-                   → moveit_servo → /forward_position_controller/commands → UR5
+架构：
+  action_executor → /execute_pose (Action, PoseStamped)
+      → ur5_ik_adapter_node (IK + Action bridge)
+      → /scaled_joint_trajectory_controller/follow_joint_trajectory
+      → UR5
 
 用法:
-  source install/setup.bash
   ros2 launch bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
+
+干运行模式 (只计算不控制):
+  ros2 launch bringup full_pipeline_ur5.launch.py dry_run:=true
 """
 
 from ament_index_python.packages import get_package_share_path, PackageNotFoundError
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, TimerAction, LogInfo, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, LogInfo, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
-def _get_ur_driver_actions(context, calib_json_str):
+def _get_ur_driver_actions(context):
     actions = []
     robot_ip = LaunchConfiguration('robot_ip')
     ur_type = LaunchConfiguration('ur_type')
-
     try:
         ur_pkg_share = get_package_share_path('ur_robot_driver')
         ur_launch_path = str(ur_pkg_share / 'launch/ur_control.launch.py')
-        actions.append(LogInfo(msg='[UR5] 加载 UR 驱动'))
-
+        actions.append(LogInfo(msg='[UR5] 加载驱动'))
         actions.append(
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(ur_launch_path),
@@ -39,46 +36,35 @@ def _get_ur_driver_actions(context, calib_json_str):
                     'robot_ip': robot_ip,
                     'ur_type': ur_type,
                     'launch_rviz': 'false',
+                    'headless_mode': 'true',
                 }.items(),
             )
         )
-        actions.append(
-            TimerAction(
-                period=3.0,
-                actions=[
-                    Node(
-                        package='controller_manager',
-                        executable='spawner',
-                        arguments=['forward_position_controller'],
-                        parameters=[{'controller_manager': '/controller_manager'}],
-                    ),
-                ],
-            )
-        )
     except PackageNotFoundError:
-        actions.append(LogInfo(msg='[UR5] ur_robot_driver 未安装，请先执行: sudo apt install ros-humble-ur-robot-driver'))
-
+        actions.append(LogInfo(msg='[UR5] ur_robot_driver 未安装'))
     return actions
 
 
 def generate_launch_description():
-    calib_json = str(get_package_share_path('object_pose_pkg') / 'json/2026-06-01_01-34-09_calibration_cambase.json')
-
-    robot_ip_arg = DeclareLaunchArgument(
-        'robot_ip', default_value='192.168.10.174',
-        description='UR5 控制柜 IP 地址',
-    )
-    ur_type_arg = DeclareLaunchArgument(
-        'ur_type', default_value='ur5',
-        description='UR 型号',
-    )
+    calib_json = str(get_package_share_path('object_pose_pkg')
+                     / 'json/2026-06-01_01-34-09_calibration_cambase.json')
 
     return LaunchDescription([
-        robot_ip_arg,
-        ur_type_arg,
+        DeclareLaunchArgument('robot_ip', default_value='192.168.10.174',
+                              description='UR5 控制柜 IP'),
+        DeclareLaunchArgument('ur_type', default_value='ur5',
+                              description='UR 型号'),
+        DeclareLaunchArgument('dry_run', default_value='false',
+                              description='干运行(只算不控/等待示教到位)'),
+        DeclareLaunchArgument('motion_duration', default_value='4.0',
+                              description='轨迹运动时长(s)'),
+        DeclareLaunchArgument('launch_rviz', default_value='false',
+                              description='启动 RViz'),
+        DeclareLaunchArgument('gripper_port', default_value='/dev/ttyUSB0',
+                              description='夹爪串口'),
 
-        # ── 0. UR5 驱动 + forward_position_controller spawn ───────────
-        OpaqueFunction(function=lambda ctx: _get_ur_driver_actions(ctx, calib_json)),
+        # ── 0. UR5 驱动 ─────────────────────────────────────────────
+        OpaqueFunction(function=_get_ur_driver_actions),
 
         # ── 1. Kinect ────────────────────────────────────────────────
         Node(
@@ -104,10 +90,7 @@ def generate_launch_description():
             executable='calibration_visualizer',
             name='calibration_visualizer',
             output='screen',
-            parameters=[{
-                'calibration_json': calib_json,
-                'camera_frame': 'camera_base',
-            }],
+            parameters=[{'calibration_json': calib_json, 'camera_frame': 'camera_base'}],
         ),
 
         # ── 3. VLM 引擎 ──────────────────────────────────────────────
@@ -118,7 +101,7 @@ def generate_launch_description():
             output='screen',
         ),
 
-        # ── 4. Tracking (CSRT) ───────────────────────────────────────
+        # ── 4. Tracking ──────────────────────────────────────────────
         Node(
             package='tracking_pkg',
             executable='local_tracking_node',
@@ -132,10 +115,7 @@ def generate_launch_description():
             executable='object_pose_node',
             name='object_pose_node',
             output='screen',
-            parameters=[{
-                'calibration_json': calib_json,
-                'camera_frame': 'camera_base',
-            }],
+            parameters=[{'calibration_json': calib_json, 'camera_frame': 'camera_base'}],
         ),
 
         # ── 6. 卡尔曼预测器 ──────────────────────────────────────────
@@ -146,7 +126,16 @@ def generate_launch_description():
             output='screen',
         ),
 
-        # ── 7. 动作执行器 ────────────────────────────────────────────
+        # ── 7. 物体位姿 RViz Marker ──────────────────────────────────
+        Node(
+            package='object_pose_pkg',
+            executable='object_pose_marker_node',
+            name='object_pose_marker_node',
+            output='screen',
+            parameters=[{'topic': '/object_pose/predicted'}],
+        ),
+
+        # ── 8. 动作执行器 ────────────────────────────────────────────
         Node(
             package='action_executor_pkg',
             executable='action_executor_node',
@@ -160,76 +149,41 @@ def generate_launch_description():
             }],
         ),
 
-        # ── 8. Static TF: tool0 → right_arm_flange_link ─────────────
+        # ── 9. Static TF: tool0 → right_arm_flange_link ─────────────
         Node(
             package='tf2_ros',
             executable='static_transform_publisher',
             name='tool0_to_right_arm_flange_tf',
-            arguments=['0', '0', '0', '0', '0', '0', '1',
-                       'tool0', 'right_arm_flange_link'],
+            arguments=['0','0','0','0','0','0','1',
+                       'tool0','right_arm_flange_link'],
         ),
 
-        # ── 9. ExecutePose Action 桥接 ─────────────────────────────────
+        # ── 10. UR5 IK 适配器 ────────────────────────────────────────
         Node(
             package='ruckig_pkg',
-            executable='execute_pose_action_node',
-            name='execute_pose_action_node',
-            output='screen',
-        ),
-
-        # ── 10. Ruckig 6-DOF Cartesian 轨迹插值 ──────────────────────
-        Node(
-            package='ruckig_pkg',
-            executable='ruckig_pose_trajectory_node',
-            name='RTJ_node',
+            executable='ur5_ik_adapter_node',
+            name='ur5_ik_adapter_node',
             output='screen',
             parameters=[{
-                'dof': 6,
-                'max_velocity': [5.0, 5.0, 5.0, 5.0, 5.0, 5.0],
-                'max_acceleration': [3.0, 3.0, 3.0, 3.0, 3.0, 3.0],
-                'max_jerk': [6.0, 6.0, 6.0, 6.0, 6.0, 6.0],
-                'control_cycle': 0.001,
-                'max_output_queue_size': 5000,
-                'use_axis_angle': False,
-                'base_frame': 'base_link',
-                'ee_frame': 'tool0',
-                'servo_frame_id': 'base_link',
-                'use_tf_for_initial_pose': True,
-                'tf_timeout': 5.0,
-                'enable_position_feedback': False,
-                'position_feedback_rate': 10.0,
-                'velocity_scale_factor': 2.5,
+                'dry_run': LaunchConfiguration('dry_run'),
+                'motion_duration_sec': LaunchConfiguration('motion_duration'),
+                'timeout_sec': 30.0,
             }],
         ),
 
-        # ── 11. MoveIt Servo ──────────────────────────────────────────
+        # ── 11. Robotiq 2F-140 夹爪 ──────────────────────────────────
         Node(
-            package='moveit_servo',
-            executable='servo_node_main',
-            name='servo_node',
+            package='gripper_pkg',
+            executable='robotiq_2f140_node',
+            name='robotiq_2f140_node',
             output='screen',
-            parameters=[
-                str(get_package_share_path('bringup') / 'config/ur_servo.yaml'),
-            ],
+            parameters=[{
+                'serial_port': LaunchConfiguration('gripper_port'),
+                'baudrate': 115200,
+                'slave_address': 9,
+                'speed': 128,
+                'force': 128,
+            }],
         ),
-
-        # ── 12. Robotiq 2F-140 夹爪控制 ──────────────────────────────
-        # 安装: sudo apt install ros-humble-robotiq-controllers
-        # 取消下方注释（stroke=0.140m）
-        #
-        # Node(
-        #     package='robotiq_controllers',
-        #     executable='robotiq_2f_140_action_server',
-        #     name='robotiq_gripper_node',
-        #     output='screen',
-        #     parameters=[{
-        #         'comport': '/dev/ttyUSB0',
-        #         'baud': 115200,
-        #         'stroke': 0.140,
-        #     }],
-        #     remappings=[
-        #         ('/gripper', '/gripper_cmd'),
-        #     ],
-        # ),
 
     ])

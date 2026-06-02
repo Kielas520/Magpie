@@ -24,6 +24,7 @@ setup(
         'console_scripts': [
             'gripper_node = gripper_pkg.gripper_node:main',
             'dexterous_hand_float64_gripper_node = gripper_pkg.dexterous_hand_float64_gripper_node:main',
+            'robotiq_2f140_node = gripper_pkg.robotiq_2f140_node:main',
         ],
     },
 )

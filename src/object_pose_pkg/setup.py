@@ -29,6 +29,7 @@ setup(
         "console_scripts": [
             "object_pose_node = object_pose_pkg.object_pose_node:main",
             "calibration_visualizer = object_pose_pkg.calibration_visualizer:main",
+            "object_pose_marker_node = object_pose_pkg.object_pose_marker_node:main",
         ],
     },
 )

@@ -33,6 +33,7 @@ setup(
             'execute_pose_action_node = ruckig_pkg.execute_pose_action_node:main',
             'ruckig_position_node = ruckig_pkg.ruckig_position_node:main',
             'execute_position_action_node = ruckig_pkg.execute_position_action_node:main',
+            'ur5_ik_adapter_node = ruckig_pkg.ur5_ik_adapter_node:main',
         ],
     },
 )

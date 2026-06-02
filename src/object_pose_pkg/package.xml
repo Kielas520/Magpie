@@ -17,6 +17,7 @@
   <exec_depend>tf2_geometry_msgs</exec_depend>
   <exec_depend>cv_bridge</exec_depend>
   <exec_depend>message_filters</exec_depend>
+  <exec_depend>visualization_msgs</exec_depend>
   <exec_depend>baige_interfaces</exec_depend>
 
   <test_depend>ament_lint_auto</test_depend>
