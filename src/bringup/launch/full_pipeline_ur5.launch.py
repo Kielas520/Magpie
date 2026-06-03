@@ -142,10 +142,10 @@ def generate_launch_description():
             name='action_executor_node',
             output='screen',
             parameters=[{
-                'ee_down_orientation_x': 0.500,
-                'ee_down_orientation_y': 0.691,
-                'ee_down_orientation_z': 0.433,
-                'ee_down_orientation_w': 0.291,
+                'ee_down_orientation_x': 1.0,
+                'ee_down_orientation_y': 0.0,
+                'ee_down_orientation_z': 0.0,
+                'ee_down_orientation_w': 0.0,
             }],
         ),
 

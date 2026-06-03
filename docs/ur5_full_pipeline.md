@@ -77,6 +77,33 @@ ros2 action send_goal /execute_pose baige_interfaces/action/ExecutePose "{
 - `/object_pose_markers` (MarkerArray) — 物体彩色球+标签
 - `/ur5_ik_adapter/target_joints` — 目标关节角 (需手动 Add JointState display)
 
+## 实时话题监控
+
+运行时通过 `ros2 topic echo` 观察末端姿态和物体姿态：
+
+```bash
+# 末端目标位姿 (Cartesian 指令)
+ros2 topic echo /target_ee_pose
+
+# 物体位姿 (Kalman 滤波后，action_executor 实际订阅)
+ros2 topic echo /object_pose/predicted
+
+# 物体位姿 (原始检测，无滤波)
+ros2 topic echo /object_pose/target
+
+# FoundationPose 6-DoF 位姿 (若启用)
+ros2 topic echo /foundation_pose/pose
+```
+
+| 话题 | 消息类型 | 说明 |
+|------|----------|------|
+| `/target_ee_pose` | `geometry_msgs/PoseStamped` | Ruckig 插值后的下一步期望 TCP 位姿 |
+| `/next_ee_pose` | `geometry_msgs/PoseStamped` | Ruckig 当前中间插值位姿 |
+| `/interpolated_ee_trajectory_path` | `nav_msgs/Path` | 插值轨迹路径 (RViz 可视化) |
+| `/object_pose/target` | `baige_interfaces/ObjectPoseArray` | 深度投影得出的原始 3D 物体位置 |
+| `/object_pose/predicted` | `baige_interfaces/ObjectPoseArray` | Kalman 滤波平滑+预测后的物体位置 |
+| `/foundation_pose/pose` | `geometry_msgs/PoseStamped` | FoundationPose 6-DoF 姿态 |
+
 ## 键盘控制
 
 ```bash
