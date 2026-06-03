@@ -19,10 +19,12 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 from rclpy.action import ActionServer, GoalResponse, CancelResponse
+from rclpy.duration import Duration
 
 from baige_interfaces.action import ExecutePose
 from sensor_msgs.msg import JointState
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseStamped, TransformStamped
+import tf2_ros
 
 
 JOINT_NAMES = [
@@ -88,6 +90,7 @@ class URRTDEControllerNode(Node):
         self._tcp_pub = self.create_publisher(
             PoseStamped, "/ur_rtde_controller/tcp_pose", 10
         )
+        self._tf_broadcaster = tf2_ros.TransformBroadcaster(self)
         self.create_timer(0.05, self._publish_state)
 
         self.get_logger().info(
@@ -174,6 +177,16 @@ class URRTDEControllerNode(Node):
                 msg.pose.orientation.y = float(tcp[4]) * s
                 msg.pose.orientation.z = float(tcp[5]) * s
             self._tcp_pub.publish(msg)
+
+            tf_msg = TransformStamped()
+            tf_msg.header.stamp = msg.header.stamp
+            tf_msg.header.frame_id = self._frame_id
+            tf_msg.child_frame_id = "right_arm_flange_link"
+            tf_msg.transform.translation.x = msg.pose.position.x
+            tf_msg.transform.translation.y = msg.pose.position.y
+            tf_msg.transform.translation.z = msg.pose.position.z
+            tf_msg.transform.rotation = msg.pose.orientation
+            self._tf_broadcaster.sendTransform(tf_msg)
 
         if q is not None and len(q) >= 6:
             js = JointState()
