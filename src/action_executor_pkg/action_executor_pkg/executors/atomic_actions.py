@@ -634,11 +634,11 @@ def execute_grip(*, node, object_name: str) -> bool:
     target_pose.pose.position.x = float(pose_stamped.pose.position.x)
     target_pose.pose.position.y = float(pose_stamped.pose.position.y)
     target_pose.pose.position.z = float(pose_stamped.pose.position.z) - 0.16
-    # 设置电子围栏高度
-    if target_pose.pose.position.z < 0.14:
-        target_pose.pose.position.z = 0.14
+    grip_z_min = float(getattr(node, 'grip_z_clamp', 0.14))
+    if target_pose.pose.position.z < grip_z_min:
+        target_pose.pose.position.z = grip_z_min
         node.get_logger().warn(
-            f"Grip: object '{object_name}' is too low, setting z to 0.140m"
+            f"Grip: object '{object_name}' is too low, clamping z to {grip_z_min:.3f}m"
         )
 
     # 姿态取当前 tool0

@@ -39,6 +39,7 @@ class ActionExecutorNode(Node):
         self.declare_parameter('move_to_x_offset', -0.05)  # moveTo: x 方向偏移（米）
         self.declare_parameter('move_to_y_offset', 0.02)  # moveTo: y 方向偏移（米）
         self.declare_parameter('move_to_grip_z_offset', -0.05)  # 移动到物体上方的高度偏移（米）
+        self.declare_parameter('grip_z_clamp', 0.14)  # grip 下探最低 z 限制（米，防止碰撞桌面）
         self.declare_parameter('action_timeout_sec', 20.0)  # Action执行超时时间（秒）
         self.declare_parameter('pose_timeout_sec', 2.0)  # 位姿超时时间（秒）
         self.declare_parameter('pose_wait_timeout_sec', 3.0)  # moveTo/grip：等待物体位姿可用（秒）
@@ -70,6 +71,7 @@ class ActionExecutorNode(Node):
         self.move_to_x_offset = self.get_parameter('move_to_x_offset').get_parameter_value().double_value
         self.move_to_y_offset = self.get_parameter('move_to_y_offset').get_parameter_value().double_value
         self.move_to_grip_z_offset = self.get_parameter('move_to_grip_z_offset').get_parameter_value().double_value
+        self.grip_z_clamp = self.get_parameter('grip_z_clamp').get_parameter_value().double_value
         self.action_timeout_sec = self.get_parameter('action_timeout_sec').get_parameter_value().double_value
         self.pose_timeout_sec = self.get_parameter('pose_timeout_sec').get_parameter_value().double_value
         self.pose_wait_timeout_sec = self.get_parameter('pose_wait_timeout_sec').get_parameter_value().double_value
@@ -183,6 +185,7 @@ class ActionExecutorNode(Node):
             f"final_hover_timeout={self.move_to_final_hover_timeout_sec}s"
         )
         self.get_logger().info(f"  - EE fallback orientation (xyzw): {self.ee_down_orientation}")
+        self.get_logger().info(f"  - Grip z clamp: {self.grip_z_clamp}m")
 
     @staticmethod
     def _green(text: str) -> str:

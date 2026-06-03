@@ -120,6 +120,8 @@ def generate_launch_description():
                 'ee_down_orientation_z': 0.0,
                 'ee_down_orientation_w': 0.0,
                 'move_to_tracking_timeout_sec': 20.0,
+                'move_to_z_offset': 0.22,
+                'grip_z_clamp': 0.24,
             }],
         ),
 
