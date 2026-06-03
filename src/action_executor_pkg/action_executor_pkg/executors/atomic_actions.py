@@ -633,7 +633,7 @@ def execute_grip(*, node, object_name: str) -> bool:
     target_pose.header.stamp = node.get_clock().now().to_msg()
     target_pose.pose.position.x = float(pose_stamped.pose.position.x)
     target_pose.pose.position.y = float(pose_stamped.pose.position.y)
-    target_pose.pose.position.z = float(pose_stamped.pose.position.z) - 0.13
+    target_pose.pose.position.z = float(pose_stamped.pose.position.z) - 0.16
     # 设置电子围栏高度
     if target_pose.pose.position.z < 0.14:
         target_pose.pose.position.z = 0.14
