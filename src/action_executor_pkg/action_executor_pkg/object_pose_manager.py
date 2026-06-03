@@ -38,32 +38,44 @@ class ObjectPoseManager:
     """管理物体位姿缓存，提供查询接口"""
     
     def __init__(self, node: Node, pose_timeout_sec: float = 2.0,
-                 topic_name: str = '/object_pose/target'):
+                 topic_name: str = '/object_pose/target',
+                 fallback_topic: str = ''):
         """
         初始化ObjectPoseManager
-        
+
         Args:
             node: ROS 2节点实例
             pose_timeout_sec: 位姿超时时间（秒），超过此时间的位姿将被视为过期
             topic_name: 订阅的位姿话题名称
+            fallback_topic: 回退话题（当主话题无数据时使用，空串则不订阅）
         """
         self.node = node
         self.pose_timeout = Duration(seconds=pose_timeout_sec)
-        
-        # 位姿缓存: {object_name: (pose, frame_id, source_stamp, recv_time)}
+
         self.pose_cache = {}
-        
-        # 订阅位姿topic
+
         self.pose_sub = node.create_subscription(
             ObjectPoseArray,
             topic_name,
             self._pose_callback,
             10
         )
-        
         node.get_logger().info(
             f"ObjectPoseManager initialized (topic: {topic_name}, timeout: {pose_timeout_sec}s)"
         )
+
+        if fallback_topic and fallback_topic != topic_name:
+            self._fallback_sub = node.create_subscription(
+                ObjectPoseArray,
+                fallback_topic,
+                self._pose_callback,
+                10
+            )
+            node.get_logger().info(
+                f"ObjectPoseManager fallback topic: {fallback_topic}"
+            )
+        else:
+            self._fallback_sub = None
     
     def _pose_callback(self, msg: ObjectPoseArray):
         """

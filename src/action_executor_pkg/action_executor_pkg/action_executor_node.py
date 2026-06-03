@@ -114,10 +114,12 @@ class ActionExecutorNode(Node):
         )
 
         pose_topic = self.get_parameter('pose_topic').get_parameter_value().string_value
+        pose_topic_fallback = self.get_parameter('pose_topic_fallback').get_parameter_value().string_value
         self.pose_manager = ObjectPoseManager(
             self,
             pose_timeout_sec=float(self.pose_timeout_sec),
             topic_name=pose_topic,
+            fallback_topic=pose_topic_fallback,
         )
         self._locked_object_poses: dict[str, PoseStamped] = {}
         
