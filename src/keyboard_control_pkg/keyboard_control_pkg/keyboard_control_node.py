@@ -6,10 +6,7 @@ from rclpy.node import Node
 from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
 from geometry_msgs.msg import PoseStamped
-from sensor_msgs.msg import JointState
 from baige_interfaces.action import ExecutePose
-from control_msgs.action import FollowJointTrajectory
-from trajectory_msgs.msg import JointTrajectoryPoint
 from tf2_ros import Buffer, TransformListener
 import math
 import sys
@@ -20,15 +17,9 @@ import os
 import threading
 
 
-JOINT_NAMES = [
-    "shoulder_pan_joint", "shoulder_lift_joint", "elbow_joint",
-    "wrist_1_joint", "wrist_2_joint", "wrist_3_joint",
-]
-
-
 class UR5KeyboardControlNode(Node):
     """键盘控制节点：读取 TF tool0 位姿，按键步进修改，发送 /execute_pose Action。
-    空格 = 急停，取消当前运动并保持当前位置。"""
+    空格 = 急停，取消当前运动。"""
 
     def __init__(self):
         super().__init__('ur5_keyboard_control_node')
@@ -53,20 +44,8 @@ class UR5KeyboardControlNode(Node):
             callback_group=self._cb_group,
         )
 
-        # /scaled_joint_trajectory_controller ActionClient (急停用)
-        self._stop_client = ActionClient(
-            self, FollowJointTrajectory,
-            '/scaled_joint_trajectory_controller/follow_joint_trajectory',
-            callback_group=self._cb_group,
-        )
-
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
-
-        # 当前关节角度（急停用）
-        self._joint_positions: dict[str, float] = {}
-        self._joint_lock = threading.Lock()
-        self.create_subscription(JointState, '/joint_states', self._js_cb, 10)
 
         self._pose = None
         self._pose_lock = threading.Lock()
@@ -74,11 +53,6 @@ class UR5KeyboardControlNode(Node):
         self._active_goal = None
 
         self.create_timer(1.0, self._try_init)
-
-    def _js_cb(self, msg: JointState):
-        with self._joint_lock:
-            for name, pos in zip(msg.name, msg.position):
-                self._joint_positions[name] = float(pos)
 
     def _try_init(self):
         if self._initialized:
@@ -149,40 +123,12 @@ class UR5KeyboardControlNode(Node):
     # ---- emergency stop ----
 
     def _emergency_stop(self):
-        """取消当前运动 + 直接向控制器发送保持当前位置指令。"""
-        # 1. 取消 /execute_pose goal
+        """取消当前 /execute_pose goal，RTDE 控制器自动调用 stopL。"""
         if self._active_goal is not None:
             self._active_goal.cancel_goal_async()
             self._active_goal = None
             self.get_logger().warn('EMERGENCY STOP: 已取消当前运动目标')
-
-        # 2. 直接向控制器发 FollowJointTrajectory 保持当前位置
-        if not self._stop_client.wait_for_server(timeout_sec=1.0):
-            self.get_logger().error('无法连接 scaled_joint_trajectory_controller')
-            return
-
-        with self._joint_lock:
-            try:
-                current_q = [self._joint_positions[n] for n in JOINT_NAMES]
-            except KeyError:
-                self.get_logger().error('无法读取当前关节角度')
-                return
-
-        stop_goal = FollowJointTrajectory.Goal()
-        stop_goal.trajectory.joint_names = JOINT_NAMES
-        point = JointTrajectoryPoint()
-        point.positions = [float(q) for q in current_q]
-        point.velocities = [0.0] * 6
-        point.time_from_start.sec = 0
-        point.time_from_start.nanosec = 0
-        stop_goal.trajectory.points = [point]
-
-        self._stop_client.send_goal_async(stop_goal)
-        self.get_logger().warn(
-            f'EMERGENCY STOP: 保持当前位置 '
-            f'{[f"{q:.3f}" for q in current_q]}'
-        )
-        print('\r[急停!] 保持当前位置                          ', flush=True)
+            print('\r[急停!] 机械臂将立即停止', flush=True)
 
     # ---- action ----
 

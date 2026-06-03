@@ -1,6 +1,6 @@
-"""UR5 键盘控制 launch。
+"""UR5 键盘控制 launch (RTDE)。
 
-启动: UR5 驱动 + IK 适配器 + 键盘控制节点。
+启动: UR5 驱动(headless, TF冗余) + RTDE 控制器 + 键盘控制节点。
 
 用法:
   ros2 launch bringup ur5_keyboard_control.launch.py robot_ip:=192.168.10.174
@@ -33,7 +33,7 @@ def _get_ur_driver_actions(context):
                 }.items(),
             )
         )
-        actions.append(LogInfo(msg='[UR5] scaled_joint_trajectory_controller 默认激活'))
+        actions.append(LogInfo(msg='[UR5] RTDE 控制器将接管运动控制'))
         actions.append(LogInfo(msg='[UR5] 等待控制器就绪后可使用键盘控制'))
     except PackageNotFoundError:
         actions.append(LogInfo(msg='[UR5] ur_robot_driver 未安装'))
@@ -47,20 +47,31 @@ def generate_launch_description():
         DeclareLaunchArgument('ur_type', default_value='ur5',
                               description='UR 型号'),
         DeclareLaunchArgument('linear_step', default_value='0.01',
-                              description='键盘平移步长(m)'),
+                               description='键盘平移步长(m)'),
         DeclareLaunchArgument('angular_step', default_value='0.05',
-                              description='键盘旋转步长(rad)'),
+                               description='键盘旋转步长(rad)'),
+        DeclareLaunchArgument('rtde_speed', default_value='0.25',
+                               description='moveL 线速度 (m/s)'),
+        DeclareLaunchArgument('rtde_accel', default_value='1.2',
+                               description='moveL 加速度 (m/s²)'),
+        DeclareLaunchArgument('rtde_timeout', default_value='10.0',
+                               description='单次 moveTo 超时 (s)'),
 
         # UR5 驱动
         OpaqueFunction(function=_get_ur_driver_actions),
 
-        # IK 适配器 (Cartesian → Joint)
+        # RTDE 控制器 (moveL/stopL)
         Node(
-            package='ruckig_pkg',
-            executable='ur5_ik_adapter_node',
-            name='ur5_ik_adapter_node',
+            package='ur_rtde_control_pkg',
+            executable='ur_rtde_controller_node',
+            name='ur_rtde_controller_node',
             output='screen',
-            parameters=[{'motion_duration_sec': 3.0, 'timeout_sec': 30.0}],
+            parameters=[{
+                'robot_ip': LaunchConfiguration('robot_ip'),
+                'speed': LaunchConfiguration('rtde_speed'),
+                'acceleration': LaunchConfiguration('rtde_accel'),
+                'timeout_sec': LaunchConfiguration('rtde_timeout'),
+            }],
         ),
 
         # 键盘控制 (需要终端 TTY，请直接在 ros2 launch 终端里操作)

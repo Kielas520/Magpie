@@ -35,3 +35,6 @@ empy                       # rosidl 模板引擎
 
 # === UR5 Ruckig 在线轨迹生成 ===
 ruckig                     # Ruckig 轨迹插值库 (C++ 绑定)
+
+# === UR5 RTDE 实时控制 ===
+ur-rtde                    # RTDE 实时控制接口 (C++ 扩展)

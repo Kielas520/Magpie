@@ -1,16 +1,17 @@
-"""全流程 launch：Kinect + VLM + Tracking + 位姿 + 动作执行 + UR5 真机控制。
+"""全流程 launch：Kinect + VLM + Tracking + 位姿 + 动作执行 + UR5 RTDE 控制。
 
 架构：
   action_executor → /execute_pose (Action, PoseStamped)
-      → ur5_ik_adapter_node (IK + Action bridge)
-      → /scaled_joint_trajectory_controller/follow_joint_trajectory
-      → UR5
+      → ur_rtde_controller_node (moveL / stopL)
+      → TCP:30004 (RTDE 500Hz)
+      → UR5 内置 IK + 轨迹规划
 
 用法:
   ros2 launch bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
 
-干运行模式 (只计算不控制):
-  ros2 launch bringup full_pipeline_ur5.launch.py dry_run:=true
+调整速度:
+  ros2 launch bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174 \
+    rtde_speed:=0.5 rtde_accel:=2.0
 """
 
 from ament_index_python.packages import get_package_share_path, PackageNotFoundError
@@ -54,14 +55,16 @@ def generate_launch_description():
                               description='UR5 控制柜 IP'),
         DeclareLaunchArgument('ur_type', default_value='ur5',
                               description='UR 型号'),
-        DeclareLaunchArgument('dry_run', default_value='false',
-                              description='干运行(只算不控/等待示教到位)'),
-        DeclareLaunchArgument('motion_duration', default_value='4.0',
-                              description='轨迹运动时长(s)'),
         DeclareLaunchArgument('launch_rviz', default_value='false',
-                              description='启动 RViz'),
+                               description='启动 RViz'),
         DeclareLaunchArgument('gripper_port', default_value='/dev/ttyUSB0',
-                              description='夹爪串口'),
+                               description='夹爪串口'),
+        DeclareLaunchArgument('rtde_speed', default_value='0.25',
+                               description='moveL 线速度 (m/s)'),
+        DeclareLaunchArgument('rtde_accel', default_value='1.2',
+                               description='moveL 加速度 (m/s²)'),
+        DeclareLaunchArgument('rtde_timeout', default_value='30.0',
+                               description='单次 moveTo 超时 (s)'),
 
         # ── 0. UR5 驱动 ─────────────────────────────────────────────
         OpaqueFunction(function=_get_ur_driver_actions),
@@ -158,16 +161,17 @@ def generate_launch_description():
                        'tool0','right_arm_flange_link'],
         ),
 
-        # ── 10. UR5 IK 适配器 ────────────────────────────────────────
+        # ── 10. UR5 RTDE 控制器 ───────────────────────────────────────
         Node(
-            package='ruckig_pkg',
-            executable='ur5_ik_adapter_node',
-            name='ur5_ik_adapter_node',
+            package='ur_rtde_control_pkg',
+            executable='ur_rtde_controller_node',
+            name='ur_rtde_controller_node',
             output='screen',
             parameters=[{
-                'dry_run': LaunchConfiguration('dry_run'),
-                'motion_duration_sec': LaunchConfiguration('motion_duration'),
-                'timeout_sec': 30.0,
+                'robot_ip': LaunchConfiguration('robot_ip'),
+                'speed': LaunchConfiguration('rtde_speed'),
+                'acceleration': LaunchConfiguration('rtde_accel'),
+                'timeout_sec': LaunchConfiguration('rtde_timeout'),
             }],
         ),
 

@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""
+UR5 RTDE Controller Node
+
+替换 ros2_control 链路，通过 RTDE (TCP:30004, 500Hz) 直接控制 UR5:
+- /execute_pose Action Server (与旧方案接口完全一致)
+- moveL 笛卡尔运动 → UR5 内置 IK + 轨迹规划
+- stopL 即时停止
+- 自动断连重试
+- 发布 /ur_rtde_controller/joint_states 和 /ur_rtde_controller/tcp_pose
+"""
+
+import math
+import time
+import threading
+
+import numpy as np
+
+import rclpy
+from rclpy.node import Node
+from rclpy.action import ActionServer, GoalResponse, CancelResponse
+
+from baige_interfaces.action import ExecutePose
+from sensor_msgs.msg import JointState
+from geometry_msgs.msg import PoseStamped
+
+
+JOINT_NAMES = [
+    "shoulder_pan_joint",
+    "shoulder_lift_joint",
+    "elbow_joint",
+    "wrist_1_joint",
+    "wrist_2_joint",
+    "wrist_3_joint",
+]
+
+
+def quat_to_axis_angle(qx, qy, qz, qw):
+    w = max(-1.0, min(1.0, float(qw)))
+    angle = 2.0 * math.acos(w)
+    s = math.sqrt(1.0 - w * w)
+    if s < 1e-8:
+        return (0.0, 0.0, 0.0)
+    return (
+        float(qx) / s * angle,
+        float(qy) / s * angle,
+        float(qz) / s * angle,
+    )
+
+
+class URRTDEControllerNode(Node):
+
+    def __init__(self):
+        super().__init__("ur_rtde_controller_node")
+
+        self.declare_parameter("robot_ip", "192.168.10.174")
+        self.declare_parameter("speed", 0.25)
+        self.declare_parameter("acceleration", 1.2)
+        self.declare_parameter("timeout_sec", 30.0)
+        self.declare_parameter("frame_id", "base_link")
+        self.declare_parameter("reconnect_attempts", 5)
+        self.declare_parameter("reconnect_delay_sec", 3.0)
+
+        self._robot_ip = self.get_parameter("robot_ip").value
+        self._speed = self.get_parameter("speed").value
+        self._accel = self.get_parameter("acceleration").value
+        self._timeout = self.get_parameter("timeout_sec").value
+        self._frame_id = self.get_parameter("frame_id").value
+        self._reconnect_attempts = self.get_parameter("reconnect_attempts").value
+        self._reconnect_delay = self.get_parameter("reconnect_delay_sec").value
+
+        self._ctrl = None
+        self._recv = None
+        self._ctrl_lock = threading.Lock()
+
+        self._connect_rtde()
+
+        self._action_server = ActionServer(
+            self, ExecutePose, "/execute_pose",
+            execute_callback=self._execute_cb,
+            goal_callback=self._goal_cb,
+            cancel_callback=self._cancel_cb,
+        )
+
+        self._js_pub = self.create_publisher(
+            JointState, "/ur_rtde_controller/joint_states", 10
+        )
+        self._tcp_pub = self.create_publisher(
+            PoseStamped, "/ur_rtde_controller/tcp_pose", 10
+        )
+        self.create_timer(0.05, self._publish_state)
+
+        self.get_logger().info(
+            f"UR5 RTDE Controller started. "
+            f"robot_ip={self._robot_ip}, speed={self._speed}m/s, "
+            f"accel={self._accel}m/s², timeout={self._timeout}s"
+        )
+
+    def _connect_rtde(self):
+        with self._ctrl_lock:
+            if self._ctrl is not None and self._ctrl.isConnected():
+                self._ctrl.disconnect()
+
+        try:
+            import rtde_control
+            import rtde_receive
+        except ImportError as e:
+            self.get_logger().fatal(f"ur-rtde not installed: {e}")
+            raise
+
+        for attempt in range(1, self._reconnect_attempts + 1):
+            try:
+                self._ctrl = rtde_control.RTDEControlInterface(self._robot_ip)
+                self._recv = rtde_receive.RTDEReceiveInterface(self._robot_ip)
+                if self._ctrl.isConnected():
+                    self.get_logger().info(
+                        f"RTDE connected to {self._robot_ip}"
+                    )
+                    return
+            except Exception as e:
+                self.get_logger().warn(
+                    f"RTDE connect attempt {attempt}/{self._reconnect_attempts} "
+                    f"failed: {e}"
+                )
+            if attempt < self._reconnect_attempts:
+                time.sleep(self._reconnect_delay)
+
+        self.get_logger().error(
+            f"RTDE connection failed after {self._reconnect_attempts} attempts"
+        )
+
+    def _ensure_connected(self):
+        with self._ctrl_lock:
+            if self._ctrl is None:
+                self._connect_rtde()
+                return self._ctrl is not None and self._ctrl.isConnected()
+            if not self._ctrl.isConnected():
+                self._connect_rtde()
+                return self._ctrl.isConnected()
+            return True
+
+    def _publish_state(self):
+        with self._ctrl_lock:
+            recv = self._recv
+        if recv is None:
+            return
+        try:
+            tcp = recv.getActualTCPPose()
+            q = recv.getActualQ()
+        except Exception:
+            return
+
+        if tcp is not None and len(tcp) >= 6:
+            msg = PoseStamped()
+            msg.header.frame_id = self._frame_id
+            msg.header.stamp = self.get_clock().now().to_msg()
+            msg.pose.position.x = float(tcp[0])
+            msg.pose.position.y = float(tcp[1])
+            msg.pose.position.z = float(tcp[2])
+
+            aa_norm = math.sqrt(
+                tcp[3] * tcp[3] + tcp[4] * tcp[4] + tcp[5] * tcp[5]
+            )
+            if aa_norm < 1e-10:
+                msg.pose.orientation.w = 1.0
+                msg.pose.orientation.x = 0.0
+                msg.pose.orientation.y = 0.0
+                msg.pose.orientation.z = 0.0
+            else:
+                half = aa_norm * 0.5
+                s = math.sin(half) / aa_norm
+                msg.pose.orientation.w = math.cos(half)
+                msg.pose.orientation.x = float(tcp[3]) * s
+                msg.pose.orientation.y = float(tcp[4]) * s
+                msg.pose.orientation.z = float(tcp[5]) * s
+            self._tcp_pub.publish(msg)
+
+        if q is not None and len(q) >= 6:
+            js = JointState()
+            js.header.stamp = self.get_clock().now().to_msg()
+            js.name = JOINT_NAMES
+            js.position = [float(v) for v in q[:6]]
+            self._js_pub.publish(js)
+
+    def _goal_cb(self, _goal_request):
+        return GoalResponse.ACCEPT
+
+    def _cancel_cb(self, _goal_handle):
+        return CancelResponse.ACCEPT
+
+    def _execute_cb(self, goal_handle):
+        request = goal_handle.request
+        target = request.target_pose
+        result = ExecutePose.Result()
+
+        if not self._ensure_connected():
+            result.success = False
+            result.error_message = "RTDE not connected"
+            self.get_logger().error(result.error_message)
+            goal_handle.abort()
+            return result
+
+        aa = quat_to_axis_angle(
+            target.pose.orientation.x,
+            target.pose.orientation.y,
+            target.pose.orientation.z,
+            target.pose.orientation.w,
+        )
+        target_vec = [
+            target.pose.position.x,
+            target.pose.position.y,
+            target.pose.position.z,
+            aa[0],
+            aa[1],
+            aa[2],
+        ]
+
+        self.get_logger().info(
+            f"moveL target: pos=({target_vec[0]:.3f},{target_vec[1]:.3f},{target_vec[2]:.3f}) "
+            f"aa=({math.degrees(target_vec[3]):.1f}°,{math.degrees(target_vec[4]):.1f}°,{math.degrees(target_vec[5]):.1f}°)"
+        )
+
+        with self._ctrl_lock:
+            ctrl = self._ctrl
+        try:
+            ctrl.moveL(target_vec, self._speed, self._accel, asynchronous=True)
+        except Exception as e:
+            result.success = False
+            result.error_message = f"moveL failed: {e}"
+            self.get_logger().error(result.error_message)
+            goal_handle.abort()
+            return result
+
+        steady_count = 0
+        deadline = time.monotonic() + self._timeout
+
+        while time.monotonic() < deadline:
+            if goal_handle.is_cancel_requested:
+                with self._ctrl_lock:
+                    ctrl = self._ctrl
+                ctrl.stopL(self._accel)
+                result.success = False
+                result.error_message = "Cancelled"
+                self.get_logger().info("moveL cancelled via stopL")
+                goal_handle.canceled()
+                return result
+
+            if not self._ensure_connected():
+                result.success = False
+                result.error_message = "RTDE connection lost during motion"
+                self.get_logger().error(result.error_message)
+                goal_handle.abort()
+                return result
+
+            with self._ctrl_lock:
+                ctrl = self._ctrl
+            steady = ctrl.isSteady()
+            if steady:
+                steady_count += 1
+                if steady_count >= 5:
+                    result.success = True
+                    self.get_logger().info("moveL completed")
+                    goal_handle.succeed()
+                    return result
+            else:
+                steady_count = 0
+
+            with self._ctrl_lock:
+                recv = self._recv
+            try:
+                tcp = recv.getActualTCPPose()
+            except Exception:
+                tcp = None
+
+            if tcp is not None and len(tcp) >= 6:
+                fb = ExecutePose.Feedback()
+                fb.current_pose.header.frame_id = self._frame_id
+                fb.current_pose.header.stamp = self.get_clock().now().to_msg()
+                fb.current_pose.pose.position.x = float(tcp[0])
+                fb.current_pose.pose.position.y = float(tcp[1])
+                fb.current_pose.pose.position.z = float(tcp[2])
+
+                aa_norm = math.sqrt(
+                    tcp[3] * tcp[3] + tcp[4] * tcp[4] + tcp[5] * tcp[5]
+                )
+                if aa_norm < 1e-10:
+                    fb.current_pose.pose.orientation.w = 1.0
+                else:
+                    half = aa_norm * 0.5
+                    s = math.sin(half) / aa_norm
+                    fb.current_pose.pose.orientation.w = math.cos(half)
+                    fb.current_pose.pose.orientation.x = float(tcp[3]) * s
+                    fb.current_pose.pose.orientation.y = float(tcp[4]) * s
+                    fb.current_pose.pose.orientation.z = float(tcp[5]) * s
+
+                dx = target_vec[0] - float(tcp[0])
+                dy = target_vec[1] - float(tcp[1])
+                dz = target_vec[2] - float(tcp[2])
+                dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+                fb.progress = max(0.0, 1.0 - dist)
+                fb.time_remaining = float(max(0.0, deadline - time.monotonic()))
+                goal_handle.publish_feedback(fb)
+
+            time.sleep(0.05)
+
+        with self._ctrl_lock:
+            ctrl = self._ctrl
+        ctrl.stopL(self._accel)
+        result.success = False
+        result.error_message = f"Timeout after {self._timeout}s"
+        self.get_logger().error(result.error_message)
+        goal_handle.abort()
+        return result
+
+    def destroy_node(self):
+        with self._ctrl_lock:
+            if self._ctrl is not None:
+                try:
+                    self._ctrl.disconnect()
+                except Exception:
+                    pass
+        super().destroy_node()
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = URRTDEControllerNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()
