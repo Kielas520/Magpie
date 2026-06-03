@@ -32,8 +32,8 @@ def generate_launch_description():
                               description='UR5 控制柜 IP'),
         DeclareLaunchArgument('gripper_port', default_value='/dev/ttyUSB0',
                                description='夹爪串口'),
-        DeclareLaunchArgument('rtde_speed', default_value='0.25',
-                               description='moveL 线速度 (m/s)'),
+        DeclareLaunchArgument('rtde_speed', default_value='0.50',
+                                description='moveL 线速度 (m/s)'),
         DeclareLaunchArgument('rtde_accel', default_value='1.2',
                                description='moveL 加速度 (m/s²)'),
         DeclareLaunchArgument('rtde_timeout', default_value='30.0',
@@ -119,6 +119,7 @@ def generate_launch_description():
                 'ee_down_orientation_y': 1.0,
                 'ee_down_orientation_z': 0.0,
                 'ee_down_orientation_w': 0.0,
+                'move_to_tracking_timeout_sec': 20.0,
             }],
         ),
 
