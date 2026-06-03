@@ -35,7 +35,7 @@ def _get_ur_driver_actions(context):
                 launch_arguments={
                     'robot_ip': robot_ip,
                     'ur_type': ur_type,
-                    'launch_rviz': 'false',
+                    'launch_rviz': 'true',
                     'headless_mode': 'true',
                 }.items(),
             )
