@@ -5,7 +5,7 @@
     move_to_x_offset: -0.05
     move_to_y_offset: 0.02
     # moveTo 悬停最低 z 限制（米，0=不限制）
-    move_to_z_min_clamp: 0.35
+    move_to_z_min_clamp: 0.3
 
     # grip 参数
     move_to_grip_z_offset: -0.05

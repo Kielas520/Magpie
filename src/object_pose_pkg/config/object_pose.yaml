@@ -7,6 +7,7 @@
     camera_frame: "camera_base"
     pose_cache_timeout: 0.5
     depth_roi_shrink: 0.4
+    depth_percentile: 10.0
     object_tf_publish_rate: 10.0
     startup_warmup_sec: 2.0
     calibration_json: ""

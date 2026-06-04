@@ -1,6 +1,33 @@
 # 开发变更日志
 
-> 日期：2026-05-26
+> 最近更新：2026-06-04
+
+---
+
+## 2026-06-04 — object_pose 深度采样算法修复
+
+### 问题
+
+斜视俯拍场景下，原始算法 bbox 中心 + 30th 分位深度的组合导致机械臂抓取位置系统性偏向物体后方。
+
+### 修复
+
+- 深度 ROI 从 bbox 中心区域 → **bbox 底部 1/3 区域**（瞄准物体与桌面接触面）
+- 深度取值从 30th 分位 → **可配置分位数**（默认 10th，参数 `depth_percentile`）
+- 反投影点从 bbox 中心 → **底部 ROI 中心**
+- `get_depth_in_bbox()` 返回值从 `float` 扩展为 `(depth, u_proj, v_proj)`
+
+### 受影响文件
+
+`object_pose_algorithm.py`, `object_pose_node.py`, `object_pose.yaml`, 6 份架构/包文档
+
+### 参数
+
+新增 `depth_percentile`（默认 10.0）：越小越靠物体前表面，越大越抗噪偏后
+
+---
+
+## 2026-05-26 — Kalman 预测器集成
 > 分支：`feature/q5-dual-arm`
 
 ---
