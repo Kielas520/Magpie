@@ -135,7 +135,19 @@ class Robotiq2F140Node(Node):
                 gFLT = st["gFLT"]
                 gPO = st["gPO"]
                 gCU = st["gCU"]
+                was_activated = self.is_activated
                 self.is_activated = (gACT == 1 and gSTA in (2, 3) and gFLT == 0)
+                if was_activated and not self.is_activated and gACT == 0 and gFLT == 0:
+                    self.get_logger().info('检测到夹爪自动掉激活，尝试保持激活...')
+                    try:
+                        self.gripper.activate()
+                        time.sleep(0.05)
+                        st2 = self.gripper.get_status()
+                        if st2 and st2.get('gACT') == 1:
+                            self.is_activated = True
+                            self.get_logger().info('已自动保持激活状态')
+                    except Exception:
+                        pass
                 msg = String()
                 msg.data = (f'ACT={gACT} GTO={gGTO} '
                             f'STA={gSTA} FLT={gFLT} '

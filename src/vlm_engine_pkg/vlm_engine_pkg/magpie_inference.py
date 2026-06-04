@@ -123,9 +123,6 @@ class VlmRobotNode(Node):
         self.preset_pose_pub.publish(preset_pose_msg)
         time.sleep(2)
 
-        
-
-
         prompt = request.command
         self.get_logger().info(f"收到指令: {prompt}\n")
 
