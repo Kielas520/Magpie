@@ -4,7 +4,7 @@
 
 ## Overview
 
-`object_pose_pkg` 是整个感知链路的位姿输出层。它同步接收 `TrackingResult` + 深度图，通过 bbox 中心 ROI 提取深度值 (30% 分位数抗噪)，使用相机内参反投影到 3D 相机系，再通过 TF 转换到 `base_link`。对位置做一阶低通滤波 (alpha=0.3) 减少抖动，按物体名维护缓存并定期剔除超时物体 (0.5s)。
+`object_pose_pkg` 是整个感知链路的位姿输出层。它同步接收 `TrackingResult` + 深度图，通过 bbox 底部 1/3 ROI 提取深度值 (可配置分位数抗噪, 默认 10%)，使用相机内参反投影到 3D 相机系，再通过 TF 转换到 `base_link`。对位置做一阶低通滤波 (alpha=0.3) 减少抖动，按物体名维护缓存并定期剔除超时物体 (0.5s)。
 
 ## Dependencies
 
@@ -30,7 +30,7 @@
   └─ /depth/camera_info ─────────────────↗
 
 object_pose_pkg:
-  1. bbox 中心 (u,v) + depth_roi_shrink 取 30% 分位数深度
+  1. bbox 底部 1/3 区域取 depth_percentile 分位数深度, 反投影点=底部 ROI 中心
   2. deproject_to_3d: X=(u-cx)*d/fx, Y=(v-cy)*d/fy, Z=d
   3. TF camera_frame → base_link
   4. 一阶低通滤波 (alpha=0.3)
@@ -60,14 +60,15 @@ Full pipeline: `ros2 launch object_pose_pkg full_pipeline.launch.py`
 | `base_frame` | `base_link` | 目标位姿参考系 |
 | `camera_frame` | `camera_link` | 相机坐标系 |
 | `pose_cache_timeout` | 0.5 s | 物体超时剔除 |
-| `depth_roi_shrink` | 0.4 | bbox 中心 ROI 缩放比例 |
+| `depth_roi_shrink` | 0.4 | bbox 水平 ROI 缩放比例 |
+| `depth_percentile` | 10.0 | 深度分位数 (0-100, 越小越靠物体前表面) |
 | `object_tf_publish_rate` | 10.0 Hz | TF 发布频率 |
 
 ## 算法层函数
 
 | 函数 | 功能 |
 |------|------|
-| `get_depth_in_bbox()` | bbox 中心 ROI 提取深度，取 30% 分位数 |
+| `get_depth_in_bbox()` | bbox 底部 1/3 ROI 提取深度，返回 (depth, u_proj, v_proj) |
 | `deproject_to_3d()` | 像素坐标 + 深度 → 相机系 3D 点 |
 | `smooth_position()` | 一阶低通滤波 |
 | `update_object_cache()` | 更新/创建物体缓存 |

@@ -58,7 +58,7 @@ User (文本指令)
 ### 3. 3D 位姿估计 (object_pose_pkg)
 
 - 订阅 `/camera/color/image_raw`, `/camera/depth/image_raw`, `/camera/depth/camera_info`, `/tracking/result`
-- 从 bbox 中心取深度 ROI (shrink=0.4)，做 30% 分位数滤波
+- 从 bbox 底部 1/3 区域取深度 ROI，做可配置分位数滤波 (默认 10%)
 - 反投影公式: `X=(u-cx)*Z/fx, Y=(v-cy)*Z/fy, Z=depth`
 - TF 变换 `camera_base` → `base_link`
 - 一阶低通滤波 (alpha=0.3), 超时剔除 (0.5s)

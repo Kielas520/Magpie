@@ -23,42 +23,59 @@ def get_depth_in_bbox(
     depth_min: float,
     depth_max: float,
     roi_shrink: float = 0.4,
-) -> float:
-    """在 bbox 中心 ROI 提取鲁棒深度值（30 分位）。"""
+    depth_percentile: float = 10.0,
+) -> tuple[float, float, float]:
+    """在 bbox 底部 1/3 区域取指定分位深度（兼顾前表面与抗噪，适合斜视抓取）。
+
+    Returns:
+        (depth_m, u_deproj, v_deproj) — depth_m=0.0 表示提取失败。
+        u_deproj/v_deproj 为底部 ROI 中心，用于反投影。
+    """
     if depth_image is None or depth_image.size == 0:
-        return 0.0
+        return 0.0, 0.0, 0.0
 
     depth_img_h, depth_img_w = depth_image.shape[:2]
 
-    # 仅保留 bbox 中心区域，减少背景深度混入。
+    # 水平方向：bbox 中心区域的宽度
     shrink = float(np.clip(roi_shrink, 0.05, 1.0))
     roi_w = max(1.0, float(box_width) * shrink)
-    roi_h = max(1.0, float(box_height) * shrink)
-    x0 = float(cx) - roi_w * 0.5
-    y0 = float(cy) - roi_h * 0.5
+    roi_h = max(1.0, float(box_height) / 3.0)
 
+    # x 范围：bbox 水平中心
+    x0 = float(cx) - roi_w * 0.5
     x_i = max(0, int(round(x0)))
-    y_i = max(0, int(round(y0)))
     x_j = min(depth_img_w, int(round(x0 + roi_w)))
-    y_j = min(depth_img_h, int(round(y0 + roi_h)))
+
+    # y 范围：bbox 底部 1/3（图像 y 轴向下，底部 = 大 y）
+    half_h = float(box_height) * 0.5
+    y_bottom = float(cy) + half_h
+    y0 = y_bottom - roi_h
+    y_i = max(0, int(round(y0)))
+    y_j = min(depth_img_h, int(round(y_bottom)))
 
     if x_j <= x_i or y_j <= y_i:
-        return 0.0
+        return 0.0, 0.0, 0.0
 
     roi = depth_image[y_i:y_j, x_i:x_j]
     valid = roi[roi > 0]
     if valid.size == 0:
-        return 0.0
+        return 0.0, 0.0, 0.0
 
     if encoding == "16UC1":
         valid_m = valid.astype(np.float32) * 0.001
     elif encoding == "32FC1":
         valid_m = valid.astype(np.float32)
     else:
-        return 0.0
+        return 0.0, 0.0, 0.0
 
-    depth_m = float(np.percentile(valid_m, 30.0))
-    return depth_m if is_valid_depth(depth_m, depth_min, depth_max) else 0.0
+    depth_m = float(np.percentile(valid_m, float(np.clip(depth_percentile, 0.0, 100.0))))
+    if not is_valid_depth(depth_m, depth_min, depth_max):
+        return 0.0, 0.0, 0.0
+
+    # 反投影点：底部 ROI 中心
+    u_deproj = float(cx)
+    v_deproj = y_bottom - roi_h * 0.5
+    return depth_m, u_deproj, v_deproj
 
 
 def deproject_to_3d(

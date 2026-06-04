@@ -56,6 +56,8 @@ class ObjectPoseNode(Node):
         self.declare_parameter("pose_cache_timeout", 0.5)
         # bbox 中心 ROI 缩放比例（0.05-1.0），越小越聚焦中心
         self.declare_parameter("depth_roi_shrink", 0.4)
+        # 深度百分位数（0-100），越小越靠前（取物体前表面），越大越靠后（更抗噪）
+        self.declare_parameter("depth_percentile", 10.0)
         # 物体 TF 定时发布频率（Hz），持续发布以保证 TF 树中始终有最新变换（避免动态 TF 被 buffer  prune）
         self.declare_parameter("object_tf_publish_rate", 10.0)
 
@@ -75,6 +77,9 @@ class ObjectPoseNode(Node):
         )
         self.depth_roi_shrink = (
             self.get_parameter("depth_roi_shrink").get_parameter_value().double_value
+        )
+        self.depth_percentile = (
+            self.get_parameter("depth_percentile").get_parameter_value().double_value
         )
         self._object_tf_publish_rate = (
             self.get_parameter("object_tf_publish_rate").get_parameter_value().double_value
@@ -270,18 +275,16 @@ class ObjectPoseNode(Node):
         depth_image: np.ndarray,
         encoding: str,
         ) -> tuple[float, float, float] | None:
-        """给定 bbox，使用中心区域鲁棒深度返回相机坐标系下 (X,Y,Z)。"""
+        """给定 bbox，使用底部区域最小深度返回相机坐标系下 (X,Y,Z)。"""
         if depth_image is None:
             return None
 
-        # 读取 bbox 中心像素坐标
         u = float(bbox.center.position.x)
         v = float(bbox.center.position.y)
-
         w = float(bbox.size_x)
         h = float(bbox.size_y)
 
-        depth_m = get_depth_in_bbox(
+        depth_m, u_proj, v_proj = get_depth_in_bbox(
             depth_image=depth_image,
             encoding=encoding,
             cx=u,
@@ -291,6 +294,7 @@ class ObjectPoseNode(Node):
             depth_min=self.depth_min,
             depth_max=self.depth_max,
             roi_shrink=self.depth_roi_shrink,
+            depth_percentile=self.depth_percentile,
         )
         if depth_m <= 0.0:
             return None
@@ -299,8 +303,8 @@ class ObjectPoseNode(Node):
             return None
 
         xyz = deproject_to_3d(
-            u=u,
-            v=v,
+            u=u_proj,
+            v=v_proj,
             depth_m=depth_m,
             fx=float(self._fx),
             fy=float(self._fy),

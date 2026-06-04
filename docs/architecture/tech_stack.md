@@ -89,7 +89,7 @@ self.action_client.send_goal_async(goal)
 | 技术 | 作用 |
 |------|------|
 | 相机内参 (fx,fy,cx,cy) | 反投影计算 |
-| 深度图分位数滤波 | BBOX 中心 ROI 取 30% 分位数，抗噪声 |
+| 深度图分位数滤波 | BBOX 底部 1/3 区域取可配置分位数 (默认 10%)，取物体前表面 |
 | 反投影公式 | `X=(u-cx)*Z/fx, Y=(v-cy)*Z/fy, Z=depth` |
 | TF2 (`tf2_ros`) | `camera_base` → `base_link` 坐标变换 |
 | 卡尔曼滤波 | 位姿平滑预测 |

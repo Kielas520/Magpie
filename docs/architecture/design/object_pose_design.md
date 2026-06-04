@@ -21,7 +21,7 @@ Tracking Node (/tracking/result)
   │
   ▼
 Object Pose Node
-  │ 1. 计算 bbox 中心 ROI 深度值 (30% 分位数, 抗噪)
+  │ 1. 计算 bbox 底部 1/3 ROI 深度值 (可配置分位数, 默认 10%, 取物体前表面)
   │ 2. 反投影: X = (u-cx)*depth/fx, Y = (v-cy)*depth/fy, Z = depth
   │ 3. TF 变换 camera_frame → base_link
   │ 4. 一阶低通滤波 (alpha=0.3)
@@ -58,7 +58,8 @@ Mechanical Arm / Action Executor
 | `base_frame` | `base_link` | 目标位姿参考系 |
 | `camera_frame` | `camera_link` | 相机坐标系 |
 | `pose_cache_timeout` | 0.5 s | 物体超时剔除 |
-| `depth_roi_shrink` | 0.4 | bbox 中心 ROI 缩放比例 |
+| `depth_roi_shrink` | 0.4 | bbox 水平 ROI 缩放比例 |
+| `depth_percentile` | 10.0 | 深度分位数 (0-100, 越小越靠物体前表面) |
 | `object_tf_publish_rate` | 10.0 Hz | TF 发布频率 |
 
 ## ObjectPoseManager
@@ -74,7 +75,7 @@ Mechanical Arm / Action Executor
 
 | 函数 | 功能 |
 |------|------|
-| `get_depth_in_bbox()` | bbox 中心 ROI 提取深度，取 30% 分位数 |
+| `get_depth_in_bbox()` | bbox 底部 1/3 ROI 提取深度，返回反投影点坐标 |
 | `deproject_to_3d()` | 像素坐标 + 深度 → 相机系 3D 点 |
 | `smooth_position()` | 一阶低通滤波 |
 | `update_object_cache()` | 更新/创建物体缓存 |

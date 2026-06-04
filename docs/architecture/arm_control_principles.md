@@ -61,7 +61,7 @@ target.pose.position.z = obj_pose.z + move_to_z_offset    # +0.22 (上方悬停)
 target.pose.orientation = ee_down_orientation             # 固定朝下四元数
 ```
 
-物体 3D 位置来源: VLM → 2D bbox → tracking → bbox 中心 + 深度图 → 反投影 → TF 到 base_link
+物体 3D 位置来源: VLM → 2D bbox → tracking → bbox 底部 1/3 区域 + 深度图 → 反投影 → TF 到 base_link
 
 **朝向固定**：夹爪垂直向下，不根据物体真实朝向调整。foundationpose_pkg 能输出真实 6-DoF 朝向，但尚未集成。
 
