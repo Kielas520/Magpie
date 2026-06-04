@@ -18,7 +18,7 @@ setup(
     install_requires=['setuptools'],
     zip_safe=True,
     maintainer='oscar',
-    maintainer_email='happydrones123@gmail.com',
+    maintainer_email='zhouxiaoming@tsingtec.com',
     description='Action Executor for VLM task execution',
     license='MIT',
     extras_require={

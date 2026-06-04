@@ -35,7 +35,6 @@ setup(
     maintainer_email="happydrones123@gmail.com",
     description="ROS2 FoundationPose remote client node.",
     license="Apache-2.0",
-    tests_require=["pytest"],
     entry_points={
         "console_scripts": [
             "foundation_pose_node = foundationpose_pkg.foundation_pose_node:main",

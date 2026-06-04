@@ -21,7 +21,6 @@ setup(
     maintainer_email='happydrones123@gmail.com',
     description='Tracking ROS2 node with ZMQ remote tracker',
     license='Apache-2.0',
-    tests_require=['pytest'],
     entry_points={
         'console_scripts': [
             'local_tracking_node = tracking_pkg.local_tracking_node:main',
