@@ -1,0 +1,18 @@
+/foundation_pose_node:
+  ros__parameters:
+    zmq_server: "tcp://127.0.0.1:5555"
+    zmq_timeout_ms: 5000
+    text_prompt: ""
+    mesh_path: ""
+    color_topic: "/camera/color/image_raw"
+    depth_topic: "/camera/depth/image_raw"
+    camera_info_topic: "/camera/color/camera_info"
+    sync_queue_size: 10
+    sync_slop_sec: 0.05
+    depth_scale_to_mm: 1000.0
+    depth_max_mm: 65535.0
+    pose_topic: "/foundation_pose/pose"
+    pose_frame_id: "camera_link"
+    publish_tf: false
+    object_frame_id: "foundation_pose_object"
+    max_update_rate_hz: 0.0

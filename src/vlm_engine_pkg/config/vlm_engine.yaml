@@ -1,0 +1,3 @@
+/vlm_robot_node:
+  ros__parameters:
+    {}

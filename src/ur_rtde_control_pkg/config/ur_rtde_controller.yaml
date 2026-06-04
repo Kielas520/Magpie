@@ -1,0 +1,9 @@
+/ur_rtde_controller_node:
+  ros__parameters:
+    robot_ip: "192.168.10.174"
+    speed: 0.50
+    acceleration: 1.2
+    timeout_sec: 30.0
+    frame_id: "base_link"
+    reconnect_attempts: 5
+    reconnect_delay_sec: 3.0
