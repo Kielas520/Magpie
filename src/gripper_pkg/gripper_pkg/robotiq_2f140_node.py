@@ -68,8 +68,8 @@ class Robotiq2F140Node(Node):
             self.get_logger().warn(f'连接夹爪失败: {e}')
 
     def activate_gripper(self):
-        max_attempts = 3
-        timeout = 5.0
+        max_attempts = 2
+        timeout = 1.0
 
         for attempt in range(max_attempts):
             try:
@@ -77,7 +77,7 @@ class Robotiq2F140Node(Node):
                 self.get_logger().info(
                     f'发送激活命令 (rACT=1)，第{attempt+1}次尝试')
 
-                poll_interval = 0.1
+                poll_interval = 0.05
                 elapsed = 0.0
                 while elapsed < timeout:
                     time.sleep(poll_interval)
@@ -112,11 +112,11 @@ class Robotiq2F140Node(Node):
 
                 self.get_logger().info('尝试清除故障...')
                 self.gripper.deactivate()
-                time.sleep(0.3)
+                time.sleep(0.15)
 
             except Exception as e:
                 self.get_logger().error(f'激活过程异常: {e}')
-                time.sleep(0.5)
+                time.sleep(0.2)
 
         self.is_activated = False
         self.get_logger().error(
@@ -135,7 +135,19 @@ class Robotiq2F140Node(Node):
                 gFLT = st["gFLT"]
                 gPO = st["gPO"]
                 gCU = st["gCU"]
+                was_activated = self.is_activated
                 self.is_activated = (gACT == 1 and gSTA in (2, 3) and gFLT == 0)
+                if was_activated and not self.is_activated and gACT == 0 and gFLT == 0:
+                    self.get_logger().info('检测到夹爪自动掉激活，尝试保持激活...')
+                    try:
+                        self.gripper.activate()
+                        time.sleep(0.05)
+                        st2 = self.gripper.get_status()
+                        if st2 and st2.get('gACT') == 1:
+                            self.is_activated = True
+                            self.get_logger().info('已自动保持激活状态')
+                    except Exception:
+                        pass
                 msg = String()
                 msg.data = (f'ACT={gACT} GTO={gGTO} '
                             f'STA={gSTA} FLT={gFLT} '
@@ -149,13 +161,6 @@ class Robotiq2F140Node(Node):
             self.get_logger().warn('夹爪未连接，忽略指令')
             return
 
-        if not self.is_activated:
-            self.get_logger().warn('夹爪未激活，尝试激活...')
-            self.activate_gripper()
-            if not self.is_activated:
-                self.get_logger().error('夹爪仍无法激活，忽略指令！检查 24V 电源')
-                return
-
         try:
             if msg.data:
                 self.get_logger().info(
@@ -167,9 +172,9 @@ class Robotiq2F140Node(Node):
             else:
                 self.get_logger().info('释放 (pos=0)')
                 self.gripper.release(speed=self.default_speed,
-                                     force=self.default_force)
+                                      force=self.default_force)
 
-            time.sleep(0.5)
+            time.sleep(0.3)
             st = self.gripper.get_status()
             if st:
                 gACT = st["gACT"]

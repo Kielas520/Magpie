@@ -6,17 +6,20 @@
       → TCP:30004 (RTDE 500Hz)
       → UR5 内置 IK + 轨迹规划
 
-不再依赖 ur_robot_driver，TF 由 ur_rtde_controller_node 直接从 RTDE 反馈发布。
+参数管理：
+  各功能包的参数统一放在各自 package 的 config/<name>.yaml 中。
+  本 launch 只做组装，不覆写业务参数。
 
 用法:
   ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
 
-调整速度:
-  ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174 \
-    rtde_speed:=0.5 rtde_accel:=2.0
+调整速度 (在 ur_rtde_controller node 局部覆盖):
+  ros2 launch magpie_bringup full_pipeline_ur5.launch.py \
+    robot_ip:=192.168.10.174 speed:=0.5 acceleration:=2.0
 """
 
-from ament_index_python.packages import get_package_share_path
+import os
+from ament_index_python.packages import get_package_share_directory, get_package_share_path
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
@@ -31,13 +34,13 @@ def generate_launch_description():
         DeclareLaunchArgument('robot_ip', default_value='192.168.10.174',
                               description='UR5 控制柜 IP'),
         DeclareLaunchArgument('gripper_port', default_value='/dev/ttyUSB0',
-                               description='夹爪串口'),
-        DeclareLaunchArgument('rtde_speed', default_value='0.50',
-                                description='moveL 线速度 (m/s)'),
-        DeclareLaunchArgument('rtde_accel', default_value='1.2',
-                               description='moveL 加速度 (m/s²)'),
-        DeclareLaunchArgument('rtde_timeout', default_value='30.0',
-                               description='单次 moveTo 超时 (s)'),
+                              description='夹爪串口'),
+        DeclareLaunchArgument('speed', default_value='0.50',
+                              description='moveL 线速度 (m/s)'),
+        DeclareLaunchArgument('acceleration', default_value='1.2',
+                              description='moveL 加速度 (m/s²)'),
+        DeclareLaunchArgument('timeout_sec', default_value='30.0',
+                              description='单次 moveTo 超时 (s)'),
 
         # ── 0. Kinect ────────────────────────────────────────────────
         Node(
@@ -63,7 +66,13 @@ def generate_launch_description():
             executable='calibration_visualizer',
             name='calibration_visualizer',
             output='screen',
-            parameters=[{'calibration_json': calib_json, 'camera_frame': 'camera_base'}],
+            parameters=[
+                os.path.join(
+                    get_package_share_directory('object_pose_pkg'),
+                    'config', 'object_pose.yaml',
+                ),
+                {'calibration_json': calib_json, 'camera_frame': 'camera_base'},
+            ],
         ),
 
         # ── 2. VLM 引擎 ──────────────────────────────────────────────
@@ -72,14 +81,26 @@ def generate_launch_description():
             executable='vlm_engine',
             name='vlm_robot_node',
             output='screen',
+            parameters=[
+                os.path.join(
+                    get_package_share_directory('vlm_engine_pkg'),
+                    'config', 'vlm_engine.yaml',
+                ),
+            ],
         ),
 
         # ── 3. Tracking ──────────────────────────────────────────────
         Node(
             package='tracking_pkg',
             executable='local_tracking_node',
-            name='local_tracking_node',
+            name='tracking_node',
             output='screen',
+            parameters=[
+                os.path.join(
+                    get_package_share_directory('tracking_pkg'),
+                    'config', 'tracking.yaml',
+                ),
+            ],
         ),
 
         # ── 4. 物体位姿 ──────────────────────────────────────────────
@@ -88,15 +109,27 @@ def generate_launch_description():
             executable='object_pose_node',
             name='object_pose_node',
             output='screen',
-            parameters=[{'calibration_json': calib_json, 'camera_frame': 'camera_base'}],
+            parameters=[
+                os.path.join(
+                    get_package_share_directory('object_pose_pkg'),
+                    'config', 'object_pose.yaml',
+                ),
+                {'calibration_json': calib_json, 'camera_frame': 'camera_base'},
+            ],
         ),
 
-        # ── 5. 卡尔曼预测器 ──────────────────────────────────────────
+        # ── 5. 卡尔曼预测器 ─────────────────────────────────────────
         Node(
             package='kalman_predictor',
             executable='kalman_predictor_node',
             name='kalman_predictor_node',
             output='screen',
+            parameters=[
+                os.path.join(
+                    get_package_share_directory('kalman_predictor'),
+                    'config', 'kalman_predictor.yaml',
+                ),
+            ],
         ),
 
         # ── 6. 物体位姿 RViz Marker ──────────────────────────────────
@@ -105,7 +138,12 @@ def generate_launch_description():
             executable='object_pose_marker_node',
             name='object_pose_marker_node',
             output='screen',
-            parameters=[{'topic': '/object_pose/predicted'}],
+            parameters=[
+                os.path.join(
+                    get_package_share_directory('object_pose_pkg'),
+                    'config', 'object_pose.yaml',
+                ),
+            ],
         ),
 
         # ── 7. 动作执行器 ────────────────────────────────────────────
@@ -114,15 +152,12 @@ def generate_launch_description():
             executable='action_executor_node',
             name='action_executor_node',
             output='screen',
-            parameters=[{
-                'ee_down_orientation_x': 0.0,
-                'ee_down_orientation_y': 1.0,
-                'ee_down_orientation_z': 0.0,
-                'ee_down_orientation_w': 0.0,
-                'move_to_tracking_timeout_sec': 20.0,
-                'move_to_z_offset': 0.22,
-                'grip_z_clamp': 0.24,
-            }],
+            parameters=[
+                os.path.join(
+                    get_package_share_directory('action_executor_pkg'),
+                    'config', 'action_executor.yaml',
+                ),
+            ],
         ),
 
         # ── 8. UR5 RTDE 控制器 (TF + moveL) ──────────────────────────
@@ -131,12 +166,18 @@ def generate_launch_description():
             executable='ur_rtde_controller_node',
             name='ur_rtde_controller_node',
             output='screen',
-            parameters=[{
-                'robot_ip': LaunchConfiguration('robot_ip'),
-                'speed': LaunchConfiguration('rtde_speed'),
-                'acceleration': LaunchConfiguration('rtde_accel'),
-                'timeout_sec': LaunchConfiguration('rtde_timeout'),
-            }],
+            parameters=[
+                os.path.join(
+                    get_package_share_directory('ur_rtde_control_pkg'),
+                    'config', 'ur_rtde_controller.yaml',
+                ),
+                {
+                    'robot_ip': LaunchConfiguration('robot_ip'),
+                    'speed': LaunchConfiguration('speed'),
+                    'acceleration': LaunchConfiguration('acceleration'),
+                    'timeout_sec': LaunchConfiguration('timeout_sec'),
+                },
+            ],
         ),
 
         # ── 9. Robotiq 2F-140 夹爪 ──────────────────────────────────
@@ -145,13 +186,13 @@ def generate_launch_description():
             executable='robotiq_2f140_node',
             name='robotiq_2f140_node',
             output='screen',
-            parameters=[{
-                'serial_port': LaunchConfiguration('gripper_port'),
-                'baudrate': 115200,
-                'slave_address': 9,
-                'speed': 128,
-                'force': 128,
-            }],
+            parameters=[
+                os.path.join(
+                    get_package_share_directory('gripper_pkg'),
+                    'config', 'robotiq_2f140.yaml',
+                ),
+                {'serial_port': LaunchConfiguration('gripper_port')},
+            ],
         ),
 
     ])

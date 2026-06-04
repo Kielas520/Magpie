@@ -1,0 +1,10 @@
+/tracking_node:
+  ros__parameters:
+    update_rate: 30.0
+
+/tracker_service_node:
+  ros__parameters:
+    tracker_address: "tcp://192.168.1.90:5555"
+    update_rate: 30.0
+    zmq_timeout_ms: 8000
+    init_retry_count: 2

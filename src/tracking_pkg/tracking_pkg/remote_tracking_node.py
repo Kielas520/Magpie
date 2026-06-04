@@ -302,7 +302,7 @@ class TrackerServiceNode(Node):
             return
 
         debug_frame = self.latest_frame.copy()
-        stamp = self.get_clock().now().to_msg()
+        base_stamp = self.get_clock().now().to_msg()
 
         for idx, (session_id, data) in enumerate(list(self._sessions.items())):
             tracker = data['tracker']
@@ -314,7 +314,8 @@ class TrackerServiceNode(Node):
                 success, bbox = False, None
 
             msg = TrackingResult()
-            msg.header.stamp = stamp
+            msg.header.stamp.sec = base_stamp.sec
+            msg.header.stamp.nanosec = base_stamp.nanosec + idx
             msg.session_id = session_id
             msg.object_name = object_name
             msg.tracking_success = success
@@ -339,7 +340,7 @@ class TrackerServiceNode(Node):
             self.result_pub.publish(msg)
 
         debug_msg = self.bridge.cv2_to_imgmsg(debug_frame, encoding='bgr8')
-        debug_msg.header.stamp = stamp
+        debug_msg.header.stamp = base_stamp
         self.debug_image_pub.publish(debug_msg)
 
 

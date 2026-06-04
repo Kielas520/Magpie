@@ -1,0 +1,26 @@
+/object_pose_node:
+  ros__parameters:
+    depth_min: 0.1
+    depth_max: 5.0
+    position_smoothing_alpha: 0.3
+    base_frame: "base_link"
+    camera_frame: "camera_base"
+    pose_cache_timeout: 0.5
+    depth_roi_shrink: 0.4
+    depth_percentile: 10.0
+    object_tf_publish_rate: 10.0
+    startup_warmup_sec: 2.0
+    calibration_json: ""
+
+/object_pose_marker_node:
+  ros__parameters:
+    topic: "/object_pose/predicted"
+    fallback_topic: "/object_pose/target"
+    marker_scale: 0.04
+    marker_lifetime_sec: 0.5
+
+/calibration_visualizer:
+  ros__parameters:
+    calibration_json: ""
+    base_frame: "base_link"
+    camera_frame: "camera_link"

@@ -1,5 +1,4 @@
 import math
-import random
 import time
 
 from rclpy.duration import Duration
@@ -166,8 +165,9 @@ def _build_move_to_hover_pose(*, node, object_pose_in_base: PoseStamped) -> Pose
         node.move_to_height_offset
     )
 
-    # if target_pose.pose.position.z < 0.565:
-    #     target_pose.pose.position.z = 0.565
+    z_min = float(getattr(node, 'move_to_z_min_clamp', 0.0))
+    if z_min > 0.0 and target_pose.pose.position.z < z_min:
+        target_pose.pose.position.z = z_min
 
     ox, oy, oz, ow = node.ee_down_orientation
     target_pose.pose.orientation.x = ox
@@ -282,6 +282,20 @@ def call_execute_pose_action(
     return False
 
 
+def _skip_if_already_at_hover(*, node, hover_pose: PoseStamped, ee_x: float, ee_y: float, ee_z: float) -> bool:
+    """EE 已接近悬停位姿（<2cm）则跳过 moveL 直接返回成功。"""
+    hx = float(hover_pose.pose.position.x)
+    hy = float(hover_pose.pose.position.y)
+    hz = float(hover_pose.pose.position.z)
+    d = math.sqrt((ee_x - hx)**2 + (ee_y - hy)**2 + (ee_z - hz)**2)
+    if d < 0.02:
+        node.get_logger().info(
+            f"EE already at hover (dist={d*1000:.0f}mm), skipping final moveL"
+        )
+        return True
+    return False
+
+
 """old atomic_actions: execute_move_to."""
 def execute_move_to(*, node, object_name: str) -> bool:
     """
@@ -351,6 +365,9 @@ def execute_move_to(*, node, object_name: str) -> bool:
                 node=node,
                 object_pose_in_base=locked_pose,
             )
+            if _skip_if_already_at_hover(node=node, hover_pose=final_hover_pose,
+                                          ee_x=ee_x, ee_y=ee_y, ee_z=ee_z):
+                return True
             return call_execute_pose_action(
                 node=node,
                 action_client=node.action_client,
@@ -399,6 +416,34 @@ def execute_move_to(*, node, object_name: str) -> bool:
                             f"moveTo tracking: active goal failed for '{object_name}'"
                         )
                         return False
+                    ee_pose2 = _get_current_ee_pose_in_base(node=node)
+                    if ee_pose2 is not None:
+                        ex2 = float(ee_pose2.pose.position.x)
+                        ey2 = float(ee_pose2.pose.position.y)
+                        ez2 = float(ee_pose2.pose.position.z)
+                        xy2 = _distance_xy_xyz_vals(ex2, ey2, obj_x, obj_y)
+                        nz2 = ez2 <= (obj_z + float(node.move_to_lock_z_margin))
+                        if xy2 < float(node.move_to_lock_xy_thresh) or nz2:
+                            locked_pose = last_valid_pose
+                            node._locked_object_poses[object_name] = locked_pose
+                            node.get_logger().info(
+                                f"Locked final pose for '{object_name}' "
+                                f"at ({obj_x:.3f}, {obj_y:.3f}, {obj_z:.3f}), "
+                                f"xy_dist={xy2:.3f}, near_z={nz2}"
+                            )
+                            final_hover_pose = _build_move_to_hover_pose(
+                                node=node,
+                                object_pose_in_base=locked_pose,
+                            )
+                            if _skip_if_already_at_hover(node=node, hover_pose=final_hover_pose,
+                                                          ee_x=ex2, ee_y=ey2, ee_z=ez2):
+                                return True
+                            return call_execute_pose_action(
+                                node=node,
+                                action_client=node.action_client,
+                                target_pose=final_hover_pose,
+                                action_timeout_sec=float(node.move_to_final_hover_timeout_sec),
+                            )
                     active_motion = _send_execute_pose_goal_nonblocking(
                         node=node,
                         target_pose=desired_pose,
@@ -485,6 +530,9 @@ def execute_move_to_new(*, node, object_name: str) -> bool:
                 node=node,
                 object_pose_in_base=locked_pose,
             )
+            if _skip_if_already_at_hover(node=node, hover_pose=final_hover_pose,
+                                          ee_x=ee_x, ee_y=ee_y, ee_z=ee_z):
+                return True
             return call_execute_pose_action(
                 node=node,
                 action_client=node.action_client,
@@ -533,6 +581,34 @@ def execute_move_to_new(*, node, object_name: str) -> bool:
                             f"moveTo tracking: active goal failed for '{object_name}'"
                         )
                         return False
+                    ee_pose2 = _get_current_ee_pose_in_base(node=node)
+                    if ee_pose2 is not None:
+                        ex2 = float(ee_pose2.pose.position.x)
+                        ey2 = float(ee_pose2.pose.position.y)
+                        ez2 = float(ee_pose2.pose.position.z)
+                        xy2 = _distance_xy_xyz_vals(ex2, ey2, obj_x, obj_y)
+                        nz2 = ez2 <= (obj_z + float(node.move_to_lock_z_margin))
+                        if xy2 < float(node.move_to_lock_xy_thresh) or nz2:
+                            locked_pose = last_valid_pose
+                            node._locked_object_poses[object_name] = locked_pose
+                            node.get_logger().info(
+                                f"Locked final pose for '{object_name}' "
+                                f"at ({obj_x:.3f}, {obj_y:.3f}, {obj_z:.3f}), "
+                                f"xy_dist={xy2:.3f}, near_z={nz2}"
+                            )
+                            final_hover_pose = _build_move_to_hover_pose(
+                                node=node,
+                                object_pose_in_base=locked_pose,
+                            )
+                            if _skip_if_already_at_hover(node=node, hover_pose=final_hover_pose,
+                                                          ee_x=ex2, ee_y=ey2, ee_z=ez2):
+                                return True
+                            return call_execute_pose_action(
+                                node=node,
+                                action_client=node.action_client,
+                                target_pose=final_hover_pose,
+                                action_timeout_sec=float(node.move_to_final_hover_timeout_sec),
+                            )
                     active_motion = _send_execute_pose_goal_nonblocking(
                         node=node,
                         target_pose=desired_pose,
@@ -554,14 +630,15 @@ def execute_move_to_new(*, node, object_name: str) -> bool:
 
 
 def execute_release(*, node) -> bool:
-    """release：张开夹爪。"""
+    """release：张开夹爪 → 抬升。"""
     node.get_logger().info("Release: opening gripper (release)...")
     msg = Bool()
     msg.data = False
     node.gripper_pub.publish(msg)
     time.sleep(float(node.gripper_cmd_delay_sec))
     node.get_logger().info("Release completed.")
-    lift_dist = random.uniform(0.05, 0.1)
+
+    lift_dist = float(node.move_to_height_offset)
     try:
         ee_tf = node.tf_buffer.lookup_transform(
             "base_link",
@@ -583,13 +660,13 @@ def execute_release(*, node) -> bool:
         lift_pose.pose.orientation.w = float(ee_tf.transform.rotation.w)
     except Exception as e:
         node.get_logger().error(
-            f"Grip: failed to lookup TF (base_link->right_arm_flange_link) for lift: {e}"
+            f"Release: failed to lookup TF (base_link->right_arm_flange_link) for lift: {e}"
         )
         return False
 
     node.get_logger().info(
         node._green(
-            f"Grip: lifting up randomly by {lift_dist:.3f}m to z={lift_pose.pose.position.z:.3f}"
+            f"Release: lifting up by {lift_dist:.3f}m to z={lift_pose.pose.position.z:.3f}"
         )
     )
     if not call_execute_pose_action(
@@ -599,7 +676,6 @@ def execute_release(*, node) -> bool:
         action_timeout_sec=float(node.action_timeout_sec),
     ):
         return False
-    # release 完成后保持在抬升位置，不再返回硬编码位姿
     node.get_logger().info(
         node._green("Release done, arm stays at lifted position.")
     )
@@ -608,7 +684,7 @@ def execute_release(*, node) -> bool:
 
 def execute_grip(*, node, object_name: str) -> bool:
     """
-    grip：张开夹爪 -> 下探到物体高度（pose_manager）-> 闭合夹爪 -> 随机上抬。
+    grip：张开夹爪 → 下探到物体高度 → 闭合夹爪 → 抬升。
     """
     node.get_logger().info(node._green("Grip: first open the gripper..."))
     msg = Bool()
@@ -620,10 +696,6 @@ def execute_grip(*, node, object_name: str) -> bool:
     if pose_stamped is not None:
         node.get_logger().info(f"Grip: using locked pose for '{object_name}'")
     else:
-        node.get_logger().warn(
-            f"Grip: locked pose missing for '{object_name}', "
-            "fallback to latest pose_manager pose"
-        )
         pose_stamped = _get_object_pose_in_base(node=node, object_name=object_name)
     if pose_stamped is None:
         return False
@@ -641,7 +713,6 @@ def execute_grip(*, node, object_name: str) -> bool:
             f"Grip: object '{object_name}' is too low, clamping z to {grip_z_min:.3f}m"
         )
 
-    # 姿态取当前 tool0
     try:
         ee_tf = node.tf_buffer.lookup_transform(
             "base_link",
@@ -683,36 +754,18 @@ def execute_grip(*, node, object_name: str) -> bool:
     time.sleep(float(node.gripper_cmd_delay_sec))
     node.get_logger().info("Grip completed.")
 
-    # 抬升
-    lift_dist = random.uniform(0.05, 0.1)
-    try:
-        ee_tf = node.tf_buffer.lookup_transform(
-            "base_link",
-            "right_arm_flange_link",
-            Time(),
-            timeout=Duration(seconds=1.0),
-        )
-        lift_pose = PoseStamped()
-        lift_pose.header.frame_id = "base_link"
-        lift_pose.header.stamp = node.get_clock().now().to_msg()
-        lift_pose.pose.position.x = float(ee_tf.transform.translation.x)
-        lift_pose.pose.position.y = float(ee_tf.transform.translation.y)
-        lift_pose.pose.position.z = float(ee_tf.transform.translation.z) + float(
-            lift_dist
-        )
-        lift_pose.pose.orientation.x = float(ee_tf.transform.rotation.x)
-        lift_pose.pose.orientation.y = float(ee_tf.transform.rotation.y)
-        lift_pose.pose.orientation.z = float(ee_tf.transform.rotation.z)
-        lift_pose.pose.orientation.w = float(ee_tf.transform.rotation.w)
-    except Exception as e:
-        node.get_logger().error(
-            f"Grip: failed to lookup TF (base_link->right_arm_flange_link) for lift: {e}"
-        )
-        return False
+    lift_dist = float(node.move_to_height_offset)
+    lift_pose = PoseStamped()
+    lift_pose.header.frame_id = "base_link"
+    lift_pose.header.stamp = node.get_clock().now().to_msg()
+    lift_pose.pose.position.x = float(target_pose.pose.position.x)
+    lift_pose.pose.position.y = float(target_pose.pose.position.y)
+    lift_pose.pose.position.z = float(target_pose.pose.position.z) + float(lift_dist)
+    lift_pose.pose.orientation = target_pose.pose.orientation
 
     node.get_logger().info(
         node._green(
-            f"Grip: lifting up randomly by {lift_dist:.3f}m to z={lift_pose.pose.position.z:.3f}"
+            f"Grip: lifting up by {lift_dist:.3f}m to z={lift_pose.pose.position.z:.3f}"
         )
     )
     if not call_execute_pose_action(

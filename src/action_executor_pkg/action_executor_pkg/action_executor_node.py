@@ -38,16 +38,17 @@ class ActionExecutorNode(Node):
         self.declare_parameter('move_to_z_offset', 0.12)  # 移动到物体上方的高度偏移（米）
         self.declare_parameter('move_to_x_offset', -0.05)  # moveTo: x 方向偏移（米）
         self.declare_parameter('move_to_y_offset', 0.02)  # moveTo: y 方向偏移（米）
+        self.declare_parameter('move_to_z_min_clamp', 0.2)  # moveTo 悬停最低 z 限制（米，0=不限制）
         self.declare_parameter('move_to_grip_z_offset', -0.05)  # 移动到物体上方的高度偏移（米）
         self.declare_parameter('grip_z_clamp', 0.14)  # grip 下探最低 z 限制（米，防止碰撞桌面）
         self.declare_parameter('action_timeout_sec', 20.0)  # Action执行超时时间（秒）
         self.declare_parameter('pose_timeout_sec', 2.0)  # 位姿超时时间（秒）
         self.declare_parameter('pose_wait_timeout_sec', 3.0)  # moveTo/grip：等待物体位姿可用（秒）
-        self.declare_parameter('pose_wait_poll_sec', 0.1)  # 上述等待的轮询间隔（秒）
+        self.declare_parameter('pose_wait_poll_sec', 0.03)  # 上述等待的轮询间隔（秒）
         # moveTo 动态跟踪参数
         self.declare_parameter('move_to_tracking_timeout_sec', 8.0)
         self.declare_parameter('move_to_replan_pos_thresh', 0.04)
-        self.declare_parameter('move_to_poll_sec', 0.10)
+        self.declare_parameter('move_to_poll_sec', 0.05)
         self.declare_parameter('move_to_lock_xy_thresh', 0.08)
         self.declare_parameter('move_to_lock_z_margin', 0.10)
         self.declare_parameter('move_to_pose_jump_reject', 0.08)
@@ -70,6 +71,7 @@ class ActionExecutorNode(Node):
         self.move_to_height_offset = self.get_parameter('move_to_z_offset').get_parameter_value().double_value
         self.move_to_x_offset = self.get_parameter('move_to_x_offset').get_parameter_value().double_value
         self.move_to_y_offset = self.get_parameter('move_to_y_offset').get_parameter_value().double_value
+        self.move_to_z_min_clamp = self.get_parameter('move_to_z_min_clamp').get_parameter_value().double_value
         self.move_to_grip_z_offset = self.get_parameter('move_to_grip_z_offset').get_parameter_value().double_value
         self.grip_z_clamp = self.get_parameter('grip_z_clamp').get_parameter_value().double_value
         self.action_timeout_sec = self.get_parameter('action_timeout_sec').get_parameter_value().double_value
@@ -147,7 +149,7 @@ class ActionExecutorNode(Node):
 
         # 夹爪控制话题：true=close（闭合夹取），false=open（张开释放）
         self.gripper_pub = self.create_publisher(Bool, '/gripper', 10)
-        self.declare_parameter('gripper_cmd_delay_sec', 1.0)  # 夹爪指令发出后的等待时间（秒）
+        self.declare_parameter('gripper_cmd_delay_sec', 0.3)  # 夹爪指令发出后的等待时间（秒）
         self.gripper_cmd_delay_sec = self.get_parameter('gripper_cmd_delay_sec').get_parameter_value().double_value
 
         # 创建任务执行 ActionServer（接收 VLM JSON 并执行任务序列）
@@ -235,8 +237,6 @@ class ActionExecutorNode(Node):
                 result.result_json = json.dumps({"status": "no_actions"})
                 goal_handle.succeed()
                 return result
-            time.sleep(2)  # 模拟处理延迟，实际可根据需要调整或移除 
-            
             for i, act in enumerate(acts):
                 if not isinstance(act, list) or len(act) == 0:
                     self.get_logger().warn(f"Invalid action format at index {i}: {act}")
