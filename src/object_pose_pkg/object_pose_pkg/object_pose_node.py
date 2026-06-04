@@ -251,8 +251,6 @@ class ObjectPoseNode(Node):
             arr.objects.append(pose)
         self.pose_pub.publish(arr)
 
-        #
-
         if not hasattr(self, "_first_publish_logged"):
             self.get_logger().info(
                 f"Publishing /object_pose/target (frame_id={arr.header.frame_id}, "
