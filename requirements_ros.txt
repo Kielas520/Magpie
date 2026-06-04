@@ -1,0 +1,99 @@
+# ──────────────────────────────────────────────────────────────────
+# Magpie (Magpie) — ROS 2 Humble 系统依赖
+# 一键安装:  xargs -a requirements_ros.txt sudo apt install -y
+# ──────────────────────────────────────────────────────────────────
+
+# === 构建工具链 ===
+ros-humble-ament-cmake
+ros-humble-ament-cmake-auto
+ros-humble-ament-cmake-python
+ros-humble-rosidl-default-generators
+ros-humble-rosidl-default-runtime
+python3-colcon-common-extensions
+python3-rosdep
+
+# === ROS 2 核心 ===
+ros-humble-rclcpp
+ros-humble-rclpy
+ros-humble-std-msgs
+ros-humble-geometry-msgs
+ros-humble-sensor-msgs
+ros-humble-vision-msgs
+ros-humble-nav-msgs
+ros-humble-trajectory-msgs
+ros-humble-action-msgs
+ros-humble-builtin-interfaces
+ros-humble-launch
+ros-humble-launch-ros
+
+# === TF2 ===
+ros-humble-tf2
+ros-humble-tf2-ros
+ros-humble-tf2-geometry-msgs
+ros-humble-tf2-eigen
+
+# === 图像与 OpenCV ===
+ros-humble-cv-bridge
+ros-humble-image-transport
+ros-humble-image-transport-plugins
+ros-humble-compressed-image-transport
+ros-humble-camera-info-manager
+ros-humble-message-filters
+ros-humble-vision-opencv
+
+# === MoveIt & MoveIt Servo ===
+ros-humble-moveit
+ros-humble-moveit-core
+ros-humble-moveit-ros
+ros-humble-moveit-ros-planning-interface
+ros-humble-moveit-servo
+ros-humble-moveit-msgs
+
+# === UR5 机器人驱动 (ros-humble-ur-robot-driver 自动拉取下方依赖) ===
+ros-humble-ur-robot-driver
+ros-humble-ur-bringup
+ros-humble-ur-description
+ros-humble-ur-msgs
+ros-humble-ur-client-library
+ros-humble-ur-controllers
+ros-humble-ur-moveit-config
+
+# === ros2_control ===
+ros-humble-ros2-control
+ros-humble-ros2-controllers
+ros-humble-controller-manager
+ros-humble-hardware-interface
+ros-humble-joint-state-broadcaster
+ros-humble-joint-trajectory-controller
+ros-humble-forward-command-controller
+
+# === 可视化 & 模型 ===
+ros-humble-rviz2
+ros-humble-xacro
+ros-humble-urdf
+ros-humble-robot-state-publisher
+ros-humble-joint-state-publisher
+ros-humble-joint-state-publisher-gui
+
+# === 诊断 ===
+ros-humble-diagnostic-updater
+ros-humble-backward-ros
+
+# === Orbbec 相机驱动编译依赖 ===
+libgflags-dev
+nlohmann-json3-dev
+libgoogle-glog-dev
+libdw-dev
+libssl-dev
+mesa-utils
+libgl1-mesa-glx
+
+# ──────────────────────────────────────────────────────────────────
+# Robotiq 2F-140 夹爪 (可选，如使用 Modbus RTU 方式控制):
+#   ros-humble-robotiq-controllers
+# ──────────────────────────────────────────────────────────────────
+# UR5 外部控制 (CB3) 网络配置:
+#   控制柜 External Control URCap -> Host IP: 192.168.10.147
+#   PC 侧 IP 需在同一子网 (192.168.10.x)
+#   Custom port: 50002
+# ──────────────────────────────────────────────────────────────────

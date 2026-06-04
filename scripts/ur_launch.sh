@@ -2,7 +2,7 @@
 set -eo pipefail
 
 # 一定先 source
-source /home/oscar/baige_ws/install/setup.bash
+source /home/oscar/magpie_ws/install/setup.bash
 
 UR_TYPE=${UR_TYPE:-ur5e}
 ROBOT_IP=${ROBOT_IP:-192.168.58.100}

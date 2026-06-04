@@ -3,7 +3,7 @@
 <package format="3">
   <name>gripper_pkg</name>
   <version>0.0.0</version>
-  <description>ChangingTek gripper control via Modbus RTU</description>
+  <description>Robotiq 2F-140 gripper control via Modbus RTU</description>
   <maintainer email="happydrones123@gmail.com">oscar</maintainer>
   <license>MIT</license>
 

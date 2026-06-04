@@ -19,7 +19,7 @@ from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalRespons
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.time import Time
 from rclpy.duration import Duration
-from baige_interfaces.action import ExecutePose, ExecuteTaskSequence
+from magpie_interfaces.action import ExecutePose, ExecuteTaskSequence
 from geometry_msgs.msg import PoseStamped
 from std_msgs.msg import Bool
 import json
@@ -39,6 +39,7 @@ class ActionExecutorNode(Node):
         self.declare_parameter('move_to_x_offset', -0.05)  # moveTo: x 方向偏移（米）
         self.declare_parameter('move_to_y_offset', 0.02)  # moveTo: y 方向偏移（米）
         self.declare_parameter('move_to_grip_z_offset', -0.05)  # 移动到物体上方的高度偏移（米）
+        self.declare_parameter('grip_z_clamp', 0.14)  # grip 下探最低 z 限制（米，防止碰撞桌面）
         self.declare_parameter('action_timeout_sec', 20.0)  # Action执行超时时间（秒）
         self.declare_parameter('pose_timeout_sec', 2.0)  # 位姿超时时间（秒）
         self.declare_parameter('pose_wait_timeout_sec', 3.0)  # moveTo/grip：等待物体位姿可用（秒）
@@ -51,6 +52,10 @@ class ActionExecutorNode(Node):
         self.declare_parameter('move_to_lock_z_margin', 0.10)
         self.declare_parameter('move_to_pose_jump_reject', 0.08)
         self.declare_parameter('move_to_final_hover_timeout_sec', 6.0)
+        # 位姿话题配置
+        self.declare_parameter('pose_topic', '/object_pose/predicted')
+        self.declare_parameter('pose_topic_fallback', '/object_pose/target')
+        self.declare_parameter('use_predicted_pose', True)
         # 兼容旧参数名（已弃用）
         self.declare_parameter('tf_wait_timeout_sec', 6.0)
         self.declare_parameter('tf_wait_poll_sec', 0.1)
@@ -66,6 +71,7 @@ class ActionExecutorNode(Node):
         self.move_to_x_offset = self.get_parameter('move_to_x_offset').get_parameter_value().double_value
         self.move_to_y_offset = self.get_parameter('move_to_y_offset').get_parameter_value().double_value
         self.move_to_grip_z_offset = self.get_parameter('move_to_grip_z_offset').get_parameter_value().double_value
+        self.grip_z_clamp = self.get_parameter('grip_z_clamp').get_parameter_value().double_value
         self.action_timeout_sec = self.get_parameter('action_timeout_sec').get_parameter_value().double_value
         self.pose_timeout_sec = self.get_parameter('pose_timeout_sec').get_parameter_value().double_value
         self.pose_wait_timeout_sec = self.get_parameter('pose_wait_timeout_sec').get_parameter_value().double_value
@@ -89,6 +95,7 @@ class ActionExecutorNode(Node):
         self.move_to_final_hover_timeout_sec = self.get_parameter(
             'move_to_final_hover_timeout_sec'
         ).get_parameter_value().double_value
+        self.use_predicted_pose = self.get_parameter('use_predicted_pose').get_parameter_value().bool_value
         legacy_tf_wait_timeout_sec = self.get_parameter('tf_wait_timeout_sec').get_parameter_value().double_value
         legacy_tf_wait_poll_sec = self.get_parameter('tf_wait_poll_sec').get_parameter_value().double_value
         if self.pose_wait_timeout_sec == 3.0 and legacy_tf_wait_timeout_sec != 3.0:
@@ -108,9 +115,13 @@ class ActionExecutorNode(Node):
             float(self.get_parameter('ee_down_orientation_w').value),
         )
 
+        pose_topic = self.get_parameter('pose_topic').get_parameter_value().string_value
+        pose_topic_fallback = self.get_parameter('pose_topic_fallback').get_parameter_value().string_value
         self.pose_manager = ObjectPoseManager(
             self,
             pose_timeout_sec=float(self.pose_timeout_sec),
+            topic_name=pose_topic,
+            fallback_topic=pose_topic_fallback,
         )
         self._locked_object_poses: dict[str, PoseStamped] = {}
         
@@ -152,6 +163,7 @@ class ActionExecutorNode(Node):
         )
         
         self.get_logger().info("ActionExecutorNode (MVP) started")
+        self.get_logger().info(f"  - Pose topic: {pose_topic}")
         self.get_logger().info(f"  - Move to height offset: {self.move_to_height_offset}m")
         self.get_logger().info(
             f"  - Move to xy offset: ({self.move_to_x_offset}m, {self.move_to_y_offset}m)"
@@ -173,6 +185,7 @@ class ActionExecutorNode(Node):
             f"final_hover_timeout={self.move_to_final_hover_timeout_sec}s"
         )
         self.get_logger().info(f"  - EE fallback orientation (xyzw): {self.ee_down_orientation}")
+        self.get_logger().info(f"  - Grip z clamp: {self.grip_z_clamp}m")
 
     @staticmethod
     def _green(text: str) -> str:

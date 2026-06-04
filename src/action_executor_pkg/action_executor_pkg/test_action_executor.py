@@ -8,7 +8,7 @@
 import rclpy
 from rclpy.node import Node
 from rclpy.action import ActionClient
-from baige_interfaces.action import ExecuteTaskSequence
+from magpie_interfaces.action import ExecuteTaskSequence
 import json
 
 

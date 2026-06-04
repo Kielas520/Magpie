@@ -32,7 +32,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'vlm_engine = vlm_engine_pkg.baige_inference:main',
+            'vlm_engine = vlm_engine_pkg.magpie_inference:main',
             'publisher_image = vlm_engine_pkg.publisher_image:main',
         ],
     },

@@ -1,4 +1,40 @@
-tiktoken
-python-dotenv
-openai
-numpy<2
+# ──────────────────────────────────────────────────────────────────
+# Magpie (Magpie) — Python 依赖
+# 安装: pip install -r requirements.txt
+# ──────────────────────────────────────────────────────────────────
+
+# === VLM 引擎 (vlm_engine_pkg) ===
+openai>=1.0.0              # 通义千问 / 智谱 GLM API
+tiktoken                   # Token 计数
+python-dotenv              # .env API Key 管理
+Pillow                     # 图像处理
+rich                       # CLI 格式化输出
+looptick                   # 异步循环定时器
+
+# === 视觉追踪 (tracking_pkg) ===
+pyzmq                      # ZMQ 远程追踪 (可选)
+
+# === 位姿估计 (object_pose_pkg) ===
+numpy<2                    # 数值计算 (低通滤波、TF 变换)
+opencv-python              # cv2 图像处理 (object_pose 用到)
+scipy                      # 四元数/欧拉角转换
+
+# === 卡尔曼预测器 (kalman_predictor) ===
+numba                      # Numba JIT 加速 12 维 EKF
+
+# === 夹爪控制 (gripper_pkg) ===
+minimalmodbus              # ChangingTek 夹爪 Modbus RTU
+pyserial                   # USB 串口通信
+
+# === 编译工具 (colcon build 所需) ===
+catkin_pkg                 # ROS 包解析
+empy                       # rosidl 模板引擎
+
+# === UR5 测试 (tools/test_ur5_safe.py) ===
+# 无额外 pip 依赖，均使用 rclpy / rcl_interfaces / tf2_ros 等 ROS 包
+
+# === UR5 Ruckig 在线轨迹生成 ===
+ruckig                     # Ruckig 轨迹插值库 (C++ 绑定)
+
+# === UR5 RTDE 实时控制 ===
+ur-rtde                    # RTDE 实时控制接口 (C++ 扩展)

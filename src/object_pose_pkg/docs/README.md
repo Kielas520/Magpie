@@ -32,13 +32,13 @@
 
 ### 订阅
 
-- `/tracking/result` (`baige_interfaces/msg/TrackingResult`)
+- `/tracking/result` (`magpie_interfaces/msg/TrackingResult`)
 - `/camera/depth/image_raw` (`sensor_msgs/msg/Image`)
 - `/camera/depth/camera_info` (`sensor_msgs/msg/CameraInfo`)
 
 ### 发布
 
-- `/object_pose/target` (`baige_interfaces/msg/ObjectPoseArray`)
+- `/object_pose/target` (`magpie_interfaces/msg/ObjectPoseArray`)
 - `/object_debug` (`sensor_msgs/msg/Image`)  
   - 目前在节点代码中保留发布接口，实际逻辑尚未补充。
 - TF：每个物体子坐标系，父坐标系为 `base_frame`
@@ -114,7 +114,7 @@ ros2 run object_pose_pkg object_pose_node \
 - `tf2_geometry_msgs`
 - `cv_bridge`
 - `message_filters`
-- `baige_interfaces`
+- `magpie_interfaces`
 
 ## 未来扩展方向
 

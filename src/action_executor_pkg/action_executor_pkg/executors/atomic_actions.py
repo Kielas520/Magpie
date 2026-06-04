@@ -4,7 +4,7 @@ import time
 
 from rclpy.duration import Duration
 from rclpy.time import Time
-from baige_interfaces.action import ExecutePose
+from magpie_interfaces.action import ExecutePose
 from geometry_msgs.msg import PoseStamped
 from std_msgs.msg import Bool
 
@@ -296,20 +296,24 @@ def execute_move_to(*, node, object_name: str) -> bool:
 
     while time.monotonic() < deadline:
         latest_pose = _get_object_pose_in_base(node=node, object_name=object_name)
-        if latest_pose is not None:
-            if last_valid_pose is None:
+        if node.use_predicted_pose:
+            if latest_pose is not None:
                 last_valid_pose = latest_pose
-            else:
-                jump = _distance_xyz(
-                    latest_pose.pose.position,
-                    last_valid_pose.pose.position,
-                )
-                if jump <= float(node.move_to_pose_jump_reject):
+        else:
+            if latest_pose is not None:
+                if last_valid_pose is None:
                     last_valid_pose = latest_pose
                 else:
-                    node.get_logger().warn(
-                        f"Reject unstable pose jump for '{object_name}': {jump:.3f} m"
+                    jump = _distance_xyz(
+                        latest_pose.pose.position,
+                        last_valid_pose.pose.position,
                     )
+                    if jump <= float(node.move_to_pose_jump_reject):
+                        last_valid_pose = latest_pose
+                    else:
+                        node.get_logger().warn(
+                            f"Reject unstable pose jump for '{object_name}': {jump:.3f} m"
+                        )
 
         if last_valid_pose is None:
             time.sleep(float(node.move_to_poll_sec))
@@ -426,35 +430,34 @@ def execute_move_to_new(*, node, object_name: str) -> bool:
 
     while time.monotonic() < deadline:
         latest_pose = _get_object_pose_in_base(node=node, object_name=object_name)
-        #物体位姿跳变过滤处理
-        if latest_pose is not None:
-            if last_valid_pose is None:
+        if node.use_predicted_pose:
+            if latest_pose is not None:
                 last_valid_pose = latest_pose
-            else:
-                jump = _distance_xyz(
-                    latest_pose.pose.position,
-                    last_valid_pose.pose.position,
-                )
-                if jump <= float(node.move_to_pose_jump_reject):
+        else:
+            if latest_pose is not None:
+                if last_valid_pose is None:
                     last_valid_pose = latest_pose
                 else:
-                    node.get_logger().warn(
-                        f"Reject unstable pose jump for '{object_name}': {jump:.3f} m"
+                    jump = _distance_xyz(
+                        latest_pose.pose.position,
+                        last_valid_pose.pose.position,
                     )
+                    if jump <= float(node.move_to_pose_jump_reject):
+                        last_valid_pose = latest_pose
+                    else:
+                        node.get_logger().warn(
+                            f"Reject unstable pose jump for '{object_name}': {jump:.3f} m"
+                        )
 
-        #物体位姿不可用，等待下一轮
         if last_valid_pose is None:
             time.sleep(float(node.move_to_poll_sec))
             continue
 
-        #获取当前末端位姿
         ee_pose = _get_current_ee_pose_in_base(node=node)
-        #末端位姿不可用，取消旧goal并返回false
         if ee_pose is None:
             if active_motion is not None:
                 _cancel_active_goal(node=node, active_motion=active_motion)
             return False
-        #远近场判断
         obj_x = float(last_valid_pose.pose.position.x)
         obj_y = float(last_valid_pose.pose.position.y)
         obj_z = float(last_valid_pose.pose.position.z)
@@ -464,10 +467,8 @@ def execute_move_to_new(*, node, object_name: str) -> bool:
         xy_dist = _distance_xy_xyz_vals(ee_x, ee_y, obj_x, obj_y)
         near_z = ee_z <= (obj_z + float(node.move_to_lock_z_margin))
 
-        #近场判断
         if xy_dist < float(node.move_to_lock_xy_thresh) or near_z:
             locked_pose = last_valid_pose
-            #锁定物体位姿
             node._locked_object_poses[object_name] = locked_pose
             #记录锁定物体位姿
             node.get_logger().info(
@@ -598,40 +599,11 @@ def execute_release(*, node) -> bool:
         action_timeout_sec=float(node.action_timeout_sec),
     ):
         return False
-    #返回初始位置 (Piper home)
-    initial_position = [0.056, -0.002, 0.209]
-    initial_orientation = [0.098, 0.590, 0.134, 0.790]
-
-    target_pose = PoseStamped()
-    target_pose.header.frame_id = "base_link"
-    target_pose.header.stamp = node.get_clock().now().to_msg()
-    target_pose.pose.position.x = float(initial_position[0])
-    target_pose.pose.position.y = float(initial_position[1])
-    target_pose.pose.position.z = float(initial_position[2])
- 
-    ox, oy, oz, ow = initial_orientation
-    target_pose.pose.orientation.x = ox
-    target_pose.pose.orientation.y = oy
-    target_pose.pose.orientation.z = oz
-    target_pose.pose.orientation.w = ow
-
+    # release 完成后保持在抬升位置，不再返回硬编码位姿
     node.get_logger().info(
-        "Release return-to-initial pose in base_link: "
-        f"({target_pose.pose.position.x:.3f}, "
-        f"{target_pose.pose.position.y:.3f}, "
-        f"{target_pose.pose.position.z:.3f}, "
-        f"{target_pose.pose.orientation.x}, "
-        f"{target_pose.pose.orientation.y}, "
-        f"{target_pose.pose.orientation.z}, "
-        f"{target_pose.pose.orientation.w})"
+        node._green("Release done, arm stays at lifted position.")
     )
-
-    return call_execute_pose_action(
-        node=node,
-        action_client=node.action_client,
-        target_pose=target_pose,
-        action_timeout_sec=float(node.action_timeout_sec),
-    )
+    return True
 
 
 def execute_grip(*, node, object_name: str) -> bool:
@@ -661,12 +633,12 @@ def execute_grip(*, node, object_name: str) -> bool:
     target_pose.header.stamp = node.get_clock().now().to_msg()
     target_pose.pose.position.x = float(pose_stamped.pose.position.x)
     target_pose.pose.position.y = float(pose_stamped.pose.position.y)
-    target_pose.pose.position.z = float(pose_stamped.pose.position.z) - 0.13
-    # 设置电子围栏高度
-    if target_pose.pose.position.z < 0.14:
-        target_pose.pose.position.z = 0.14
+    target_pose.pose.position.z = float(pose_stamped.pose.position.z) - 0.16
+    grip_z_min = float(getattr(node, 'grip_z_clamp', 0.14))
+    if target_pose.pose.position.z < grip_z_min:
+        target_pose.pose.position.z = grip_z_min
         node.get_logger().warn(
-            f"Grip: object '{object_name}' is too low, setting z to 0.140m"
+            f"Grip: object '{object_name}' is too low, clamping z to {grip_z_min:.3f}m"
         )
 
     # 姿态取当前 tool0

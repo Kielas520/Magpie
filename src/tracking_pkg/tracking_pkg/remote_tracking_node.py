@@ -9,8 +9,8 @@ from rclpy.node import Node
 from sensor_msgs.msg import Image
 from cv_bridge import CvBridge
 
-from baige_interfaces.srv import StartTracking, StopTracking
-from baige_interfaces.msg import TrackingResult
+from magpie_interfaces.srv import StartTracking, StopTracking
+from magpie_interfaces.msg import TrackingResult
 
 
 class RemoteTracker:

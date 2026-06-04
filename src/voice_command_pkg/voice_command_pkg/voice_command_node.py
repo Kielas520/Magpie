@@ -1,7 +1,7 @@
 import rclpy
 from rclpy.node import Node
 
-from baige_interfaces.srv import VlmCommand
+from magpie_interfaces.srv import VlmCommand
 
 
 class VoiceCommandNode(Node):

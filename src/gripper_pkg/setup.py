@@ -11,19 +11,18 @@ setup(
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
     ],
-    install_requires=['setuptools', 'minimalmodbus'],
+    install_requires=['setuptools'],
     zip_safe=True,
     maintainer='oscar',
     maintainer_email='happydrones123@gmail.com',
-    description='ChangingTek gripper control via Modbus RTU',
+    description='Robotiq 2F-140 gripper control via Modbus RTU',
     license='MIT',
     extras_require={
         'test': ['pytest'],
     },
     entry_points={
         'console_scripts': [
-            'gripper_node = gripper_pkg.gripper_node:main',
-            'dexterous_hand_float64_gripper_node = gripper_pkg.dexterous_hand_float64_gripper_node:main',
+            'robotiq_2f140_node = gripper_pkg.robotiq_2f140_node:main',
         ],
     },
 )
