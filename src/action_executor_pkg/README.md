@@ -45,8 +45,8 @@
    # 终端3: 启动位姿节点
    ros2 run object_pose_pkg object_pose_node
    
-   # 终端4: 启动ruckig Action服务器（如果还没有运行）
-   # ros2 run ruckig_pkg <相应的节点>
+    # 终端4: 启动RTDE控制器（如果还没有运行）
+    # ros2 run ur_rtde_control_pkg ur_rtde_controller_node
 
    #终端输入指令
    ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand \

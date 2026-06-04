@@ -88,7 +88,7 @@ ros2 run kalman_predictor kalman_predictor_node \
 ```bash
 # 1. 启动原有链路
 ros2 launch orbbec_camera gemini2.launch.py
-ros2 run piper_control_pkg piper_control_node
+ros2 run ur_rtde_control_pkg ur_rtde_controller_node
 ros2 run vlm_engine_pkg vlm_engine
 ros2 run tracking_pkg local_tracking_node
 ros2 run object_pose_pkg object_pose_node

@@ -321,7 +321,7 @@ ros2 launch object_pose_pkg kinect_system.launch.py
 
 ```bash
 ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand \
-  "{command: '请找到画面中的纸巾盒和白纸，把纸巾盒放在白纸上'}"
+  "{command: '请找到画面中的纸巾盒和篮子，把纸巾盒放在篮子上'}"
 ```
 
 VLM 返回 JSON 格式：
