@@ -630,13 +630,14 @@ def execute_move_to_new(*, node, object_name: str) -> bool:
 
 
 def execute_release(*, node) -> bool:
-    """release：张开夹爪。"""
+    """release：张开夹爪 → 抬升。"""
     node.get_logger().info("Release: opening gripper (release)...")
     msg = Bool()
     msg.data = False
     node.gripper_pub.publish(msg)
     time.sleep(float(node.gripper_cmd_delay_sec))
     node.get_logger().info("Release completed.")
+
     lift_dist = float(node.move_to_height_offset)
     try:
         ee_tf = node.tf_buffer.lookup_transform(
@@ -675,7 +676,6 @@ def execute_release(*, node) -> bool:
         action_timeout_sec=float(node.action_timeout_sec),
     ):
         return False
-    # release 完成后保持在抬升位置，不再返回硬编码位姿
     node.get_logger().info(
         node._green("Release done, arm stays at lifted position.")
     )
@@ -684,7 +684,7 @@ def execute_release(*, node) -> bool:
 
 def execute_grip(*, node, object_name: str) -> bool:
     """
-    grip：张开夹爪 -> 下探到物体高度（pose_manager）-> 闭合夹爪 -> 随机上抬。
+    grip：张开夹爪 → 下探到物体高度 → 闭合夹爪 → 抬升。
     """
     node.get_logger().info(node._green("Grip: first open the gripper..."))
     msg = Bool()
@@ -696,10 +696,6 @@ def execute_grip(*, node, object_name: str) -> bool:
     if pose_stamped is not None:
         node.get_logger().info(f"Grip: using locked pose for '{object_name}'")
     else:
-        node.get_logger().warn(
-            f"Grip: locked pose missing for '{object_name}', "
-            "fallback to latest pose_manager pose"
-        )
         pose_stamped = _get_object_pose_in_base(node=node, object_name=object_name)
     if pose_stamped is None:
         return False
@@ -717,7 +713,6 @@ def execute_grip(*, node, object_name: str) -> bool:
             f"Grip: object '{object_name}' is too low, clamping z to {grip_z_min:.3f}m"
         )
 
-    # 姿态取当前 tool0
     try:
         ee_tf = node.tf_buffer.lookup_transform(
             "base_link",
@@ -759,7 +754,6 @@ def execute_grip(*, node, object_name: str) -> bool:
     time.sleep(float(node.gripper_cmd_delay_sec))
     node.get_logger().info("Grip completed.")
 
-    # 抬升 — 复用目标位姿，无需 TF 查询
     lift_dist = float(node.move_to_height_offset)
     lift_pose = PoseStamped()
     lift_pose.header.frame_id = "base_link"
