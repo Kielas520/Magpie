@@ -20,6 +20,16 @@ ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '奶龙，请帮我把纸巾盒放到篮子里'}"
 ```
 
+res
+```bash
+(kielas) tsingtech@tsingtech-Z590-UD:~/Magpie$ ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand   "{command: '奶龙，请帮我把bottle放到篮子里'}"
+requester: making request: magpie_interfaces.srv.VlmCommand_Request(command='奶龙，请帮我把bottle放到篮子里')
+
+response:
+magpie_interfaces.srv.VlmCommand_Response(success=True, result_json='{"say": "目标物体为bottle和篮子，需要将bottle放入篮子中", "task": "抓取bottle，放入篮子中", "acts": [["moveTo", "bottle"], ["grip", "bottle"], ["moveTo", "basket"], ["release"]], "objs": {"bottle": [424, 266, 567, 448], "basket": [593, 137, 824, 414]}}', message='')
+
+```
+
 ## 启动参数
 
 | 参数 | 默认值 | 说明 |

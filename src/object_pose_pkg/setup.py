@@ -26,7 +26,6 @@ setup(
     maintainer_email="user@example.com",
     description="Object pose estimation node: convert 2D tracking results to 3D poses for manipulation.",
     license="Apache-2.0",
-    tests_require=["pytest"],
     entry_points={
         "console_scripts": [
             "object_pose_node = object_pose_pkg.object_pose_node:main",

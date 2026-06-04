@@ -4,7 +4,7 @@
   <name>action_executor_pkg</name>
   <version>0.0.0</version>
   <description>Action Executor for VLM task execution</description>
-  <maintainer email="happydrones123@gmail.com">oscar</maintainer>
+  <maintainer email="zhouxiaoming@tsingtec.com">oscar</maintainer>
   <license>MIT</license>
 
   <depend>rclpy</depend>
