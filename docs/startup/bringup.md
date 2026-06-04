@@ -14,6 +14,12 @@ ros2 launch magpie_bringup full_pipeline_ur5.launch.py \
   gripper_port:=/dev/ttyUSB0
 ```
 
+## 任务调试
+```bash
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
+  "{command: '奶龙，请帮我把纸巾盒放到篮子里'}"
+```
+
 ## 启动参数
 
 | 参数 | 默认值 | 说明 |
@@ -95,7 +101,9 @@ ros2 run vlm_engine_pkg vlm_engine --ros-args -r __ns:=/
 验证:
 ```bash
 ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand "{command: 'test'}"
-```
+```# 5. VLM 服务可用
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
+  "{command: '画面中有什么物体'}"
 
 ### 3. Tracking
 

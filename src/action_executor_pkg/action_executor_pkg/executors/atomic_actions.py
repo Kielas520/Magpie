@@ -1,5 +1,4 @@
 import math
-import random
 import time
 
 from rclpy.duration import Duration
@@ -166,8 +165,9 @@ def _build_move_to_hover_pose(*, node, object_pose_in_base: PoseStamped) -> Pose
         node.move_to_height_offset
     )
 
-    # if target_pose.pose.position.z < 0.565:
-    #     target_pose.pose.position.z = 0.565
+    z_min = float(getattr(node, 'move_to_z_min_clamp', 0.0))
+    if z_min > 0.0 and target_pose.pose.position.z < z_min:
+        target_pose.pose.position.z = z_min
 
     ox, oy, oz, ow = node.ee_down_orientation
     target_pose.pose.orientation.x = ox
@@ -561,7 +561,7 @@ def execute_release(*, node) -> bool:
     node.gripper_pub.publish(msg)
     time.sleep(float(node.gripper_cmd_delay_sec))
     node.get_logger().info("Release completed.")
-    lift_dist = random.uniform(0.05, 0.1)
+    lift_dist = float(node.move_to_height_offset)
     try:
         ee_tf = node.tf_buffer.lookup_transform(
             "base_link",
@@ -583,13 +583,13 @@ def execute_release(*, node) -> bool:
         lift_pose.pose.orientation.w = float(ee_tf.transform.rotation.w)
     except Exception as e:
         node.get_logger().error(
-            f"Grip: failed to lookup TF (base_link->right_arm_flange_link) for lift: {e}"
+            f"Release: failed to lookup TF (base_link->right_arm_flange_link) for lift: {e}"
         )
         return False
 
     node.get_logger().info(
         node._green(
-            f"Grip: lifting up randomly by {lift_dist:.3f}m to z={lift_pose.pose.position.z:.3f}"
+            f"Release: lifting up by {lift_dist:.3f}m to z={lift_pose.pose.position.z:.3f}"
         )
     )
     if not call_execute_pose_action(
@@ -684,7 +684,7 @@ def execute_grip(*, node, object_name: str) -> bool:
     node.get_logger().info("Grip completed.")
 
     # 抬升
-    lift_dist = random.uniform(0.05, 0.1)
+    lift_dist = float(node.move_to_height_offset)
     try:
         ee_tf = node.tf_buffer.lookup_transform(
             "base_link",
@@ -712,7 +712,7 @@ def execute_grip(*, node, object_name: str) -> bool:
 
     node.get_logger().info(
         node._green(
-            f"Grip: lifting up randomly by {lift_dist:.3f}m to z={lift_pose.pose.position.z:.3f}"
+            f"Grip: lifting up by {lift_dist:.3f}m to z={lift_pose.pose.position.z:.3f}"
         )
     )
     if not call_execute_pose_action(
