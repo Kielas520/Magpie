@@ -1,45 +1,63 @@
-# ruckig_interfaces
+# magpie_interfaces
 
-ROS 2 Action Interface 包，定义了 Ruckig 轨迹规划相关的 Action 接口。
+Magpie 项目的公共 ROS 2 接口定义包，集中管理所有自定义 Action、Message 和 Service。
 
-## 包含的 Action
+## Overview
 
-### RobotTrajectory.action
-用于机器人轨迹规划的动作接口。
+`magpie_interfaces` 是 Magpie 系统中的通信基础层，所有其他功能包依赖此包进行 ROS 2 通信。使用 `ament_cmake` 构建，通过 `rosidl_generate_interfaces` 生成接口代码。
 
-**Goal（目标）：**
-- `target_pose`: 目标位姿 (geometry_msgs/PoseStamped)
-- `max_velocity`: 最大速度限制 (geometry_msgs/Twist)
-- `max_acceleration`: 最大加速度限制 (geometry_msgs/Twist)
+## Dependencies
 
-**Result（结果）：**
-- `success`: 执行是否成功 (bool)
-- `error_message`: 错误信息 (string)
+- ROS: `geometry_msgs`, `std_msgs`, `action_msgs`, `sensor_msgs`, `vision_msgs`
+- Build: `rosidl_default_generators`, `rosidl_interface_packages`
 
-**Feedback（反馈）：**
-- `current_pose`: 当前位姿 (geometry_msgs/PoseStamped)
-- `progress`: 完成百分比 0.0-1.0 (float64)
-- `time_remaining`: 剩余时间（秒）(float64)
+## Interfaces
 
-## 构建
+### Actions
 
-```bash
-cd /home/oscar/ruckig_ws
-colcon build --packages-select ruckig_interfaces
-source install/setup.bash
-```
+| Action | Goal | Result | Feedback |
+|--------|------|--------|----------|
+| `ExecutePose` | `target_pose` (PoseStamped) | `success`, `error_message` | `current_pose`, `progress`, `time_remaining` |
+| `ExecuteTaskSequence` | `task_json` (string) | `success`, `actions_executed`, `error_message`, `result_json` | `current_index`, `total`, `current_action_type`, `message` |
 
-## 在其他包中使用
+### Messages
 
-在 `package.xml` 中添加依赖：
+| Message | Fields |
+|---------|--------|
+| `InferenceResult` | `text_output`, `confidence`, `detected_object` |
+| `TrackingResult` | `header`, `session_id`, `object_name`, `bbox` (BoundingBox2D), `tracking_success` |
+| `ObjectPose` | `header`, `item` (物体名), `pose` (geometry_msgs/Pose) |
+| `ObjectPoseArray` | `header`, `objects` (ObjectPose[]) |
 
-```xml
-<depend>ruckig_interfaces</depend>
-```
+### Services
 
-在 Python 代码中导入：
+| Service | Request | Response |
+|---------|---------|----------|
+| `VlmCommand` | `command` (string) | `success`, `result_json`, `message` |
+| `StartTracking` | `frame` (Image), `object_names` (string[]), `bboxes` (float32[]) | `success`, `session_ids`, `message` |
+| `StopTracking` | `session_id` (string) | `success`, `message` |
+
+## Usage
 
 ```python
-from ruckig_interfaces.action import RobotTrajectory
+from magpie_interfaces.action import ExecutePose, ExecuteTaskSequence
+from magpie_interfaces.msg import TrackingResult, ObjectPose, ObjectPoseArray
+from magpie_interfaces.srv import VlmCommand, StartTracking, StopTracking
 ```
 
+## Key Files
+
+```
+magpie_interfaces/
+├── action/ExecutePose.action
+├── action/ExecuteTaskSequence.action
+├── msg/InferenceResult.msg
+├── msg/TrackingResult.msg
+├── msg/ObjectPose.msg
+├── msg/ObjectPoseArray.msg
+├── srv/VlmCommand.srv
+├── srv/StartTracking.srv
+├── srv/StopTracking.srv
+├── CMakeLists.txt
+└── package.xml
+```
