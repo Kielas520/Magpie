@@ -1,4 +1,6 @@
 import os
+import time
+
 import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Bool
@@ -28,6 +30,7 @@ class Robotiq2F140Node(Node):
         retry_interval = self.get_parameter('retry_interval').get_parameter_value().double_value
 
         self.gripper = None
+        self.is_activated = False
         self._try_connect()
 
         if self.gripper is None:
@@ -65,23 +68,60 @@ class Robotiq2F140Node(Node):
             self.get_logger().warn(f'连接夹爪失败: {e}')
 
     def activate_gripper(self):
-        try:
-            self.gripper.activate()
-            self.get_logger().info('发送激活命令 (rACT=1)')
-            time.sleep(0.5)
-            st = self.gripper.get_status()
-            if st:
-                gACT = st["gACT"]
-                gGTO = st["gGTO"]
-                gSTA = st["gSTA"]
-                gFLT = st["gFLT"]
-                gPO = st["gPO"]
+        max_attempts = 3
+        timeout = 5.0
+
+        for attempt in range(max_attempts):
+            try:
+                self.gripper.activate()
                 self.get_logger().info(
-                    f'状态: ACT={gACT} GTO={gGTO} '
-                    f'STA={gSTA} FLT={gFLT} '
-                    f'位置={gPO}')
-        except Exception as e:
-            self.get_logger().error(f'激活失败: {e}')
+                    f'发送激活命令 (rACT=1)，第{attempt+1}次尝试')
+
+                poll_interval = 0.1
+                elapsed = 0.0
+                while elapsed < timeout:
+                    time.sleep(poll_interval)
+                    elapsed += poll_interval
+                    st = self.gripper.get_status()
+                    if not st:
+                        self.get_logger().warn('读取状态失败，重试...')
+                        continue
+
+                    gACT = st['gACT']
+                    gSTA = st['gSTA']
+                    gFLT = st['gFLT']
+                    gPO = st['gPO']
+                    self.get_logger().info(
+                        f'状态: ACT={gACT} GTO={st["gGTO"]} '
+                        f'STA={gSTA} FLT={gFLT} '
+                        f'位置={gPO}')
+
+                    if gACT == 1 and gSTA in (2, 3) and gFLT == 0:
+                        self.is_activated = True
+                        self.get_logger().info(f'✓ 夹爪激活成功 (gSTA={gSTA}, 可操作)')
+                        return
+
+                    if gFLT != 0:
+                        self.get_logger().warn(
+                            f'激活中检测到故障 FLT={gFLT}，将重试激活序列')
+                        break
+
+                if gFLT == 0:
+                    self.get_logger().warn(
+                        f'激活超时 ({timeout}s)，当前 gSTA={gSTA}')
+
+                self.get_logger().info('尝试清除故障...')
+                self.gripper.deactivate()
+                time.sleep(0.3)
+
+            except Exception as e:
+                self.get_logger().error(f'激活过程异常: {e}')
+                time.sleep(0.5)
+
+        self.is_activated = False
+        self.get_logger().error(
+            f'夹爪激活失败，已尝试 {max_attempts} 次。'
+            '请检查 24V 电源是否接通')
 
     def _publish_status(self):
         if self.gripper is None:
@@ -95,6 +135,7 @@ class Robotiq2F140Node(Node):
                 gFLT = st["gFLT"]
                 gPO = st["gPO"]
                 gCU = st["gCU"]
+                self.is_activated = (gACT == 1 and gSTA in (2, 3) and gFLT == 0)
                 msg = String()
                 msg.data = (f'ACT={gACT} GTO={gGTO} '
                             f'STA={gSTA} FLT={gFLT} '
@@ -107,6 +148,13 @@ class Robotiq2F140Node(Node):
         if self.gripper is None:
             self.get_logger().warn('夹爪未连接，忽略指令')
             return
+
+        if not self.is_activated:
+            self.get_logger().warn('夹爪未激活，尝试激活...')
+            self.activate_gripper()
+            if not self.is_activated:
+                self.get_logger().error('夹爪仍无法激活，忽略指令！检查 24V 电源')
+                return
 
         try:
             if msg.data:
@@ -136,9 +184,6 @@ class Robotiq2F140Node(Node):
                     f'实位={gPO} 电流={gCU}')
         except Exception as e:
             self.get_logger().error(f'夹爪通信失败: {e}')
-
-
-import time
 
 
 def main(args=None):

@@ -104,7 +104,20 @@ class Robotiq2F140Agent:
             self._open()
             cmd = self._build_command(1, 0, 0, 0, 0, 0)
             self._write_fc16(0x03E8, cmd)
-            time.sleep(0.5)
+
+    def deactivate(self):
+        """Deactivate gripper (rACT=0) — clears faults"""
+        with self.lock:
+            self._open()
+            cmd = self._build_command(0, 0, 0, 0, 0, 0)
+            self._write_fc16(0x03E8, cmd)
+
+    def is_activated(self):
+        """Return True if gripper is operational (gSTA==2, gACT==1, gFLT==0)"""
+        st = self.get_status()
+        if st is None:
+            return False
+        return st['gACT'] == 1 and st['gSTA'] in (2, 3) and st['gFLT'] == 0
 
     def goto(self, position, speed=128, force=128):
         """Activate and go to position"""

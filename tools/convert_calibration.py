@@ -36,7 +36,7 @@ CFG = {
     # 行为配置
     "rebuild":     False,
     "output":      None,
-    "cache":       "tools/_correction_matrix.json",
+    "cache":       "tools/json/_correction_matrix.json",
 }
 
 # ============================================================
