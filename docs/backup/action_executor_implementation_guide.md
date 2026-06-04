@@ -24,7 +24,7 @@
 ### 步骤0.1：创建ROS 2包
 
 ```bash
-cd /home/oscar/baige_ws_test/src
+cd /home/oscar/magpie_ws_test/src
 ros2 pkg create --build-type ament_python action_executor_pkg
 cd action_executor_pkg
 ```
@@ -39,7 +39,7 @@ cd action_executor_pkg
 
 1. **构建包**：
 ```bash
-cd /home/oscar/baige_ws_test
+cd /home/oscar/magpie_ws_test
 colcon build --packages-select action_executor_pkg
 source install/setup.bash
 ```
@@ -51,7 +51,7 @@ ros2 run action_executor_pkg action_executor_node
 
 3. **测试**（通过服务调用）：
 ```bash
-ros2 action send_goal /action_executor/execute baige_interfaces/action/ExecuteTaskSequence \
+ros2 action send_goal /action_executor/execute magpie_interfaces/action/ExecuteTaskSequence \
   "{task_json: '{\"acts\": [[\"moveTo\", \"red_cup\"]], \"objs\": {\"red_cup\": [248, 497, 383, 912]}}'}"
 ```
 
@@ -148,7 +148,7 @@ class ActionExecutorNode(Node):
 
 可以手动发布ObjectPoseArray消息：
 ```bash
-ros2 topic pub /object_pose/target baige_interfaces/msg/ObjectPoseArray \
+ros2 topic pub /object_pose/target magpie_interfaces/msg/ObjectPoseArray \
   "{header: {stamp: {sec: 0, nanosec: 0}, frame_id: 'camera_link'}, \
    objects: [{header: {}, item: 'red_cup', pose: {position: {x: 0.5, y: 0.3, z: 0.2}, orientation: {w: 1.0}}}]}"
 ```

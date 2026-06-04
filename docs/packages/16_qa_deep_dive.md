@@ -116,7 +116,7 @@
 
 推测合理。此外还有一个细节：发了 `"grasp_pose"` 后紧跟 `time.sleep(2)` ——这是一个硬编码的等待，不是任何回调驱动的确认。如果真的能工作，它依赖"2 秒内机械臂一定到位"的假设，这在真实场景里不可靠。
 
-代码位于 `baige_inference.py:118-124`：
+代码位于 `magpie_inference.py:118-124`：
 ```python
 #机器人进入抓取预备姿态
 self.get_logger().info("机器人进入抓取姿态")
@@ -364,7 +364,7 @@ ros2 run tf2_tools view_frames
 #   object_pose_node 启动时日志会打印 "Loaded calibration from ..."
 
 # ⑦ VLM 是否真的输出了 objs
-ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand \
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: 'test'}"
 # 看返回的 result_json 里 objs 是否非空
 ```

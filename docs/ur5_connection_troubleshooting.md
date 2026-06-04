@@ -161,7 +161,7 @@ ros2 topic list | grep -E "object_pose|execute_pose|target_joints|joint_states"
 ros2 action list
 
 # 直接发 IK 目标（绕过 VLM）
-ros2 action send_goal /execute_pose baige_interfaces/action/ExecutePose "{
+ros2 action send_goal /execute_pose magpie_interfaces/action/ExecutePose "{
   target_pose: {
     header: {frame_id: 'base_link'},
     pose: {

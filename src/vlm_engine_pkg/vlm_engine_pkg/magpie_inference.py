@@ -6,8 +6,8 @@ from rclpy.action import ActionClient
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
 from cv_bridge import CvBridge
-from baige_interfaces.srv import VlmCommand, StartTracking, StopTracking
-from baige_interfaces.action import ExecuteTaskSequence
+from magpie_interfaces.srv import VlmCommand, StartTracking, StopTracking
+from magpie_interfaces.action import ExecuteTaskSequence
 import cv2
 import json
 import time

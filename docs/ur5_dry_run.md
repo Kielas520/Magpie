@@ -36,7 +36,7 @@ ros2 topic echo /ur5_ik_adapter/target_joints
 
 ### 终端 3: 发送 VLM 指令
 ```bash
-ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand \
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '请抓取画面中的box'}"
 ```
 

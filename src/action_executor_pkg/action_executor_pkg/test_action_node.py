@@ -13,7 +13,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.action import ActionClient
 
-from baige_interfaces.action import ExecutePose
+from magpie_interfaces.action import ExecutePose
 from geometry_msgs.msg import PoseStamped, Point, Quaternion, Pose
 
 

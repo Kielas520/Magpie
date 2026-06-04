@@ -59,7 +59,7 @@
 ### 步骤1：创建包
 
 ```bash
-cd /home/oscar/baige_ws_test
+cd /home/oscar/magpie_ws_test
 ./scripts/create_action_executor_pkg.sh
 ```
 

@@ -21,7 +21,7 @@ from rclpy.node import Node
 from rclpy.action import ActionServer, GoalResponse, CancelResponse
 from rclpy.duration import Duration
 
-from baige_interfaces.action import ExecutePose
+from magpie_interfaces.action import ExecutePose
 from sensor_msgs.msg import JointState
 from geometry_msgs.msg import PoseStamped, TransformStamped
 import tf2_ros

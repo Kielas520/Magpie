@@ -50,7 +50,7 @@ ruckig_pkg/
 |----------|------|----------|
 | `ruckig_pose_trajectory_node` | 6DOF 轨迹插值 | 需要同时控制位置和姿态 |
 | `ruckig_position_node` | 3DOF 纯位置插值 | 只需控制 XYZ |
-| `execute_pose_action_node` | /execute_pose ActionServer (6DOF) | 接入百舸上层系统 |
+| `execute_pose_action_node` | /execute_pose ActionServer (6DOF) | 接入Magpie上层系统 |
 | `execute_position_action_node` | /execute_pose ActionServer (3DOF) | 纯位置控制版本 |
 | `ee_velocity_publisher` | 末端速度发布 | 监控用 |
 | `ur_init_pose_node` | 移动 UR 到初始位姿 | 启动初始化 |
@@ -63,7 +63,7 @@ ruckig_pkg/
 | `/next_ee_pose` | 发布 | `PoseStamped` | 当前插值位姿 |
 | `/servo_node/delta_twist_cmds` | 发布 | `TwistStamped` | 发给 UR Servo 的速度指令 |
 | `/interpolated_ee_trajectory_path` | 发布 | `nav_msgs/Path` | RViz 路径可视化 |
-| `/execute_pose` | ActionServer | `ExecutePose` | 百舸标准接口 |
+| `/execute_pose` | ActionServer | `ExecutePose` | Magpie标准接口 |
 | `/reset_current_ee_pose` | 订阅 | `PoseStamped` | 重置规划器起点（3DOF 版本） |
 
 ## RuckigPlanner 算法层

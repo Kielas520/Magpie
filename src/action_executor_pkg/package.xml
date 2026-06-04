@@ -8,7 +8,7 @@
   <license>MIT</license>
 
   <depend>rclpy</depend>
-  <depend>baige_interfaces</depend>
+  <depend>magpie_interfaces</depend>
   <depend>geometry_msgs</depend>
   <depend>std_msgs</depend>
 

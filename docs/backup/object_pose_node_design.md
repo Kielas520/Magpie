@@ -53,7 +53,7 @@
 
 ### 1. 跟踪结果
 - **话题**: `/tracking/result`
-- **类型**: `baige_interfaces/msg/TrackingResult`
+- **类型**: `magpie_interfaces/msg/TrackingResult`
 - **频率**: ~30 Hz（与跟踪更新频率一致）
 - **内容**:
   ```python
@@ -88,7 +88,7 @@
 
 ### 目标 3D 位姿
 - **话题**: `/object_pose/target`
-- **类型**: `baige_interfaces/msg/ObjectPoseArray` (自定义消息，支持多目标)
+- **类型**: `magpie_interfaces/msg/ObjectPoseArray` (自定义消息，支持多目标)
 - **频率**: ~30 Hz（与跟踪更新频率一致）
 - **消息结构**:
   ```python
@@ -106,7 +106,7 @@
 
 ### 自定义消息定义
 
-**文件 1（单个物体位姿）**: `src/baige_interfaces/msg/ObjectPose.msg`
+**文件 1（单个物体位姿）**: `src/magpie_interfaces/msg/ObjectPose.msg`
 
 ```msg
 std_msgs/Header header
@@ -114,11 +114,11 @@ string item                    # 目标物体名称
 geometry_msgs/Pose pose        # 3D 位姿
 ```
 
-**文件 2（多物体位姿数组）**: `src/baige_interfaces/msg/ObjectPoseArray.msg`
+**文件 2（多物体位姿数组）**: `src/magpie_interfaces/msg/ObjectPoseArray.msg`
 
 ```msg
 std_msgs/Header header
-baige_interfaces/ObjectPose[] objects  # 多个物体的位姿列表
+magpie_interfaces/ObjectPose[] objects  # 多个物体的位姿列表
 ```
 
 其中 `geometry_msgs/Pose` 包含：
@@ -285,7 +285,7 @@ def get_depth_at_center(depth_image, u, v, window_size=3):
 - `tf2_geometry_msgs`
 - `cv_bridge`
 - `message_filters` (可选，用于时间同步)
-- `baige_interfaces` (自定义消息)
+- `magpie_interfaces` (自定义消息)
 
 ### Python 依赖
 - `numpy`
@@ -348,7 +348,7 @@ self.declare_parameter('camera_frame', 'camera_link')  # 相机坐标系
 
 5. **发送 VLM 指令**
    ```bash
-   ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand "{command: '找到红色杯子'}"
+   ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand "{command: '找到红色杯子'}"
    ```
 
 6. **订阅 3D 位姿**

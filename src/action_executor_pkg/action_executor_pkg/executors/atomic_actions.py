@@ -4,7 +4,7 @@ import time
 
 from rclpy.duration import Duration
 from rclpy.time import Time
-from baige_interfaces.action import ExecutePose
+from magpie_interfaces.action import ExecutePose
 from geometry_msgs.msg import PoseStamped
 from std_msgs.msg import Bool
 

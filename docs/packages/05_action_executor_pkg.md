@@ -9,7 +9,7 @@
 | 项目 | 说明 |
 |------|------|
 | 构建类型 | `ament_python` |
-| ROS 依赖 | `rclpy`, `baige_interfaces`, `geometry_msgs`, `tf2_ros` |
+| ROS 依赖 | `rclpy`, `magpie_interfaces`, `geometry_msgs`, `tf2_ros` |
 | 启动入口 | `ros2 run action_executor_pkg action_executor_node` |
 
 ## 文件结构

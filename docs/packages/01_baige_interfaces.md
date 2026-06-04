@@ -1,8 +1,8 @@
-# baige_interfaces — 自定义 ROS 2 接口
+# magpie_interfaces — 自定义 ROS 2 接口
 
 ## 概述
 
-`baige_interfaces` 是百舸项目的**公共接口定义包**，集中管理所有自定义 ROS 2 Action、Message 和 Service。其他所有功能包都依赖此包进行通信。
+`magpie_interfaces` 是Magpie项目的**公共接口定义包**，集中管理所有自定义 ROS 2 Action、Message 和 Service。其他所有功能包都依赖此包进行通信。
 
 ## 基础信息
 
@@ -96,11 +96,11 @@ Response: success (bool), message (string)
 
 ```python
 # Action
-from baige_interfaces.action import ExecutePose, ExecuteTaskSequence
+from magpie_interfaces.action import ExecutePose, ExecuteTaskSequence
 
 # Message
-from baige_interfaces.msg import TrackingResult, ObjectPose, ObjectPoseArray
+from magpie_interfaces.msg import TrackingResult, ObjectPose, ObjectPoseArray
 
 # Service
-from baige_interfaces.srv import VlmCommand, StartTracking, StopTracking
+from magpie_interfaces.srv import VlmCommand, StartTracking, StopTracking
 ```

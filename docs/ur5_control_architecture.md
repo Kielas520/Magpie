@@ -94,6 +94,6 @@ action_executor_node (Client)                execute_pose_action_node (Server)
 - `src/action_executor_pkg/action_executor_pkg/executors/atomic_actions.py` — 核心运动逻辑
 - `src/action_executor_pkg/action_executor_pkg/action_executor_node.py` — 主调度节点
 - `src/ruckig_pkg/ruckig_pkg/ur5_ik_adapter_node.py` — Numerical IK + Action 桥接
-- `src/baige_interfaces/action/ExecutePose.action` — ExecutePose Action 定义
+- `src/magpie_interfaces/action/ExecutePose.action` — ExecutePose Action 定义
 - `src/bringup/launch/full_pipeline_ur5.launch.py` — UR5 全管线启动文件
 - `docs/ur5_control.md` — UR5 控制文档 (关节轨迹/笛卡尔测试命令)

@@ -1,7 +1,7 @@
 # conda 环境 `kielas` 配置指南
 
 > 适用机器：Linux (tsingtech-Z590-UD, Ubuntu 22.04)  
-> 目的：为百舸项目创建独立的 conda 环境，避免与 base 环境冲突，解决 colcon build 缺少 `catkin_pkg`、`em` 等包的问题
+> 目的：为Magpie项目创建独立的 conda 环境，避免与 base 环境冲突，解决 colcon build 缺少 `catkin_pkg`、`em` 等包的问题
 
 ---
 

@@ -129,7 +129,7 @@ for attempt in range(10):
 
 ```bash
 # 一句话控制：VLM 理解场景后自动生成抓取序列
-ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand \
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '请找到画面中的红色杯子'}"
 ```
 
@@ -139,7 +139,7 @@ ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand \
 
 ```bash
 # 直接告诉末端去哪
-ros2 action send_goal /execute_pose baige_interfaces/action/ExecutePose "
+ros2 action send_goal /execute_pose magpie_interfaces/action/ExecutePose "
 {
   target_pose: {
     header: {frame_id: 'base_link'},

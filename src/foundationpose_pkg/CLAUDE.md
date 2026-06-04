@@ -36,8 +36,8 @@
 |------|------|
 | `vlm_core/chatbot.py` | `ChatBot` 类：封装 OpenAI SDK，streaming + JSON提取 + token计数 |
 | `vlm_core/config.py` | LLM 配置：本地 vLLM (192.168.10.242:12067) / DashScope / 智谱 |
-| `vlm_core/prompt.py` | System prompts：`BAIGE_PROMPT`(机械臂规划) / `IMG_TO_BBOX`(目标检测) |
-| `baige_inference.py` | ROS2 节点：订阅相机 → `/vlm/task_command` 服务 → 调 ChatBot → 返回 bbox+acts |
+| `vlm_core/prompt.py` | System prompts：`MAGPIE_PROMPT`(机械臂规划) / `IMG_TO_BBOX`(目标检测) |
+| `magpie_inference.py` | ROS2 节点：订阅相机 → `/vlm/task_command` 服务 → 调 ChatBot → 返回 bbox+acts |
 
 **关键特征**：
 - 通信方式：**HTTP/HTTPS**（OpenAI Python SDK，OpenAI-compatible API）
@@ -88,7 +88,7 @@
 │  │  vlm_engine_pkg   │  │  foundationpose_pkg (重写)               │       │
 │  │  (复用, 不改)      │  │                                        │       │
 │  │                  │  │  直接 import vlm_engine_pkg.vlm_core:    │       │
-│  │  baige_inference │  │    ChatBot, LLM_CONFIGS, FP_*_PROMPT    │       │
+│  │  magpie_inference │  │    ChatBot, LLM_CONFIGS, FP_*_PROMPT    │       │
 │  │  感知+规划       │  │                                        │       │
 │  │                  │  │  ┌─────────────────────────────┐       │       │
 │  │  /vlm/task      │  │  │  FoundationPoseBridge        │       │       │
@@ -416,7 +416,7 @@ IMPORTANT:
 | `/camera/color/image_raw` | `sensor_msgs/Image` | RGB（VLM 评估用 + 发送给 FP 服务器） |
 | `/camera/depth/image_raw` | `sensor_msgs/Image` | Depth（发送给 FP 服务器） |
 | `/camera/color/camera_info` | `sensor_msgs/CameraInfo` | 内参 K |
-| `/vlm/task_command` | `baige_interfaces/srv/VlmCommand` | **[新增订阅]** 监听 VLM 服务调用结果，提取 bbox+object_name 触发 FP register |
+| `/vlm/task_command` | `magpie_interfaces/srv/VlmCommand` | **[新增订阅]** 监听 VLM 服务调用结果，提取 bbox+object_name 触发 FP register |
 
 **发布**：
 
@@ -555,9 +555,9 @@ T1-Tn: Track 帧 (每 33ms 一帧 @30fps)
 
 ## 五、与现有 vlm_engine_pkg 工作流的配合
 
-### 5.1 与 baige_inference.py 的关系
+### 5.1 与 magpie_inference.py 的关系
 
-`baige_inference.py` 的工作流：
+`magpie_inference.py` 的工作流：
 
 ```
 用户命令 ("找到白色方块")
@@ -566,7 +566,7 @@ T1-Tn: Track 帧 (每 33ms 一帧 @30fps)
 /vlm/task_command 服务
     │
     ▼
-ChatBot.chat(BAIGE_PROMPT, rgb_image)  →  {say, task, acts, objs}
+ChatBot.chat(MAGPIE_PROMPT, rgb_image)  →  {say, task, acts, objs}
     │
     ├── objs: {"white_block": [400, 347, 472, 492]}  ← 绝对像素坐标 bbox
     │

@@ -56,7 +56,7 @@ ros2 run vlm_engine_pkg vlm_engine
 ### 服务接口信息
 
 - **服务名称**：`/vlm/task_command`
-- **服务类型**：`baige_interfaces/srv/VlmCommand`
+- **服务类型**：`magpie_interfaces/srv/VlmCommand`
 
 ### 服务请求字段
 
@@ -77,21 +77,21 @@ message: string         # 附加信息（如错误描述）
 #### 示例 1：查找白色方块
 
 ```bash
-ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand \
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '请找到画面中的白色方块'}"
 ```
 
 #### 示例 2：查找红色水杯
 
 ```bash
-ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand \
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '请找到画面中的红色水杯'}"
 ```
 
 #### 示例 3：查找黄色玩偶
 
 ```bash
-ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand \
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '请找到画面中的黄色玩偶'}"
 ```
 
@@ -202,9 +202,9 @@ ros2 run rqt_image_view rqt_image_view /vlm/debug_image
 - **发布**：
   - `/vlm/debug_image` (sensor_msgs/Image)
 - **服务**：
-  - `/vlm/task_command` (baige_interfaces/srv/VlmCommand)
+  - `/vlm/task_command` (magpie_interfaces/srv/VlmCommand)
 - **客户端调用**：
-  - `/tracking/start` (baige_interfaces/srv/StartTracking)
-  - `/tracking/stop` (baige_interfaces/srv/StopTracking)
+  - `/tracking/start` (magpie_interfaces/srv/StartTracking)
+  - `/tracking/stop` (magpie_interfaces/srv/StopTracking)
 - **Action 客户端**：
-  - `/action_executor/execute` (baige_interfaces/action/ExecuteTaskSequence)
+  - `/action_executor/execute` (magpie_interfaces/action/ExecuteTaskSequence)

@@ -9,7 +9,7 @@
 | 项目 | 说明 |
 |------|------|
 | 构建类型 | `ament_python` |
-| ROS 依赖 | `rclpy`, `baige_interfaces` |
+| ROS 依赖 | `rclpy`, `magpie_interfaces` |
 | 启动入口 | `ros2 run voice_command_pkg voice_command_node` |
 | 状态 | **Stub — 语音识别逻辑未实现** |
 
@@ -51,7 +51,7 @@
 语音指令功能可以直接通过命令行手动调用：
 
 ```bash
-ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand \
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '请找到画面中的红色苹果'}"
 ```
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.8)
-project(bringup)
+project(magpie_bringup)
 
 find_package(ament_cmake REQUIRED)
 

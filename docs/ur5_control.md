@@ -77,7 +77,7 @@ ros2 topic pub /scaled_joint_trajectory_controller/joint_trajectory \
 ## 发送 Cartesian 目标
 
 ```bash
-ros2 action send_goal /execute_pose baige_interfaces/action/ExecutePose "{
+ros2 action send_goal /execute_pose magpie_interfaces/action/ExecutePose "{
   target_pose: {
     header: {frame_id: 'base_link'},
     pose: {

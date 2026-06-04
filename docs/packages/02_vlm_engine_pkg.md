@@ -10,7 +10,7 @@
 |------|------|
 | 构建类型 | `ament_python` |
 | Python 依赖 | `rich`, `openai`, `tiktoken`, `python-dotenv`, `Pillow` |
-| ROS 依赖 | `rclpy`, `sensor_msgs`, `cv_bridge`, `baige_interfaces` |
+| ROS 依赖 | `rclpy`, `sensor_msgs`, `cv_bridge`, `magpie_interfaces` |
 | 启动入口 | `ros2 run vlm_engine_pkg vlm_engine` |
 
 ## 文件结构
@@ -18,11 +18,11 @@
 ```
 vlm_engine_pkg/
 ├── vlm_engine_pkg/
-│   ├── baige_inference.py      # 主 ROS 节点 (VlmRobotNode, 332行)
+│   ├── magpie_inference.py      # 主 ROS 节点 (VlmRobotNode, 332行)
 │   └── vlm_core/               # 与 ROS 解耦的核心算法层
 │       ├── chatbot.py          # ChatBot 客户端 (OpenAI API 封装)
 │       ├── config.py           # LLM 模型配置 (14 种模型)
-│       ├── prompt.py           # 系统提示词 (BAIGE_PROMPT 等)
+│       ├── prompt.py           # 系统提示词 (MAGPIE_PROMPT 等)
 │       ├── vis.py              # 可视化 (画框)
 │       └── main.py             # 离线测试脚本
 ```
@@ -93,7 +93,7 @@ vlm_engine_pkg/
 
 ## 核心 Prompt (`prompt.py`)
 
-`BAIGE_PROMPT` 是约 300 行的系统提示词，定义：
+`MAGPIE_PROMPT` 是约 300 行的系统提示词，定义：
 - 可执行的动作类型：`moveTo`, `moveOut`, `grip`, `clean`, `release`, `handOver`
 - 输出 JSON 格式规范（`say`, `task`, `acts`, `objs`）
 - 约 20 个 few-shot 示例场景（颜色识别、空间关系、多物体操作等）

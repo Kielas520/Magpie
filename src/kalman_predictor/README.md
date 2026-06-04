@@ -81,7 +81,7 @@ ros2 run kalman_predictor kalman_predictor_node \
 | `r_xyz` | 0.005 | 测量噪声标准差 (m)，越大越不信任原始观测 |
 | `max_jump_dist` | 0.15 | 跳变阻断阈值 (m)，相邻帧位差距超此值则重启滤波器 |
 
-## 接入百舸主链路
+## 接入Magpie主链路
 
 插入在 `object_pose_pkg` 和 `action_executor_pkg` 之间：
 

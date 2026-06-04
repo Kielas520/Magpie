@@ -108,7 +108,7 @@ goal_handle.succeed()
 | **OpenAI 兼容 API 协议** | 本地 vLLM、阿里 DashScope、智谱都用同一套协议 |
 | **Vision-Language Models** | Qwen-VL 系列（4B~235B）、GLM-4.5V |
 | **Base64 图像编码** | 把 OpenCV 图像编码为 base64 字符串传给 LLM |
-| **Prompt Engineering** | `BAIGE_PROMPT` 约 300 行，定义输出格式 + 20 个 few-shot 示例 |
+| **Prompt Engineering** | `MAGPIE_PROMPT` 约 300 行，定义输出格式 + 20 个 few-shot 示例 |
 | **tiktoken** | 统计 token 数，控制上下文长度 |
 | **python-dotenv** | 管理 API Key（TONGYI_API_KEY, ZHIPU_API_KEY） |
 | **流式响应** (stream=True) | 实时打印 LLM 输出 |
@@ -356,7 +356,7 @@ ros2 launch object_pose_pkg calibration_check.launch.py
   → 写一个 Action 的 Server/Client
   → 写一个 launch 文件
 
-第 3 天：读百舸代码
+第 3 天：读Magpie代码
   → 从 action_executor_pkg 开始（最接近业务逻辑）
   → 再看 vlm_engine_pkg（理解 VLM 调用流程）
   → 再看 object_pose_pkg（理解位置估计）

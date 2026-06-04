@@ -1,4 +1,4 @@
-# Baige (百舸) — VLM + Tracking + Manipulation 工作空间
+# Magpie (Magpie) — VLM + Tracking + Manipulation 工作空间
 
 基于 ROS 2 Humble 的视觉-语言-操作一体化机器人系统，使用 Qwen-VL 多模态大模型理解自然语言指令，通过 CSRT 跟踪 + 深度投影获取物体 3D 位姿，控制 **Piper 机械臂**（通过 piper_sdk CAN 接口）执行抓取任务。
 
@@ -6,7 +6,7 @@
 
 ```
 src/
-├── baige_interfaces/      # 自定义 ROS 2 消息/服务/动作定义
+├── magpie_interfaces/      # 自定义 ROS 2 消息/服务/动作定义
 ├── vlm_engine_pkg/        # VLM 推理节点 (Qwen-VL, 通义千问/智谱)
 ├── voice_command_pkg/     # 语音指令节点 (ASR 占位, 调用 /vlm/task_command)
 ├── tracking_pkg/          # 视觉跟踪节点 (CSRT 本地跟踪 / ZMQ 远程跟踪)

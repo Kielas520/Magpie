@@ -37,7 +37,7 @@ ros2 run ruckig_pkg ruckig_position_trajectory_node
 ros2 run ruckig_pkg execute_position_action_node 
 ```
 
-## 启动百舸模型部分
+## 启动Magpie模型部分
 
 ### 首先启动vlm核心节点
 
@@ -79,7 +79,7 @@ ros2 run object_pose_pkg object_pose_node
 ##### 服务调用
 
 ```
-ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand \
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '请找到画面中的红色苹果'}"
 ```
 

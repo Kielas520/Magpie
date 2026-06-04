@@ -29,7 +29,7 @@ import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Header
 from geometry_msgs.msg import Point, Pose, Quaternion
-from baige_interfaces.msg import ObjectPose, ObjectPoseArray
+from magpie_interfaces.msg import ObjectPose, ObjectPoseArray
 
 # ── VLM ────────────────────────────────────────────────────────────────
 from vlm_engine_pkg.vlm_core.chatbot import ChatBot

@@ -20,7 +20,7 @@ setup(
     + [(f"share/{package_name}/{os.path.dirname(j)}", [j]) for j in json_files],
     install_requires=["setuptools"],
     zip_safe=True,
-    maintainer="baige_user",
+    maintainer="magpie_user",
     maintainer_email="user@example.com",
     description="Object pose estimation node: convert 2D tracking results to 3D poses for manipulation.",
     license="Apache-2.0",

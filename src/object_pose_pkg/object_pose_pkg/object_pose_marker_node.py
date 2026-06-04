@@ -7,7 +7,7 @@
 import rclpy
 from rclpy.node import Node
 from visualization_msgs.msg import Marker, MarkerArray
-from baige_interfaces.msg import ObjectPoseArray
+from magpie_interfaces.msg import ObjectPoseArray
 from geometry_msgs.msg import Pose
 
 

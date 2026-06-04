@@ -21,7 +21,7 @@ setup(
     zip_safe=True,
     maintainer='tsingtech',
     maintainer_email='zhouxiaoming@tsingtec.com',
-    description='Kalman predictor package with forward delay compensation for Baige project',
+    description='Kalman predictor package with forward delay compensation for Magpie project',
     license='Apache-2.0',
     extras_require={
         'test': [

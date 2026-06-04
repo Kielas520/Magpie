@@ -22,8 +22,8 @@ import rclpy
 from rclpy.node import Node
 from rclpy.callback_groups import ReentrantCallbackGroup
 
-from baige_interfaces.srv import VlmCommand
-from baige_interfaces.msg import ObjectPoseArray
+from magpie_interfaces.srv import VlmCommand
+from magpie_interfaces.msg import ObjectPoseArray
 from geometry_msgs.msg import PoseStamped
 
 

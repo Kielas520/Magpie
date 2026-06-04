@@ -10,7 +10,7 @@
 |------|------|
 | 构建类型 | `ament_python` |
 | SDK | `piper_sdk` (C_PiperInterface_V2, CAN 通信) |
-| ROS 依赖 | `rclpy`, `geometry_msgs`, `tf2_ros`, `baige_interfaces` |
+| ROS 依赖 | `rclpy`, `geometry_msgs`, `tf2_ros`, `magpie_interfaces` |
 | 启动入口 | `ros2 run piper_control_pkg piper_control_node` / `ros2 run piper_control_pkg sim_piper_node` |
 
 ## 两个节点

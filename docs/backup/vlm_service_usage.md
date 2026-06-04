@@ -3,7 +3,7 @@
 ## 服务信息
 
 - **服务名称**：`/vlm/task_command`
-- **服务类型**：`baige_interfaces/srv/VlmCommand`
+- **服务类型**：`magpie_interfaces/srv/VlmCommand`
 - **请求参数**：`command` (string) - 自然语言指令
 - **返回参数**：
   - `success` (bool) - 是否处理成功
@@ -15,7 +15,7 @@
 ### 方式1：使用ros2 service call
 
 ```bash
-ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand "{command: '请找到画面中的红色杯子'}"
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand "{command: '请找到画面中的红色杯子'}"
 ```
 
 
@@ -23,22 +23,22 @@ ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand "{command: '
 
 ### 示例1：查找物体
 ```bash
-ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand "{command: '请找到画面中的红色杯子'}"
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand "{command: '请找到画面中的红色杯子'}"
 ```
 
 ### 示例2：抓取物体
 ```bash
-ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand "{command: '帮我抓取红色杯子'}"
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand "{command: '帮我抓取红色杯子'}"
 ```
 
 ### 示例3：移动到物体
 ```bash
-ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand "{command: '移动到红色杯子'}"
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand "{command: '移动到红色杯子'}"
 ```
 
 ### 示例4：清理桌面
 ```bash
-ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand "{command: '把桌子擦干净'}"
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand "{command: '把桌子擦干净'}"
 ```
 
 ## 预期返回
@@ -79,7 +79,7 @@ ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand "{command: '
    - `result_json` 字段包含完整的JSON字符串
    - 可以使用 `jq` 工具格式化查看：
      ```bash
-     ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand "{command: '找到红色杯子'}" | grep result_json | jq
+     ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand "{command: '找到红色杯子'}" | grep result_json | jq
      ```
 
 ## 完整工作流程
@@ -96,7 +96,7 @@ ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand "{command: '
 
 3. **调用服务**：
    ```bash
-   ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand "{command: '找到红色杯子'}"
+   ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand "{command: '找到红色杯子'}"
    ```
 
 4. **查看结果**：

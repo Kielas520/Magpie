@@ -19,7 +19,7 @@ from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalRespons
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.time import Time
 from rclpy.duration import Duration
-from baige_interfaces.action import ExecutePose, ExecuteTaskSequence
+from magpie_interfaces.action import ExecutePose, ExecuteTaskSequence
 from geometry_msgs.msg import PoseStamped
 from std_msgs.msg import Bool
 import json

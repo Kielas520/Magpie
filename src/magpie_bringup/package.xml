@@ -1,9 +1,9 @@
 <?xml version="1.0"?>
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
-  <name>bringup</name>
+  <name>magpie_bringup</name>
   <version>0.0.1</version>
-  <description>百舸总启动包，包含全管线 launch 文件</description>
+  <description>Magpie总启动包，包含全管线 launch 文件</description>
   <maintainer email="zhouxiaoming@tsingtec.com">tsingtech</maintainer>
   <license>MIT</license>
 

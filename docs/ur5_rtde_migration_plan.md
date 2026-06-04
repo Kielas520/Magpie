@@ -47,7 +47,7 @@
 | `src/ruckig_pkg/ruckig_pkg/ur5_ik_adapter_node.py` | Cartesian PoseStamped → 数值 IK → FollowJointTrajectory Action |
 | `src/keyboard_control_pkg/keyboard_control_pkg/keyboard_control_node.py` | 键盘步进控制，急停发 FollowJointTrajectory |
 | `scripts/ur_launch.sh` | 旧 MoveIt Servo 路径启动脚本（已基本废弃） |
-| `src/baige_interfaces/action/ExecutePose.action` | 共享 Action 接口（迁移后不变） |
+| `src/magpie_interfaces/action/ExecutePose.action` | 共享 Action 接口（迁移后不变） |
 
 ## 三、目标链路（RTDE）
 
@@ -115,7 +115,7 @@ Client (action_executor / keyboard_control_node)
 
 | 文件 | 说明 |
 |------|------|
-| `package.xml` | ROS 2 包声明，依赖 `rclpy`, `baige_interfaces`, `sensor_msgs`, `geometry_msgs`, `std_msgs`, `tf2_ros` |
+| `package.xml` | ROS 2 包声明，依赖 `rclpy`, `magpie_interfaces`, `sensor_msgs`, `geometry_msgs`, `std_msgs`, `tf2_ros` |
 | `setup.py` | 注册 `ur_rtde_controller_node` entry point |
 | `setup.cfg` | Python 包配置（`scripts_dir` 指向 `scripts`，`install_dir` 指向 `lib/ur_rtde_control_pkg`） |
 | `ur_rtde_control_pkg/__init__.py` | 空文件 |
@@ -285,7 +285,7 @@ def _emergency_stop(self):
 | 文件 | 原因 |
 |------|------|
 | `src/ruckig_pkg/ruckig_pkg/ur5_ik_adapter_node.py` | 保留不动，便于回退 |
-| `src/baige_interfaces/action/ExecutePose.action` | 接口不变，无需修改 |
+| `src/magpie_interfaces/action/ExecutePose.action` | 接口不变，无需修改 |
 | `src/action_executor_pkg/` | 上游零改动 |
 | `src/vlm_engine_pkg/` | 上游零改动 |
 | `src/tracking_pkg/` | 上游零改动 |
@@ -306,7 +306,7 @@ def _emergency_stop(self):
 
 | 名称 | 类型 | 说明 |
 |------|------|------|
-| `/execute_pose` | `baige_interfaces/ExecutePose` | 与旧方案接口完全一致 |
+| `/execute_pose` | `magpie_interfaces/ExecutePose` | 与旧方案接口完全一致 |
 
 ## 六、UR5 示教器配置
 

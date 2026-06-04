@@ -11,7 +11,7 @@
 
 ### 1.1 当前系统
 
-百舸项目已在 Piper 机械臂上实现端到端闭环：
+Magpie项目已在 Piper 机械臂上实现端到端闭环：
 
 ```
 相机 → VLM推理 → CSRT追踪 → 3D位姿估计 → 动作执行 → 机械臂控制
@@ -39,7 +39,7 @@
 
 ### 1.4 为什么不改 CSRT
 
-CSRT 在百舸架构中承担了两个职责，但这两个职责是**冲突的**：
+CSRT 在Magpie架构中承担了两个职责，但这两个职责是**冲突的**：
 
 1. **保持器（holder）**：锁定 VLM 识别到的物体，为后续位姿估计提供持续输入
 2. **追踪器（tracker）**：真正跟踪物体在图像中的运动
@@ -275,7 +275,7 @@ predicted_z = kf_filtered.z + 0
 ### Phase 1：依赖确认（半天）
 
 - [ ] 确认 `python3-numpy` 已安装（Kalman 矩阵运算）
-- [ ] 确认 `baige_interfaces` 中 `ObjectPoseArray` 可直接复用
+- [ ] 确认 `magpie_interfaces` 中 `ObjectPoseArray` 可直接复用
 - [ ] 确认 `action_executor_pkg` 中订阅话题是否已参数化（如未，需加参数）
 
 ### Phase 2：核心节点开发（1-2 天）

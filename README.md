@@ -1,4 +1,4 @@
-# 百舸 (Baige) 使用教程
+# Magpie (Magpie) 使用教程
 
 > 基于 ROS 2 Humble 的视觉-语言-操作一体化机器人系统。  
 > 自然语言指令 → Qwen-VL 视觉理解 → CSRT 跟踪 → 深度投影 3D 位姿 → 卡尔曼预测 → Piper 机械臂抓取。
@@ -117,7 +117,7 @@ source /home/tsingtech/Azure_Kinect_ROS_Driver/install/setup.bash
 
 ```bash
 git clone --recurse-submodules -b feature/q5-dual-arm \
-  https://gitee.com/oscarwsh/baige_ros2_humble.git \
+  https://gitee.com/oscarwsh/magpie_ros2_humble.git \
   ~/synapath_ros_multimodal/synapath_ros_multimodal_control
 ```
 
@@ -145,10 +145,10 @@ colcon build --symlink-install
 
 `--symlink-install` 使 Python 代码修改后无需重新编译，重启节点即可生效。
 
-如果编译遇到 `baige_interfaces` 未找到，先单独编译接口包：
+如果编译遇到 `magpie_interfaces` 未找到，先单独编译接口包：
 
 ```bash
-colcon build --packages-select baige_interfaces
+colcon build --packages-select magpie_interfaces
 source install/setup.bash
 colcon build --symlink-install
 ```
@@ -163,7 +163,7 @@ source ~/synapath_ros_multimodal/synapath_ros_multimodal_control/install/setup.b
 
 ## 4. API Key 配置
 
-百舸通过云大模型 API 进行视觉理解。
+Magpie通过云大模型 API 进行视觉理解。
 
 ### 4.1 支持的后端
 
@@ -320,7 +320,7 @@ ros2 launch object_pose_pkg kinect_system.launch.py
 ### 发送测试指令
 
 ```bash
-ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand \
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '请找到画面中的纸巾盒和篮子，把纸巾盒放在篮子上'}"
 ```
 
@@ -608,7 +608,7 @@ CSRT 追踪
 
 | 包 | 状态 | 用途 |
 |----|------|------|
-| `baige_interfaces` | 稳定 | 公共 ROS 2 接口定义 |
+| `magpie_interfaces` | 稳定 | 公共 ROS 2 接口定义 |
 | `vlm_engine_pkg` | 可用 | VLM 推理，自然语言 → JSON |
 | `tracking_pkg` | 可用 | CSRT 视觉追踪（本地/远程） |
 | `object_pose_pkg` | 可用 | 2D bbox + 深度 → 3D 位姿，低通滤波 |

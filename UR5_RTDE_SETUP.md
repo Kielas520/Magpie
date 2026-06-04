@@ -152,7 +152,7 @@ ros2 launch bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174 \
 
 | 名称 | 类型 | 说明 |
 |------|------|------|
-| `/execute_pose` | `baige_interfaces/ExecutePose` | 控制机械臂移动到目标位姿 |
+| `/execute_pose` | `magpie_interfaces/ExecutePose` | 控制机械臂移动到目标位姿 |
 
 与旧方案接口完全一致，上游无需修改。
 
@@ -201,7 +201,7 @@ ros2 topic echo /ur_rtde_controller/tcp_pose
 ros2 run tf2_ros tf2_echo base_link tool0
 
 # 手动测试 /execute_pose Action
-ros2 action send_goal /execute_pose baige_interfaces/action/ExecutePose \
+ros2 action send_goal /execute_pose magpie_interfaces/action/ExecutePose \
   "{target_pose: {header: {frame_id: 'base_link'}, pose: {position: {x: 0.5, y: 0.1, z: 0.4}, orientation: {x: 0.0, y: 0.0, z: 0.0, w: 1.0}}}}"
 
 # 查看节点状态

@@ -9,10 +9,10 @@
 不再依赖 ur_robot_driver，TF 由 ur_rtde_controller_node 直接从 RTDE 反馈发布。
 
 用法:
-  ros2 launch bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
+  ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
 
 调整速度:
-  ros2 launch bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174 \
+  ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174 \
     rtde_speed:=0.5 rtde_accel:=2.0
 """
 

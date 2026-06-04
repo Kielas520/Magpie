@@ -4,7 +4,7 @@
   <version>0.0.1</version>
   <description>Object pose estimation node: convert 2D tracking results to 3D poses for manipulation.</description>
 
-  <maintainer email="user@example.com">baige_user</maintainer>
+  <maintainer email="user@example.com">magpie_user</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_python</buildtool_depend>
@@ -18,7 +18,7 @@
   <exec_depend>cv_bridge</exec_depend>
   <exec_depend>message_filters</exec_depend>
   <exec_depend>visualization_msgs</exec_depend>
-  <exec_depend>baige_interfaces</exec_depend>
+  <exec_depend>magpie_interfaces</exec_depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>

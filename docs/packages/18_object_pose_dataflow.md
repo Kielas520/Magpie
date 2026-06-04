@@ -253,6 +253,6 @@ ros2 run action_executor_pkg action_executor_node \
               -p state_pose_topic:=/object_pose/target
 
 # 6. 测试
-ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand \
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '请找到画面中的红色箱子'}"
 ```

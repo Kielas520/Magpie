@@ -11,7 +11,7 @@ ObjectPoseManager: 管理物体位姿缓存，提供查询接口
 import time
 from rclpy.node import Node
 from rclpy.duration import Duration
-from baige_interfaces.msg import ObjectPoseArray
+from magpie_interfaces.msg import ObjectPoseArray
 from geometry_msgs.msg import PoseStamped
 
 

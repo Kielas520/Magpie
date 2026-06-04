@@ -56,11 +56,11 @@ ur5_ik_adapter_node (numerical IK ~0.1ms)
 
 ```bash
 # VLM 指令
-ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand \
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '请抓取画面中的box'}"
 
 # 直接 Cartesian
-ros2 action send_goal /execute_pose baige_interfaces/action/ExecutePose "{
+ros2 action send_goal /execute_pose magpie_interfaces/action/ExecutePose "{
   target_pose: {
     header: {frame_id: 'base_link'},
     pose: {
@@ -100,8 +100,8 @@ ros2 topic echo /foundation_pose/pose
 | `/target_ee_pose` | `geometry_msgs/PoseStamped` | Ruckig 插值后的下一步期望 TCP 位姿 |
 | `/next_ee_pose` | `geometry_msgs/PoseStamped` | Ruckig 当前中间插值位姿 |
 | `/interpolated_ee_trajectory_path` | `nav_msgs/Path` | 插值轨迹路径 (RViz 可视化) |
-| `/object_pose/target` | `baige_interfaces/ObjectPoseArray` | 深度投影得出的原始 3D 物体位置 |
-| `/object_pose/predicted` | `baige_interfaces/ObjectPoseArray` | Kalman 滤波平滑+预测后的物体位置 |
+| `/object_pose/target` | `magpie_interfaces/ObjectPoseArray` | 深度投影得出的原始 3D 物体位置 |
+| `/object_pose/predicted` | `magpie_interfaces/ObjectPoseArray` | Kalman 滤波平滑+预测后的物体位置 |
 | `/foundation_pose/pose` | `geometry_msgs/PoseStamped` | FoundationPose 6-DoF 姿态 |
 
 ## 键盘控制

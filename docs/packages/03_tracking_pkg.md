@@ -10,7 +10,7 @@
 |------|------|
 | 构建类型 | `ament_python` |
 | Python 依赖 | `pyzmq` |
-| ROS 依赖 | `rclpy`, `sensor_msgs`, `cv_bridge`, `baige_interfaces` |
+| ROS 依赖 | `rclpy`, `sensor_msgs`, `cv_bridge`, `magpie_interfaces` |
 | 启动入口 | `local_tracking_node` / `remote_tracking_node` |
 
 ## 文件结构

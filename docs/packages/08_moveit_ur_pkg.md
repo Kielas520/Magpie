@@ -10,7 +10,7 @@
 |------|------|
 | 构建类型 | `ament_python` |
 | Python 依赖 | `pymoveit2` |
-| ROS 依赖 | `rclpy`, `baige_interfaces`, `geometry_msgs`, `tf2_ros` |
+| ROS 依赖 | `rclpy`, `magpie_interfaces`, `geometry_msgs`, `tf2_ros` |
 | 启动入口 | `ros2 run moveit_ur_pkg execute_pose_moveit_node` |
 
 ## 状态：**未完成**

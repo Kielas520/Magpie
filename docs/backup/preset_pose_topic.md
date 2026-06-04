@@ -24,7 +24,7 @@ ros2 topic pub --once /preset_pose std_msgs/msg/String "{data: 'pre-grasp_pose'}
 
 ## 3. 当前已使用值
 
-在 `vlm_engine_pkg/vlm_engine_pkg/baige_inference.py` 中，当前发布的值为：
+在 `vlm_engine_pkg/vlm_engine_pkg/magpie_inference.py` 中，当前发布的值为：
 
 - `pre-grasp_pose`
 

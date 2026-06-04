@@ -7,7 +7,7 @@ User (文本指令)
   │  ros2 service call /vlm/task_command {command: "拿起红杯子"}
   ▼
 ┌──────────────────────────────────────────────────────────┐
-│  VlmRobotNode (vlm_engine_pkg/baige_inference.py)        │
+│  VlmRobotNode (vlm_engine_pkg/magpie_inference.py)        │
 │  1. 获取 /camera/color/image_raw 图像                    │
 │  2. 编码为 base64 → 发送给 Qwen3-VL API                  │
 │  3. VLM 返回 JSON: {acts, objs, say, task}                │
@@ -17,7 +17,7 @@ User (文本指令)
 └────────────────────────────────┬─────────────────────────┘
                                  │
               ROS2 Action: /action_executor/execute
-              ActionType: baige_interfaces/ExecuteTaskSequence
+              ActionType: magpie_interfaces/ExecuteTaskSequence
               goal.task_json = VLM JSON string
                                  │
                                  ▼
@@ -295,8 +295,8 @@ src/action_executor_pkg/action_executor_pkg/executors/atomic_actions.py
 | Topic | 消息类型 | Publisher | Subscriber | 说明 |
 |-------|---------|-----------|------------|------|
 | `/camera/color/image_raw` | `sensor_msgs/Image` | Azure Kinect | VlmRobotNode | VLM 输入图像 |
-| `/object_pose/predicted` | `baige_interfaces/ObjectPoseArray` | kalman_predictor | PoseManager (in ActionExecutor) | Kalman 预测的3D位姿 |
-| `/object_pose/target` | `baige_interfaces/ObjectPoseArray` | object_pose_node | PoseManager (fallback) | 原始3D位姿 |
+| `/object_pose/predicted` | `magpie_interfaces/ObjectPoseArray` | kalman_predictor | PoseManager (in ActionExecutor) | Kalman 预测的3D位姿 |
+| `/object_pose/target` | `magpie_interfaces/ObjectPoseArray` | object_pose_node | PoseManager (fallback) | 原始3D位姿 |
 | `/gripper` | `std_msgs/Bool` | ActionExecutorNode | PiperControlNode (或 Robotiq2F140Node) | True=闭合, False=张开 |
 | `/preset_pose` | `std_msgs/String` | VlmRobotNode | (未指定) | 预设位姿触发 (如 "grasp_pose") |
 | `/vlm/debug_image` | `sensor_msgs/Image` | VlmRobotNode | RViz (debug) | 标注后的调试图像 |
@@ -308,16 +308,16 @@ src/action_executor_pkg/action_executor_pkg/executors/atomic_actions.py
 
 | Action | 类型 | Server | Client | 说明 |
 |--------|------|--------|--------|------|
-| `/action_executor/execute` | `baige_interfaces/ExecuteTaskSequence` | ActionExecutorNode | VlmRobotNode | VLM任务JSON → 动作序列执行 |
-| `/execute_pose` | `baige_interfaces/ExecutePose` | PiperControlNode | ActionExecutorNode | 发送单个目标位姿给机械臂 |
+| `/action_executor/execute` | `magpie_interfaces/ExecuteTaskSequence` | ActionExecutorNode | VlmRobotNode | VLM任务JSON → 动作序列执行 |
+| `/execute_pose` | `magpie_interfaces/ExecutePose` | PiperControlNode | ActionExecutorNode | 发送单个目标位姿给机械臂 |
 
 ### 4.3 Services
 
 | Service | 类型 | Server | Client | 说明 |
 |---------|------|--------|--------|------|
-| `/vlm/task_command` | `baige_interfaces/VlmCommand` | VlmRobotNode | terminal_vlm.py | 文本指令 → VLM JSON 结果 |
-| `/tracking/start` | `baige_interfaces/StartTracking` | local_tracking_node | VlmRobotNode | 启动 CSRT 追踪 |
-| `/tracking/stop` | `baige_interfaces/StopTracking` | local_tracking_node | VlmRobotNode | 停止追踪 |
+| `/vlm/task_command` | `magpie_interfaces/VlmCommand` | VlmRobotNode | terminal_vlm.py | 文本指令 → VLM JSON 结果 |
+| `/tracking/start` | `magpie_interfaces/StartTracking` | local_tracking_node | VlmRobotNode | 启动 CSRT 追踪 |
+| `/tracking/stop` | `magpie_interfaces/StopTracking` | local_tracking_node | VlmRobotNode | 停止追踪 |
 | `/go_home` | `std_srvs/Trigger` | PiperControlNode | 外部 | 机械臂回零 |
 
 ### 4.4 TF 帧
@@ -356,7 +356,7 @@ gripper_base → joint7 (手指关节原点):   xyz="0 0 0.1358"
 
 ## 6. /execute_pose Action 详解
 
-### 6.1 接口定义 (`baige_interfaces/action/ExecutePose.action`)
+### 6.1 接口定义 (`magpie_interfaces/action/ExecutePose.action`)
 
 ```
 # Goal
@@ -550,11 +550,11 @@ Action 返回 result(success=True, actions_executed=2)
 | `src/action_executor_pkg/action_executor_pkg/action_executor_node.py` | ActionExecutorNode 主节点，参数声明，执行调度 |
 | `src/action_executor_pkg/action_executor_pkg/executors/atomic_actions.py` | execute_move_to, execute_grip, execute_release 实现 |
 | `src/action_executor_pkg/action_executor_pkg/object_pose_manager.py` | ObjectPoseManager，位姿缓存与查询 |
-| `src/vlm_engine_pkg/vlm_engine_pkg/baige_inference.py` | VlmRobotNode，VLM 推理 + Action 调用 |
-| `src/vlm_engine_pkg/vlm_engine_pkg/vlm_core/prompt.py` | VLM 系统提示词 (BAIGE_PROMPT) |
+| `src/vlm_engine_pkg/vlm_engine_pkg/magpie_inference.py` | VlmRobotNode，VLM 推理 + Action 调用 |
+| `src/vlm_engine_pkg/vlm_engine_pkg/vlm_core/prompt.py` | VLM 系统提示词 (MAGPIE_PROMPT) |
 | `src/piper_control_pkg/piper_control_pkg/piper_control_node.py` | PiperControlNode，底层运动执行 |
 | `src/gripper_pkg/gripper_pkg/robotiq_2f140_node.py` | Robotiq 夹爪控制 (备选) |
-| `src/baige_interfaces/action/ExecuteTaskSequence.action` | 顶层 Action 接口定义 |
-| `src/baige_interfaces/action/ExecutePose.action` | 底层 Action 接口定义 |
-| `src/baige_interfaces/srv/VlmCommand.srv` | VLM 服务接口定义 |
+| `src/magpie_interfaces/action/ExecuteTaskSequence.action` | 顶层 Action 接口定义 |
+| `src/magpie_interfaces/action/ExecutePose.action` | 底层 Action 接口定义 |
+| `src/magpie_interfaces/srv/VlmCommand.srv` | VLM 服务接口定义 |
 | `src/bringup/launch/full_pipeline_piper.launch.py` | Piper 全流程 launch 文件 |

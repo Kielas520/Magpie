@@ -13,7 +13,7 @@ from rclpy.qos import QoSProfile, HistoryPolicy, ReliabilityPolicy
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.parameter import Parameter
 from visualization_msgs.msg import Marker, MarkerArray
-from baige_interfaces.msg import ObjectPoseArray, ObjectPose
+from magpie_interfaces.msg import ObjectPoseArray, ObjectPose
 from kalman_predictor.kalman6D import Kalman6D
 
 

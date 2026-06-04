@@ -9,7 +9,7 @@
 | 项目 | 说明 |
 |------|------|
 | 构建类型 | `ament_python` |
-| ROS 依赖 | `rclpy`, `sensor_msgs`, `geometry_msgs`, `tf2_ros`, `cv_bridge`, `message_filters`, `baige_interfaces` |
+| ROS 依赖 | `rclpy`, `sensor_msgs`, `geometry_msgs`, `tf2_ros`, `cv_bridge`, `message_filters`, `magpie_interfaces` |
 | 启动入口 | `ros2 run object_pose_pkg object_pose_node` |
 
 ## 文件结构

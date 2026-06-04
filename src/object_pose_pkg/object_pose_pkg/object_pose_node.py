@@ -11,7 +11,7 @@ import message_filters
 
 from sensor_msgs.msg import Image, CameraInfo
 from geometry_msgs.msg import PointStamped
-from baige_interfaces.msg import TrackingResult, ObjectPose, ObjectPoseArray
+from magpie_interfaces.msg import TrackingResult, ObjectPose, ObjectPoseArray
 
 import tf2_ros
 import tf2_geometry_msgs   # 关键：必须导入，哪怕看起来“没用”

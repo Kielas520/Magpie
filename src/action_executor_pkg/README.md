@@ -49,7 +49,7 @@
     # ros2 run ur_rtde_control_pkg ur_rtde_controller_node
 
    #终端输入指令
-   ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand \
+   ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
    "{command: '请找到画面中的白色方块'}"
    ```
 
@@ -65,7 +65,7 @@
    ros2 run action_executor_pkg test_action_executor
    
    # 方式2: 使用 ros2 action send_goal
-   ros2 action send_goal /action_executor/execute baige_interfaces/action/ExecuteTaskSequence \
+   ros2 action send_goal /action_executor/execute magpie_interfaces/action/ExecuteTaskSequence \
      "{task_json: '{\"acts\": [[\"moveTo\", \"red_cup\"]], \"objs\": {\"red_cup\": [248, 497, 383, 912]}}'}"
    ```
 

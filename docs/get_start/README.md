@@ -1,19 +1,19 @@
-# Baige Workspace (VLM + Tracking)
+# Magpie Workspace (VLM + Tracking)
 
-当前分支为后续适配星动纪元Q5双臂机器人而开发的的上肢百舸大模型迁移分支，这是一个基于 ROS 2 的机器人工作空间，集成了视觉语言大模型 (VLM) 和目标跟踪功能。项目旨在通过自然语言指令让机器人理解环境、检测物体并进行持续跟踪。
+当前分支为后续适配星动纪元Q5双臂机器人而开发的的上肢Magpie大模型迁移分支，这是一个基于 ROS 2 的机器人工作空间，集成了视觉语言大模型 (VLM) 和目标跟踪功能。项目旨在通过自然语言指令让机器人理解环境、检测物体并进行持续跟踪。
 
 ## ✨ 主要功能
 
 * **VLM 智能感知 (`vlm_engine_pkg`)**: 集成 Qwen-VL (通义千问视觉模型) 等多模态大模型，能够理解复杂的自然语言指令，识别图像中的物体并返回边界框。
 * **鲁棒目标跟踪 (`tracking_pkg` & `pytracking-fix`)**: 使用 PyTracking 算法库，能够基于 VLM 提供的初始目标位置进行长时、稳定的视觉跟踪。
 * **Orbbec 相机支持 (`camera_driver_pkg`)**: 集成了 Orbbec SDK ROS 2 驱动，支持 RGB-D 相机数据获取。
-* **自定义接口 (`baige_interfaces`)**: 定义了用于推理结果、跟踪控制和 VLM 指令交互的 ROS 2 消息与服务。
+* **自定义接口 (`magpie_interfaces`)**: 定义了用于推理结果、跟踪控制和 VLM 指令交互的 ROS 2 消息与服务。
 
 ## 📂 目录结构
 
 ```text
 src/
-├── baige_interfaces/       # 自定义 ROS 2 消息 (msg) 和 服务 (srv)
+├── magpie_interfaces/       # 自定义 ROS 2 消息 (msg) 和 服务 (srv)
 ├── camera_driver_pkg/      # Orbbec 相机驱动包 (OrbbecSDK_ROS2)
 ├── pytracking-fix/         # 目标跟踪算法服务 (独立 Python 服务)
 ├── tracking_pkg/           # ROS 2 跟踪节点 (与 pytracking-fix 通信)
@@ -32,8 +32,8 @@ src/
 1. **克隆代码库** (假设已在工作空间根目录):
 
    ```bash
-    git clone --recurse-submodules -b feature/q5-dual-arm --single-branch https://gitee.com/oscarwsh/baige_ros2_humble.git baige_ws
-    cd baige_ws/
+    git clone --recurse-submodules -b feature/q5-dual-arm --single-branch https://gitee.com/oscarwsh/magpie_ros2_humble.git magpie_ws
+    cd magpie_ws/
    ```
 2. **安装 ROS 依赖**:
 
@@ -43,7 +43,7 @@ src/
    ```
 3. **设置相继udev规则**
     ```bash
-    cd  ~/baige_ws/src/camera_driver_pkg/OrbbecSDK_ROS2/orbbec_camera/scripts
+    cd  ~/magpie_ws/src/camera_driver_pkg/OrbbecSDK_ROS2/orbbec_camera/scripts
     sudo bash install_udev_rules.sh
     sudo udevadm control --reload-rules && sudo udevadm trigger
     ```
@@ -96,23 +96,23 @@ ros2 run tracking_pkg tracking_node
 
 ### VLM 指令服务 (`/vlm/task_command`)
 
-* **类型**: `baige_interfaces/srv/VlmCommand`
+* **类型**: `magpie_interfaces/srv/VlmCommand`
 * **描述**: 发送自然语言指令，返回 JSON 格式的识别结果。
 * **示例**: "请找到画面中的红色水杯"
 
 ### 开启跟踪服务 (`/tracking/start`)
 
-* **类型**: `baige_interfaces/srv/StartTracking`
+* **类型**: `magpie_interfaces/srv/StartTracking`
 * **描述**: 提供图像和边界框 (bbox)，初始化跟踪器。
 
 ### 停止跟踪服务 (`/tracking/stop`)
 
-* **类型**: `baige_interfaces/srv/StopTracking`
+* **类型**: `magpie_interfaces/srv/StopTracking`
 * **描述**: 停止当前的跟踪任务。
 
 ### 跟踪结果话题 (`/tracking/result`)
 
-* **类型**: `baige_interfaces/msg/TrackingResult`
+* **类型**: `magpie_interfaces/msg/TrackingResult`
 * **描述**: 实时发布跟踪目标的边界框和状态。
 
 ## 🧪 测试验证
@@ -122,7 +122,7 @@ ros2 run tracking_pkg tracking_node
 **测试 VLM 识别能力：**
 
 ```bash
-ros2 service call /vlm/task_command baige_interfaces/srv/VlmCommand "{command: '请找到画面中的人'}"
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand "{command: '请找到画面中的人'}"
 ```
 
 **预期结果：**
