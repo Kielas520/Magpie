@@ -1,6 +1,25 @@
 # 开发变更日志
 
-> 最近更新：2026-06-04
+> 最近更新：2026-06-06
+
+---
+
+## 2026-06-06 — GraspNet 抓取检测模块集成
+
+### 概述
+
+将 GraspNet-1Billion 基线项目（152 文件，20,848+ 行）迁移为 ROS 2 包 `graspnet_pkg`。新增 3 个自定义接口，集成进全流程 launch，更新项目依赖配置。
+
+### 变更
+
+- 导入 GraspNet 完整基线代码（模型、数据集、推理、训练、API、PointNet2、KNN CUDA 算子）
+- 建立 ROS 2 节点 `graspnet_node.py` (771 行)，支持 `/detect_grasps` Service + `/grasp_candidates` Topic
+- 新增接口：`GraspCandidate.msg`、`GraspCandidateArray.msg`、`DetectGrasps.srv`
+- `full_pipeline_ur5.launch.py` 新增阶段 4.5: GraspNet 抓取检测节点
+- `requirements.txt` 重写：新增 16 个包 (torch, torchvision, open3d 等)，移除 1 个 (minimalmodbus)，升级 1 个 (openai)
+- 清理 graspnetAPI 旧构建产物
+
+详情见 [2026-06-06 开发日志](2026-06-06.md)
 
 ---
 

@@ -78,6 +78,7 @@ VLM 返回 JSON 任务图，执行器开始跟踪目标、计算位姿、驱动�
 | [vlm_engine_pkg](src/vlm_engine_pkg/README.md) | VLM 推理引擎（自然语言 → JSON 任务图） |
 | [tracking_pkg](src/tracking_pkg/README.md) | CSRT 多目标视觉跟踪 |
 | [object_pose_pkg](src/object_pose_pkg/docs/README.md) | 2D bbox + 深度 → base_link 下 3D 位姿 |
+| [graspnet_pkg](src/graspnet_pkg/graspnet_pkg/doc/ROS2_TEST.md) | GraspNet 抓取检测（PointNet2 + CUDA） |
 | [kalman_predictor](src/kalman_predictor/README.md) | 12 态 EKF 前馈预测（Numba JIT） |
 | [action_executor_pkg](src/action_executor_pkg/README.md) | 任务执行引擎（moveTo/grip/release） |
 | [ur_rtde_control_pkg](src/ur_rtde_control_pkg/README.md) | UR5 RTDE 笛卡尔控制（moveL/stopL, 500Hz） |

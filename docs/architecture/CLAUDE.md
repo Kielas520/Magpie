@@ -14,6 +14,7 @@ src/
 ├── vlm_engine_pkg/           # VLM inference: magpie_inference.py
 ├── tracking_pkg/             # CSRT visual tracking: local_tracking_node.py
 ├── object_pose_pkg/          # 2D→3D pose: object_pose_node.py
+├── graspnet_pkg/             # GraspNet grasp detection (ROS 2 node)
 ├── kalman_predictor/         # 12-state EKF pose prediction
 ├── foundationpose_pkg/       # 6-DoF FP client (ZMQ, dev phase)
 ├── action_executor_pkg/      # VLM JSON → arm/gripper actions
@@ -32,6 +33,7 @@ src/
 | `src/vlm_engine_pkg/vlm_engine_pkg/vlm_core/config.py` | LLM backends (DashScope, vLLM, GLM) |
 | `src/tracking_pkg/tracking_pkg/local_tracking_node.py` | CSRT multi-object tracker |
 | `src/object_pose_pkg/object_pose_pkg/object_pose_node.py` | Bbox+depth → 3D pose |
+| `src/graspnet_pkg/graspnet_pkg/graspnet_node.py` | GraspNet grasp detection node |
 | `src/kalman_predictor/kalman_predictor/kalman_predictor_node.py` | EKF prediction |
 | `src/action_executor_pkg/action_executor_pkg/action_executor_node.py` | Task execution |
 | `src/action_executor_pkg/action_executor_pkg/executors/atomic_actions.py` | moveTo/grip/release |
@@ -44,7 +46,8 @@ src/
 
 ```
 Camera (Azure Kinect) → CSRT tracking → 3D pose (depth backproject)
-    → Kalman prediction → ActionExecutor (VLM JSON → moveTo/grip/release)
+    → [GraspNet (grasp detection)] → Kalman prediction
+    → ActionExecutor (VLM JSON → moveTo/grip/release)
     → ur_rtde_control (moveL via TCP:30004) / gripper_pkg (Modbus RTU)
 ```
 

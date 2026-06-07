@@ -84,6 +84,21 @@ self.action_client.send_goal_async(goal)
 
 核心流程: `tracker.init(frame, bbox)` → 每帧 `tracker.update(frame)` → 发布 bbox
 
+## 第④.⑤层: 抓取检测 (GraspNet)
+
+| 技术 | 作用 |
+|------|------|
+| PointNet2 (CUDA) | 点云特征提取（采样、分组、插值） |
+| PyTorch + torchvision | 深度学习框架与视觉库 |
+| Open3D | 点云预处理与可视化 |
+| graspnetAPI | 6-DoF/矩形抓取表示、NMS 过滤、DexNet 质量评估 |
+| grasp-nms | GPU 加速非极大值抑制 |
+| autolab-core/perception | Berkeley 抓取分析工具链（RigidTransform, SDF 等） |
+| trimesh | 三角网格碰撞检测 |
+| scikit-image/learn | 图像 PCA 降噪 |
+
+核心流程: RGB-D → PointNet2 推理 → grasp candidates → NMS 排序 → Pose 输出
+
 ## 第⑤层: 3D 位姿估计 (核心算法)
 
 | 技术 | 作用 |

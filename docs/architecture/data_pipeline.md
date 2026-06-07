@@ -34,10 +34,25 @@ User (文本指令)
 │  → 低通滤波      │   │  UR RTDE / Piper Control     │
 │  /object_pose/   │   │  IK → 轨迹 → 电机执行         │
 │   target         │   │  TF: base_link→flange_link    │
-└─────────┬────────┘   └──────────────────────────────┘
-          │
-  /object_pose/predicted (Kalman 预测平滑)
+└────────┬─────────┘   └──────────────────────────────┘
+         │
+         ▼
+┌──────────────────┐
+│  Kalman 预测器   │
+│  12 态 EKF       │
+│  /object_pose/   │
+│   predicted      │
+└──────────────────┘
+
+同时（并行链路）：
+┌──────────────────┐
+│  GraspNet 检测   │  ← RGB-D → PointNet2 → 抓取候选
+│  graspnet_node   │
+│  /detect_grasps  │
+│  /grasp_candidates│
+└──────────────────┘
 ```
+
 
 ## 各阶段详解
 
@@ -63,6 +78,13 @@ User (文本指令)
 - TF 变换 `camera_base` → `base_link`
 - 一阶低通滤波 (alpha=0.3), 超时剔除 (0.5s)
 - 发布 `/object_pose/target` (ObjectPoseArray) + 动态 TF (物体名)
+
+### 3.5. GraspNet 抓取检测 (graspnet_pkg)
+
+- 订阅 `/camera/color/image_raw`, `/camera/depth/image_raw`, `/camera/depth/camera_info`
+- PointNet2 推理 → 抓取候选列表（得分排序 + NMS 过滤）
+- 注册 `/detect_grasps` Service（按需触发）→ 返回 `GraspCandidateArray`
+- 持续发布 `/grasp_candidates` 话题
 
 ### 4. 卡尔曼预测 (kalman_predictor)
 

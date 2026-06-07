@@ -54,7 +54,7 @@ magpie_interfaces.srv.VlmCommand_Response(success=True, result_json='{"say": "�
 `full_pipeline_ur5.launch.py` 依次启动以下 10 个节点:
 
 ```
-Camera (Kinect) → 标定可视化 → VLM → Tracking → 位姿计算 → Kalman → 动作执行 → UR5 RTDE → 夹爪
+Camera (Kinect) → 标定可视化 → VLM → Tracking → 位姿计算 → GraspNet → Kalman → 动作执行 → UR5 RTDE → 夹爪
 ```
 
 | # | 节点名 | 包 | 可执行文件 | 作用 |
@@ -64,11 +64,12 @@ Camera (Kinect) → 标定可视化 → VLM → Tracking → 位姿计算 → Ka
 | 2 | `vlm_robot_node` | `vlm_engine_pkg` | `vlm_engine` | VLM 推理引擎, 注册 `/vlm/task_command` 服务 |
 | 3 | `local_tracking_node` | `tracking_pkg` | `local_tracking_node` | CSRT 多目标跟踪, 注册 `/tracking/start` / `/tracking/stop` |
 | 4 | `object_pose_node` | `object_pose_pkg` | `object_pose_node` | 2D bbox + 深度图 → 3D 位姿, 发布 `/object_pose/target` |
-| 5 | `kalman_predictor_node` | `kalman_predictor` | `kalman_predictor_node` | 12 态 EKF 预测, 发布 `/object_pose/predicted` |
-| 6 | `object_pose_marker_node` | `object_pose_pkg` | `object_pose_marker_node` | RViz 3D 标记可视化 |
-| 7 | `action_executor_node` | `action_executor_pkg` | `action_executor_node` | 任务执行引擎, `/action_executor/execute` ActionServer |
-| 8 | `ur_rtde_controller_node` | `ur_rtde_control_pkg` | `ur_rtde_controller_node` | UR5 RTDE 控制, `/execute_pose` ActionServer, TF 发布 |
-| 9 | `robotiq_2f140_node` | `gripper_pkg` | `robotiq_2f140_node` | Robotiq 2F-140 夹爪 Modbus RTU 控制 |
+| 5 | `graspnet_node` | `graspnet_pkg` | `graspnet_node` | GraspNet 抓取检测, `/detect_grasps` 服务, `/grasp_candidates` 话题 |
+| 6 | `kalman_predictor_node` | `kalman_predictor` | `kalman_predictor_node` | 12 态 EKF 预测, 发布 `/object_pose/predicted` |
+| 7 | `object_pose_marker_node` | `object_pose_pkg` | `object_pose_marker_node` | RViz 3D 标记可视化 |
+| 8 | `action_executor_node` | `action_executor_pkg` | `action_executor_node` | 任务执行引擎, `/action_executor/execute` ActionServer |
+| 9 | `ur_rtde_controller_node` | `ur_rtde_control_pkg` | `ur_rtde_controller_node` | UR5 RTDE 控制, `/execute_pose` ActionServer, TF 发布 |
+| 10 | `robotiq_2f140_node` | `gripper_pkg` | `robotiq_2f140_node` | Robotiq 2F-140 夹爪 Modbus RTU 控制 |
 
 ## 逐节点启动（调试用）
 
@@ -134,20 +135,33 @@ ros2 run object_pose_pkg object_pose_node --ros-args \
 ros2 topic echo /object_pose/target
 ```
 
-### 5. Kalman 预测器
+### 5. GraspNet 抓取检测
+
+```bash
+ros2 run graspnet_pkg graspnet_node --ros-args \
+  -p checkpoint_path:="$(ros2 pkg prefix graspnet_pkg)/share/graspnet_pkg/checkpoint-kn.tar"
+```
+
+验证:
+```bash
+ros2 service call /detect_grasps magpie_interfaces/srv/DetectGrasps
+ros2 topic echo /grasp_candidates
+```
+
+### 6. Kalman 预测器
 
 ```bash
 ros2 run kalman_predictor kalman_predictor_node --ros-args -r __ns:=/
 ```
 
-### 6. RViz Marker
+### 7. RViz Marker
 
 ```bash
 ros2 run object_pose_pkg object_pose_marker_node --ros-args \
   -p topic:=/object_pose/predicted
 ```
 
-### 7. 动作执行器
+### 8. 动作执行器
 
 ```bash
 ros2 run action_executor_pkg action_executor_node --ros-args \
@@ -165,7 +179,7 @@ ros2 run action_executor_pkg action_executor_node --ros-args \
 ros2 action list | grep execute
 ```
 
-### 8. UR5 RTDE 控制器
+### 9. UR5 RTDE 控制器
 
 ```bash
 ros2 run ur_rtde_control_pkg ur_rtde_controller_node --ros-args \
@@ -181,7 +195,7 @@ ros2 action list | grep execute_pose
 ros2 run tf2_tools view_frames  # 确认 base_link→tool0 链存在
 ```
 
-### 9. Robotiq 夹爪
+### 10. Robotiq 夹爪
 
 ```bash
 ros2 run gripper_pkg robotiq_2f140_node --ros-args \
@@ -201,7 +215,7 @@ ros2 topic pub /gripper std_msgs/msg/Bool "{data: false}" --once  # 张开
 ## 启动后验证
 
 ```bash
-# 1. 节点数检查（应 >= 10）
+# 1. 节点数检查（应 >= 11）
 ros2 node list | wc -l
 
 # 2. 相机图像到达
