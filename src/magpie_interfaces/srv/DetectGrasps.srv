@@ -1,0 +1,4 @@
+# 按需抓取检测服务
+# request: 空（使用最新缓存帧，或等待下一帧）
+---
+GraspCandidateArray grasp_candidates   # 检测到的抓取候选列表

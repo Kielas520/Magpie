@@ -1,4 +1,4 @@
-"""全流程 launch：Kinect + VLM + Tracking + 位姿 + 动作执行 + UR5 RTDE 控制。
+"""全流程 launch：Kinect + VLM + Tracking + 位姿 + GraspNet 抓取检测 + 动作执行 + UR5 RTDE 控制。
 
 架构：
   action_executor → /execute_pose (Action, PoseStamped)
@@ -115,6 +115,27 @@ def generate_launch_description():
                     'config', 'object_pose.yaml',
                 ),
                 {'calibration_json': calib_json, 'camera_frame': 'camera_base'},
+            ],
+        ),
+
+        # ── 4.5. GraspNet 抓取检测 ────────────────────────────────────
+        Node(
+            package='graspnet_pkg',
+            executable='graspnet_node',
+            name='graspnet_node',
+            output='screen',
+            parameters=[
+                os.path.join(
+                    get_package_share_directory('graspnet_pkg'),
+                    'config', 'graspnet.yaml',
+                ),
+                {
+                    'checkpoint_path':
+                        os.path.join(
+                            get_package_share_directory('graspnet_pkg'),
+                            'checkpoint-kn.tar',
+                        ),
+                },
             ],
         ),
 

@@ -1,0 +1,29 @@
+/graspnet_node:
+  ros__parameters:
+    # ── 模型 ──────────────────────────────────────────────────────────
+    checkpoint_path: ""                       # 模型权重路径（launch 文件自动注入，无需手动填写）
+    num_point: 20000                          # 点云采样点数
+    num_view: 300                             # 视角数（与训练配置一致）
+
+    # ── 后处理 ────────────────────────────────────────────────────────
+    collision_thresh: 0.0                     # 碰撞过滤阈值，0=关闭
+    voxel_size: 0.01                          # 碰撞检测体素大小 (m)
+    topk: 10                                  # 发布前 K 个抓取候选
+
+    # ── 工作区 ROI（对齐 command_demo_kinect_multi.sh 的 --roi 266,352,1027,697）─
+    roi_x1: 266                               # 左上角 x（0=不启用）
+    roi_y1: 352                               # 左上角 y
+    roi_x2: 1027                              # 右下角 x
+    roi_y2: 697                               # 右下角 y
+
+    # ── 坐标系 ────────────────────────────────────────────────────────
+    base_frame: "base_link"                   # 输出位姿参考系
+    camera_frame: "camera_base"               # 相机 frame_id（与标定一致）
+
+    # ── 调试 ──────────────────────────────────────────────────────────
+    publish_debug_image: false                # 是否发布调试可视化图到 /graspnet/debug_image
+    depth_min: 0.1                            # 最小有效深度 (m)
+    depth_max: 3.0                            # 最大有效深度 (m)
+    inference_every_n_frames: 1               # 每 N 帧推理一次（1=每帧）
+    enable_o3d_vis: false                     # 是否开启 Open3D 实时点云+夹爪可视化窗口
+    o3d_topk: 10                              # O3D 窗口显示的抓取框数量
