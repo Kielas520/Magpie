@@ -11,19 +11,32 @@
     topk: 10                                  # 发布前 K 个抓取候选
 
     # ── 工作区 ROI（对齐 command_demo_kinect_multi.sh 的 --roi 266,352,1027,697）─
-    roi_x1: 266                               # 左上角 x（0=不启用）
+    roi_x1: 266                               # 左上角 x（0=不启用静态 ROI）
     roi_y1: 352                               # 左上角 y
     roi_x2: 1027                              # 右下角 x
     roi_y2: 697                               # 右下角 y
 
+    # ── 动态 ROI（基于预测位姿）───────────────────────────────────────
+    use_dynamic_roi: true                     # 开启后根据 /object_pose/predicted 动态裁剪工作面
+    dynamic_roi_margin_px: 80                 # 动态 ROI 边距（像素）
+    dynamic_roi_z_min: 0.1                    # 动态 ROI 最小深度过滤 (m)
+    dynamic_roi_z_max: 1.5                    # 动态 ROI 最大深度过滤 (m)
+
     # ── 坐标系 ────────────────────────────────────────────────────────
     base_frame: "base_link"                   # 输出位姿参考系
-    camera_frame: "camera_base"               # 相机 frame_id（与标定一致）
+    camera_frame: "camera_base"               # 相机 frame_id（与标定的 TF 一致）
+
+    # ── 预测位姿话题（用于动态 ROI）───────────────────────────────────
+    predicted_pose_topic: "/object_pose/predicted"
+    predicted_pose_topic_fallback: "/object_pose/target"
 
     # ── 调试 ──────────────────────────────────────────────────────────
-    publish_debug_image: false                # 是否发布调试可视化图到 /graspnet/debug_image
+    publish_debug_image: true                 # 是否发布调试可视化图到 /graspnet/debug_image
+    publish_markers: true                     # 是否发布 RViz MarkerArray 到 /graspnet/markers
+    marker_lifetime_sec: 1.0                  # Marker 显示持续时间 (s)
     depth_min: 0.1                            # 最小有效深度 (m)
     depth_max: 3.0                            # 最大有效深度 (m)
     inference_every_n_frames: 1               # 每 N 帧推理一次（1=每帧）
     enable_o3d_vis: false                     # 是否开启 Open3D 实时点云+夹爪可视化窗口
     o3d_topk: 10                              # O3D 窗口显示的抓取框数量
+    stats_log_interval_sec: 5.0               # 推理统计日志输出间隔 (s)

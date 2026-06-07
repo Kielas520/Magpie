@@ -29,10 +29,10 @@ from scipy.spatial.transform import Rotation
 # ============================================================
 CFG = {
     # 参考标定对 (首次推导校正矩阵用)
-    "ref_raw":     "/home/tsingtech/synapath_ros_multimodal/synapath_ros_multimodal_control/src/object_pose_pkg/json/2026-05-07_16-07-04_calibration.json",
-    "ref_cambase": "/home/tsingtech/synapath_ros_multimodal/synapath_ros_multimodal_control/src/object_pose_pkg/json/2026-05-07_16-07-04_calibration_cambase.json",
+    "ref_raw":     "/home/tsingtech/Magpie/src/object_pose_pkg/json/2026-05-07_16-07-04_calibration.json",
+    "ref_cambase": "/home/tsingtech/Magpie/src/object_pose_pkg/json/2026-05-07_16-07-04_calibration_cambase.json",
     # 待转换的标定文件
-    "input":       "/home/tsingtech/synapath_ros_multimodal/synapath_ros_multimodal_control/src/object_pose_pkg/json/2026-06-03_22-33-07_calibration.json",
+    "input":       "/home/tsingtech/Magpie/src/object_pose_pkg/json/2026-06-06_21-18-06_calibration.json",
     # 行为配置
     "rebuild":     False,
     "output":      None,

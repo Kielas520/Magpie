@@ -8,6 +8,7 @@ for _sub in ["models", "utils", "dataset", ""]:
         sys.path.insert(0, _p)
 
 import threading
+import time as _time
 
 import numpy as np
 import torch
@@ -20,9 +21,10 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 import message_filters
 
 from sensor_msgs.msg import Image, CameraInfo
-from geometry_msgs.msg import PoseStamped, Pose, Quaternion
-from std_msgs.msg import Header
-from magpie_interfaces.msg import GraspCandidate, GraspCandidateArray
+from geometry_msgs.msg import PoseStamped, Pose, Quaternion, Point
+from std_msgs.msg import Header, ColorRGBA
+from visualization_msgs.msg import Marker, MarkerArray
+from magpie_interfaces.msg import GraspCandidate, GraspCandidateArray, ObjectPoseArray
 from magpie_interfaces.srv import DetectGrasps
 
 import tf2_ros
@@ -36,7 +38,6 @@ from graspnetAPI import GraspGroup
 
 
 def quaternion_from_rotation_matrix(R):
-    """将 3x3 旋转矩阵转为四元数 [x, y, z, w]"""
     m00, m01, m02 = R[0, 0], R[0, 1], R[0, 2]
     m10, m11, m12 = R[1, 0], R[1, 1], R[1, 2]
     m20, m21, m22 = R[2, 0], R[2, 1], R[2, 2]
@@ -69,7 +70,6 @@ def quaternion_from_rotation_matrix(R):
 
 
 def rotation_matrix_from_quaternion(qx, qy, qz, qw):
-    """将四元数转为 3x3 旋转矩阵（与上互为逆运算）。"""
     R = np.zeros((3, 3), dtype=np.float64)
     R[0, 0] = 1 - 2*qy*qy - 2*qz*qz
     R[0, 1] = 2*qx*qy - 2*qz*qw
@@ -84,22 +84,10 @@ def rotation_matrix_from_quaternion(qx, qy, qz, qw):
 
 
 class GraspNetNode(Node):
-    """GraspNet-1Billion 抓取检测节点。
-
-    数据流：
-    1) 订阅 /camera/color/image_raw（彩色图）、/camera/depth/image_raw（深度图）
-    2) 从 /camera/depth/camera_info 获取相机内参
-    3) 深度图 → 点云（相机坐标系）→ 随机采样 → GraspNet 推理
-    4) 抓取位姿从相机坐标系 → base_link（TF2 变换）
-    5) 发布 GraspCandidateArray 到 /graspnet/grasps
-    6) 发布调试可视化图到 /graspnet/debug_image
-    7) 提供 /graspnet/detect 服务（按需触发）
-    """
 
     def __init__(self) -> None:
         super().__init__("graspnet_node")
 
-        # ── Parameters ────────────────────────────────────────────────
         self.declare_parameter("checkpoint_path", "")
         self.declare_parameter("num_point", 20000)
         self.declare_parameter("num_view", 300)
@@ -112,12 +100,21 @@ class GraspNetNode(Node):
         self.declare_parameter("roi_y2", 0)
         self.declare_parameter("base_frame", "base_link")
         self.declare_parameter("camera_frame", "camera_base")
-        self.declare_parameter("publish_debug_image", False)
+        self.declare_parameter("publish_debug_image", True)
+        self.declare_parameter("publish_markers", True)
+        self.declare_parameter("marker_lifetime_sec", 1.0)
         self.declare_parameter("depth_min", 0.1)
         self.declare_parameter("depth_max", 3.0)
         self.declare_parameter("inference_every_n_frames", 1)
         self.declare_parameter("enable_o3d_vis", False)
         self.declare_parameter("o3d_topk", 10)
+        self.declare_parameter("use_dynamic_roi", True)
+        self.declare_parameter("dynamic_roi_margin_px", 80)
+        self.declare_parameter("dynamic_roi_z_min", 0.1)
+        self.declare_parameter("dynamic_roi_z_max", 1.5)
+        self.declare_parameter("predicted_pose_topic", "/object_pose/predicted")
+        self.declare_parameter("predicted_pose_topic_fallback", "/object_pose/target")
+        self.declare_parameter("stats_log_interval_sec", 5.0)
 
         self._checkpoint_path = (
             self.get_parameter("checkpoint_path").get_parameter_value().string_value
@@ -158,6 +155,12 @@ class GraspNetNode(Node):
         self._publish_debug_image = (
             self.get_parameter("publish_debug_image").get_parameter_value().bool_value
         )
+        self._publish_markers = (
+            self.get_parameter("publish_markers").get_parameter_value().bool_value
+        )
+        self._marker_lifetime_sec = (
+            self.get_parameter("marker_lifetime_sec").get_parameter_value().double_value
+        )
         self._depth_min = (
             self.get_parameter("depth_min").get_parameter_value().double_value
         )
@@ -173,13 +176,32 @@ class GraspNetNode(Node):
         self._o3d_topk = (
             self.get_parameter("o3d_topk").get_parameter_value().integer_value
         )
+        self._use_dynamic_roi = (
+            self.get_parameter("use_dynamic_roi").get_parameter_value().bool_value
+        )
+        self._dynamic_roi_margin_px = (
+            self.get_parameter("dynamic_roi_margin_px").get_parameter_value().integer_value
+        )
+        self._dynamic_roi_z_min = (
+            self.get_parameter("dynamic_roi_z_min").get_parameter_value().double_value
+        )
+        self._dynamic_roi_z_max = (
+            self.get_parameter("dynamic_roi_z_max").get_parameter_value().double_value
+        )
+        self._predicted_pose_topic = (
+            self.get_parameter("predicted_pose_topic").get_parameter_value().string_value
+        )
+        self._predicted_pose_topic_fallback = (
+            self.get_parameter("predicted_pose_topic_fallback").get_parameter_value().string_value
+        )
+        self._stats_log_interval_sec = (
+            self.get_parameter("stats_log_interval_sec").get_parameter_value().double_value
+        )
 
-        # ── Model loading ──────────────────────────────────────────────
         self._net = None
         self._device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
         self._load_model()
 
-        # ── Camera intrinsics ──────────────────────────────────────────
         self._camera_frame_from_depth = None
         self._fx = None
         self._fy = None
@@ -187,25 +209,29 @@ class GraspNetNode(Node):
         self._cy = None
         self._camera_intrinsics_initialized = False
 
-        # ── TF2 ────────────────────────────────────────────────────────
         self._tf_buffer = tf2_ros.Buffer()
         self._tf_listener = tf2_ros.TransformListener(self._tf_buffer, self)
 
-        # ── CvBridge ───────────────────────────────────────────────────
         self._bridge = CvBridge()
 
-        # ── Latest data cache ──────────────────────────────────────────
         self._latest_color = None
         self._latest_depth = None
         self._frame_count = 0
 
-        # ── Subscribers (BEST_EFFORT for Kinect depth) ─────────────────
+        self._predicted_poses: dict[str, tuple] = {}
+        self._predicted_poses_lock = threading.Lock()
+
         depth_qos = QoSProfile(
             reliability=ReliabilityPolicy.BEST_EFFORT,
             history=HistoryPolicy.KEEP_LAST,
             depth=5,
         )
         color_qos = QoSProfile(
+            reliability=ReliabilityPolicy.BEST_EFFORT,
+            history=HistoryPolicy.KEEP_LAST,
+            depth=5,
+        )
+        pose_qos = QoSProfile(
             reliability=ReliabilityPolicy.BEST_EFFORT,
             history=HistoryPolicy.KEEP_LAST,
             depth=5,
@@ -228,16 +254,44 @@ class GraspNetNode(Node):
             depth_qos,
         )
 
-        # ── Publishers ─────────────────────────────────────────────────
+        self._pred_pose_sub = self.create_subscription(
+            ObjectPoseArray,
+            self._predicted_pose_topic,
+            self._on_predicted_poses,
+            pose_qos,
+        )
+        self.get_logger().info(
+            f"Subscribed to predicted poses: {self._predicted_pose_topic}"
+        )
+
+        if self._predicted_pose_topic_fallback:
+            self._pred_pose_fallback_sub = self.create_subscription(
+                ObjectPoseArray,
+                self._predicted_pose_topic_fallback,
+                self._on_predicted_poses,
+                pose_qos,
+            )
+            self.get_logger().info(
+                f"Subscribed to fallback poses: {self._predicted_pose_topic_fallback}"
+            )
+
         self._grasp_pub = self.create_publisher(
             GraspCandidateArray, "/graspnet/grasps", 5
         )
+        self._grasp_pub_per_object = {}
+
         if self._publish_debug_image:
             self._debug_pub = self.create_publisher(Image, "/graspnet/debug_image", 10)
         else:
             self._debug_pub = None
 
-        # ── Service ────────────────────────────────────────────────────
+        if self._publish_markers:
+            self._marker_pub = self.create_publisher(
+                MarkerArray, "/graspnet/markers", 10
+            )
+        else:
+            self._marker_pub = None
+
         self._srv_cb_group = ReentrantCallbackGroup()
         self._detect_srv = self.create_service(
             DetectGrasps,
@@ -246,7 +300,6 @@ class GraspNetNode(Node):
             callback_group=self._srv_cb_group,
         )
 
-        # ── Open3D visualization ─────────────────────────────────────
         self._o3d_vis = None
         self._o3d_thread = None
         self._o3d_lock = threading.Lock()
@@ -257,13 +310,17 @@ class GraspNetNode(Node):
         if self._enable_o3d_vis:
             self._start_o3d_vis()
 
+        self._stats_inference_count = 0
+        self._stats_total_inference_time = 0.0
+        self._stats_last_log_time = _time.monotonic()
+
         self.get_logger().info(
             f"graspnet_node started. device={self._device}, "
             f"checkpoint={os.path.basename(self._checkpoint_path) if self._checkpoint_path else 'NONE'}"
             f", o3d_vis={self._enable_o3d_vis}"
+            f", publish_markers={self._publish_markers}"
+            f", dynamic_roi={self._use_dynamic_roi}"
         )
-
-    # ── Model ──────────────────────────────────────────────────────────
 
     def _load_model(self):
         if not self._checkpoint_path or not os.path.exists(self._checkpoint_path):
@@ -290,8 +347,6 @@ class GraspNetNode(Node):
             f"Loaded checkpoint {self._checkpoint_path} (epoch: {checkpoint.get('epoch', '?')})"
         )
 
-    # ── Callbacks ──────────────────────────────────────────────────────
-
     def _on_camera_info(self, msg: CameraInfo) -> None:
         if not self._camera_intrinsics_initialized:
             self._camera_frame_from_depth = msg.header.frame_id
@@ -302,8 +357,109 @@ class GraspNetNode(Node):
             self._camera_intrinsics_initialized = True
             self.get_logger().info(
                 f"Camera intrinsics: fx={self._fx:.1f} fy={self._fy:.1f} "
-                f"cx={self._cx:.1f} cy={self._cy:.1f} frame={self._camera_frame_from_depth}"
+                f"cx={self._cx:.1f} cy={self._cy:.1f} "
+                f"depth_frame={self._camera_frame_from_depth} "
+                f"(TF via camera_frame='{self._camera_frame_param}')"
             )
+
+    def get_camera_frame(self) -> str:
+        return self._camera_frame_param
+
+    def _on_predicted_poses(self, msg: ObjectPoseArray) -> None:
+        frame_id = msg.header.frame_id
+        stamp = msg.header.stamp
+        for obj_pose in msg.objects:
+            name = obj_pose.item
+            pose = obj_pose.pose
+            with self._predicted_poses_lock:
+                self._predicted_poses[name] = (pose, frame_id, stamp)
+
+    def _get_dynamic_roi_from_poses(self, w: int, h: int):
+        with self._predicted_poses_lock:
+            if not self._predicted_poses:
+                return None
+            poses_snapshot = dict(self._predicted_poses)
+
+        margin = self._dynamic_roi_margin_px
+        fx = self._fx or 1.0
+        fy = self._fy or 1.0
+        cx = self._cx or float(w) / 2.0
+        cy = self._cy or float(h) / 2.0
+
+        x_min, y_min = w, h
+        x_max, y_max = 0, 0
+
+        for name, (pose, src_frame, stamp) in poses_snapshot.items():
+            obj_x = float(pose.position.x)
+            obj_y = float(pose.position.y)
+            obj_z = float(pose.position.z)
+
+            if obj_z <= self._dynamic_roi_z_min or obj_z >= self._dynamic_roi_z_max:
+                continue
+
+            if src_frame != self.get_camera_frame():
+                if not self._try_project_point_to_camera(
+                    obj_x, obj_y, obj_z, src_frame
+                ):
+                    continue
+                px_cam, py_cam, pz_cam = (
+                    self._last_projected
+                )
+                if pz_cam <= 0:
+                    continue
+                u = int(px_cam * fx / pz_cam + cx)
+                v = int(py_cam * fy / pz_cam + cy)
+            else:
+                if obj_z <= 0:
+                    continue
+                u = int(obj_x * fx / obj_z + cx)
+                v = int(obj_y * fy / obj_z + cy)
+
+            u = max(0, min(w - 1, u))
+            v = max(0, min(h - 1, v))
+
+            x_min = min(x_min, u)
+            y_min = min(y_min, v)
+            x_max = max(x_max, u)
+            y_max = max(y_max, v)
+
+        if x_min >= x_max or y_min >= y_max:
+            return None
+
+        x_min = max(0, x_min - margin)
+        y_min = max(0, y_min - margin)
+        x_max = min(w, x_max + margin)
+        y_max = min(h, y_max + margin)
+
+        return (x_min, y_min, x_max, y_max)
+
+    _last_projected = (0.0, 0.0, 0.0)
+
+    def _try_project_point_to_camera(self, x, y, z, src_frame) -> bool:
+        try:
+            p = PoseStamped()
+            p.header.frame_id = src_frame
+            p.header.stamp = Time(seconds=0, nanoseconds=0).to_msg()
+            p.pose.position.x = float(x)
+            p.pose.position.y = float(y)
+            p.pose.position.z = float(z)
+            p.pose.orientation.w = 1.0
+
+            camera_frame = self.get_camera_frame()
+            transform = self._tf_buffer.lookup_transform(
+                camera_frame, src_frame,
+                Time(seconds=0, nanoseconds=0).to_msg(),
+                timeout=Duration(seconds=0.05),
+            )
+            pose_cam = tf2_geometry_msgs.do_transform_pose(p.pose, transform)
+            self._last_projected = (
+                float(pose_cam.position.x),
+                float(pose_cam.position.y),
+                float(pose_cam.position.z),
+            )
+            return True
+        except Exception:
+            return False
 
     def _on_sync_data(self, color_msg: Image, depth_msg: Image) -> None:
         if self._net is None:
@@ -321,6 +477,8 @@ class GraspNetNode(Node):
         if self._frame_count % self._inference_interval != 0:
             return
 
+        t_start = _time.perf_counter()
+
         try:
             color_enc = color_msg.encoding
             if color_enc in ("bgra8", "bgra", "BGRA8", "rgb8", "rgb", "RGB8"):
@@ -333,7 +491,7 @@ class GraspNetNode(Node):
                     gray = self._bridge.imgmsg_to_cv2(color_msg, desired_encoding="passthrough")
                     gray = (gray / gray.max() * 255).clip(0, 255).astype(np.uint8) if gray.max() > 0 else gray
                 else:
-                    gray = self._bridge.imgmsg_to_cv2(color_msg, desired_encoding="mono16")
+                    gray = self._bridge.imgmsg_to_cv2(color_msg, desired_encoding="passthrough")
                 gray_f = gray.astype(np.float32) / 255.0
                 color_rgb = np.stack([gray_f, gray_f, gray_f], axis=-1)
                 color_bgr = (gray_f * 255).astype(np.uint8)
@@ -353,7 +511,7 @@ class GraspNetNode(Node):
 
             depth_enc = depth_msg.encoding
             if depth_enc in ("16UC1", "mono16"):
-                depth_cv = self._bridge.imgmsg_to_cv2(depth_msg, desired_encoding="mono16")
+                depth_cv = self._bridge.imgmsg_to_cv2(depth_msg, desired_encoding="passthrough")
                 depth_scale = 1000.0
             elif depth_enc in ("32FC1",):
                 depth_cv = self._bridge.imgmsg_to_cv2(depth_msg, desired_encoding="passthrough")
@@ -375,7 +533,27 @@ class GraspNetNode(Node):
             cloud = create_point_cloud_from_depth_image(depth_cv, camera, organized=True)
 
             mask = (depth_cv > 0) & (depth_cv / depth_scale > self._depth_min) & (depth_cv / depth_scale < self._depth_max)
-            if self._roi_x2 > self._roi_x1 and self._roi_y2 > self._roi_y1:
+
+            roi_info = None
+            if self._use_dynamic_roi:
+                dynamic_roi = self._get_dynamic_roi_from_poses(w, h)
+                if dynamic_roi is not None:
+                    roi_info = dynamic_roi
+                    dr_x1, dr_y1, dr_x2, dr_y2 = dynamic_roi
+                    roi_mask = np.zeros_like(mask, dtype=bool)
+                    roi_mask[dr_y1:dr_y2, dr_x1:dr_x2] = True
+                    mask = mask & roi_mask
+                elif self._roi_x2 > self._roi_x1 and self._roi_y2 > self._roi_y1:
+                    roi_info = (self._roi_x1, self._roi_y1, self._roi_x2, self._roi_y2)
+                    roi_mask = np.zeros_like(mask, dtype=bool)
+                    x1 = max(0, min(self._roi_x1, w - 1))
+                    x2 = max(0, min(self._roi_x2, w))
+                    y1 = max(0, min(self._roi_y1, h - 1))
+                    y2 = max(0, min(self._roi_y2, h))
+                    roi_mask[y1:y2, x1:x2] = True
+                    mask = mask & roi_mask
+            elif self._roi_x2 > self._roi_x1 and self._roi_y2 > self._roi_y1:
+                roi_info = (self._roi_x1, self._roi_y1, self._roi_x2, self._roi_y2)
                 roi_mask = np.zeros_like(mask, dtype=bool)
                 x1 = max(0, min(self._roi_x1, w - 1))
                 x2 = max(0, min(self._roi_x2, w))
@@ -416,10 +594,14 @@ class GraspNetNode(Node):
             return
 
         try:
+            t_infer = _time.perf_counter()
             with torch.no_grad():
                 end_points = self._net(end_points)
                 grasp_preds = pred_decode(end_points)
             gg = GraspGroup(grasp_preds[0].detach().cpu().numpy())
+            t_infer_end = _time.perf_counter()
+            self._stats_total_inference_time += (t_infer_end - t_infer)
+            self._stats_inference_count += 1
         except Exception as exc:
             self.get_logger().error(f"GraspNet inference failed: {exc}")
             return
@@ -436,14 +618,11 @@ class GraspNetNode(Node):
             except Exception as exc:
                 self.get_logger().warn(f"Collision detection failed: {exc}")
 
-        if len(gg) == 0:
-            return
-
         gg = gg.nms()
         gg.sort_by_score()
         gg = gg[: min(self._topk, len(gg))]
 
-        camera_frame = self._camera_frame_param
+        camera_frame = self.get_camera_frame()
 
         arr = GraspCandidateArray()
         arr.header.stamp = depth_msg.header.stamp
@@ -486,11 +665,86 @@ class GraspNetNode(Node):
             )
             self._first_publish_logged = True
 
-        if self._publish_debug_image:
-            self._publish_debug(color_bgr, arr)
+        if self._publish_markers and self._marker_pub is not None:
+            self._publish_grasp_markers(arr)
+
+        if self._publish_debug_image and color_bgr is not None:
+            self._publish_debug(color_bgr, arr, roi_info)
 
         if self._enable_o3d_vis:
             self._update_o3d(cloud_masked, color_masked, gg, depth_msg)
+
+        t_now = _time.monotonic()
+        if t_now - self._stats_last_log_time >= self._stats_log_interval_sec:
+            self._log_stats(t_now)
+
+    def _log_stats(self, t_now: float):
+        if self._stats_inference_count == 0:
+            self._stats_last_log_time = t_now
+            return
+        avg_time = self._stats_total_inference_time / self._stats_inference_count
+        fps = 1.0 / avg_time if avg_time > 0 else 0.0
+        self.get_logger().info(
+            f"[Stats] inference_count={self._stats_inference_count}, "
+            f"avg_infer_time={avg_time*1000:.1f}ms, fps={fps:.1f}, "
+            f"gpu={torch.cuda.memory_allocated()/1024**2:.0f}MB" if torch.cuda.is_available() else ""
+        )
+        self._stats_inference_count = 0
+        self._stats_total_inference_time = 0.0
+        self._stats_last_log_time = t_now
+
+    def _publish_grasp_markers(self, arr: GraspCandidateArray):
+        marker_array = MarkerArray()
+        now = self.get_clock().now().to_msg()
+
+        for i, gc in enumerate(arr.grasps):
+            marker = Marker()
+            marker.header.frame_id = arr.header.frame_id
+            marker.header.stamp = now
+            marker.ns = "graspnet_grasps"
+            marker.id = i
+            marker.type = Marker.ARROW
+            marker.action = Marker.ADD
+            marker.pose = gc.pose
+            marker.scale.x = 0.08
+            marker.scale.y = 0.015
+            marker.scale.z = 0.015
+            marker.lifetime = Duration(seconds=self._marker_lifetime_sec).to_msg()
+
+            if i == 0:
+                marker.color.r = 1.0
+                marker.color.g = 0.0
+                marker.color.b = 0.0
+                marker.color.a = 1.0
+            else:
+                marker.color.r = 0.0
+                marker.color.g = 1.0
+                marker.color.b = 0.0
+                marker.color.a = 0.6
+
+            marker_array.markers.append(marker)
+
+            text_marker = Marker()
+            text_marker.header.frame_id = arr.header.frame_id
+            text_marker.header.stamp = now
+            text_marker.ns = "graspnet_labels"
+            text_marker.id = i
+            text_marker.type = Marker.TEXT_VIEW_FACING
+            text_marker.action = Marker.ADD
+            text_marker.pose.position.x = float(gc.pose.position.x)
+            text_marker.pose.position.y = float(gc.pose.position.y)
+            text_marker.pose.position.z = float(gc.pose.position.z) + 0.03
+            text_marker.pose.orientation.w = 1.0
+            text_marker.scale.z = 0.025
+            text_marker.lifetime = Duration(seconds=self._marker_lifetime_sec).to_msg()
+            text_marker.text = f"#{i} s={gc.score:.2f}"
+            text_marker.color.r = 1.0
+            text_marker.color.g = 1.0
+            text_marker.color.b = 1.0
+            text_marker.color.a = 1.0
+            marker_array.markers.append(text_marker)
+
+        self._marker_pub.publish(marker_array)
 
     def _update_o3d(self, cloud_masked, color_masked, gg, depth_msg):
         with self._o3d_lock:
@@ -579,7 +833,7 @@ class GraspNetNode(Node):
         gg.sort_by_score()
         gg = gg[: min(self._topk, len(gg))]
 
-        camera_frame = self._camera_frame_param
+        camera_frame = self.get_camera_frame()
 
         arr = GraspCandidateArray()
         arr.header.frame_id = self._base_frame
@@ -612,17 +866,10 @@ class GraspNetNode(Node):
         response.grasp_candidates = arr
         return response
 
-    # ── Helpers ────────────────────────────────────────────────────────
-
     def _transform_pose_to_base(
         self, x_cam: float, y_cam: float, z_cam: float,
         R_cam: np.ndarray, camera_frame: str,
     ):
-        """将相机坐标系下的位姿 (R, t) 变换到 base_frame。
-
-        t_base = R_cam2base * t_cam + t_cam2base
-        R_base = R_cam2base * R_cam
-        """
         pose_cam = PoseStamped()
         pose_cam.header.stamp = Time(seconds=0, nanoseconds=0).to_msg()
         pose_cam.header.frame_id = camera_frame
@@ -636,14 +883,13 @@ class GraspNetNode(Node):
         pose_cam.pose.orientation.w = quat[3]
 
         try:
-            # 用 tf2 获取变换并应用到完整位姿
             transform = self._tf_buffer.lookup_transform(
                 self._base_frame, camera_frame,
                 Time(seconds=0, nanoseconds=0).to_msg(),
                 timeout=Duration(seconds=0.1),
             )
             pose_base = tf2_geometry_msgs.do_transform_pose(
-                pose_cam.pose, transform.transform
+                pose_cam.pose, transform
             )
         except Exception as exc:
             self.get_logger().warn(
@@ -659,28 +905,70 @@ class GraspNetNode(Node):
                 float(ori.x), float(ori.y), float(ori.z), float(ori.w),
                 R_base)
 
-    def _publish_debug(self, color_bgr, arr: GraspCandidateArray):
+    def _publish_debug(self, color_bgr, arr: GraspCandidateArray, roi_info=None):
         if self._debug_pub is None:
             return
         try:
             import cv2
             img = color_bgr.copy()
+            h, w = img.shape[:2]
             fx, fy, cx, cy = (
                 float(self._fx), float(self._fy),
                 float(self._cx), float(self._cy),
             )
+
+            if roi_info is not None:
+                rx1, ry1, rx2, ry2 = roi_info
+                cv2.rectangle(img, (int(rx1), int(ry1)), (int(rx2), int(ry2)),
+                              (255, 255, 0), 2)
+                label = "dynamic_roi" if self._use_dynamic_roi else "static_roi"
+                cv2.putText(img, f"ROI({label})", (int(rx1), int(ry1) - 5),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 0), 1)
+
+            if self._predicted_poses:
+                with self._predicted_poses_lock:
+                    pose_snap = dict(self._predicted_poses)
+                for name, (pose, src_frame, stamp) in pose_snap.items():
+                    obj_x = float(pose.position.x)
+                    obj_y = float(pose.position.y)
+                    obj_z = float(pose.position.z)
+                    if obj_z <= 0:
+                        continue
+                    if src_frame == self.get_camera_frame():
+                        u = int(obj_x * fx / obj_z + cx)
+                        v = int(obj_y * fy / obj_z + cy)
+                    else:
+                        self._try_project_point_to_camera(
+                            obj_x, obj_y, obj_z, src_frame
+                        )
+                        px_c, py_c, pz_c = self._last_projected
+                        if pz_c <= 0:
+                            continue
+                        u = int(px_c * fx / pz_c + cx)
+                        v = int(py_c * fy / pz_c + cy)
+                    u = max(0, min(w - 1, u))
+                    v = max(0, min(h - 1, v))
+                    cv2.circle(img, (u, v), 8, (0, 255, 255), 2)
+                    cv2.putText(img, name, (u + 10, v),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 255), 1)
+
             for i, gc in enumerate(arr.grasps):
                 color = (0, 0, 255) if i == 0 else (0, 255, 0)
                 cv2.putText(img, f"#{i} s={gc.score:.2f} w={gc.width:.3f}",
                             (10, 30 + i * 20),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
+
+            avg_fps = (1.0 / (self._stats_total_inference_time / max(1, self._stats_inference_count))
+                       if self._stats_inference_count > 0 else 0.0)
+            cv2.putText(img, f"FPS: {avg_fps:.1f} | grasps: {len(arr.grasps)}",
+                        (10, h - 10),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
+
             debug_msg = self._bridge.cv2_to_imgmsg(img, encoding="bgr8")
             debug_msg.header = arr.header
             self._debug_pub.publish(debug_msg)
         except Exception as exc:
             self.get_logger().warn(f"Debug image publish failed: {exc}")
-
-    # ── Open3D visualization (threaded) ────────────────────────────
 
     def _start_o3d_vis(self):
         import open3d as o3d

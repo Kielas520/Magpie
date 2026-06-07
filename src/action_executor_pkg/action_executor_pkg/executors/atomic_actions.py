@@ -778,3 +778,131 @@ def execute_grip(*, node, object_name: str) -> bool:
 
     return True
 
+
+def execute_grasp(*, node, grasp_timeout_sec: float, min_score: float) -> bool:
+    """
+    grasp: 基于 GraspNet 抓取候选执行完整抓取流程。
+    1. 等待有效的 GraspNet 抓取候选
+    2. 移动到最佳抓取姿态上方（hover）
+    3. 下探到抓取姿态
+    4. 闭合夹爪
+    5. 抬升
+    """
+    node.get_logger().info(
+        node._green(
+            f"Grasp: waiting for GraspNet candidate "
+            f"(timeout={grasp_timeout_sec}s, min_score={min_score})"
+        )
+    )
+
+    best = node.grasp_manager.wait_for_grasp(
+        timeout_sec=grasp_timeout_sec,
+        min_score=min_score,
+    )
+    if best is None:
+        node.get_logger().error("Grasp: no valid grasp candidate found")
+        return False
+
+    node.get_logger().info(
+        f"Grasp: using best candidate "
+        f"score={best.score:.3f} "
+        f"pos=({best.pose.position.x:.3f}, {best.pose.position.y:.3f}, {best.pose.position.z:.3f})"
+    )
+
+    grasp_pose = PoseStamped()
+    grasp_pose.header.frame_id = best.header.frame_id or "base_link"
+    grasp_pose.header.stamp = node.get_clock().now().to_msg()
+    grasp_pose.pose = best.pose
+
+    hover_z_offset = float(node.move_to_height_offset)
+    hover_pose = PoseStamped()
+    hover_pose.header.frame_id = grasp_pose.header.frame_id
+    hover_pose.header.stamp = node.get_clock().now().to_msg()
+    hover_pose.pose.position.x = float(grasp_pose.pose.position.x)
+    hover_pose.pose.position.y = float(grasp_pose.pose.position.y)
+    hover_pose.pose.position.z = float(grasp_pose.pose.position.z) + hover_z_offset
+    try:
+        ee_tf = node.tf_buffer.lookup_transform(
+            "base_link",
+            "right_arm_flange_link",
+            Time(),
+            timeout=Duration(seconds=1.0),
+        )
+        hover_pose.pose.orientation.x = float(ee_tf.transform.rotation.x)
+        hover_pose.pose.orientation.y = float(ee_tf.transform.rotation.y)
+        hover_pose.pose.orientation.z = float(ee_tf.transform.rotation.z)
+        hover_pose.pose.orientation.w = float(ee_tf.transform.rotation.w)
+    except Exception:
+        ox, oy, oz, ow = node.ee_down_orientation
+        hover_pose.pose.orientation.x = ox
+        hover_pose.pose.orientation.y = oy
+        hover_pose.pose.orientation.z = oz
+        hover_pose.pose.orientation.w = ow
+
+    node.get_logger().info(
+        node._green(
+            f"Grasp: moving to hover above grasp "
+            f"({hover_pose.pose.position.x:.3f}, "
+            f"{hover_pose.pose.position.y:.3f}, {hover_pose.pose.position.z:.3f})"
+        )
+    )
+    if not call_execute_pose_action(
+        node=node,
+        action_client=node.action_client,
+        target_pose=hover_pose,
+        action_timeout_sec=float(node.action_timeout_sec),
+    ):
+        return False
+
+    grasp_pose.pose.orientation = hover_pose.pose.orientation
+    z_min = float(getattr(node, 'grip_z_clamp', 0.14))
+    if grasp_pose.pose.position.z < z_min:
+        grasp_pose.pose.position.z = z_min
+        node.get_logger().warn(
+            f"Grasp: grasp pose too low, clamping z to {z_min:.3f}m"
+        )
+
+    node.get_logger().info(
+        node._green(
+            f"Grasp: moving down to grasp pose "
+            f"z={grasp_pose.pose.position.z:.3f}"
+        )
+    )
+    if not call_execute_pose_action(
+        node=node,
+        action_client=node.action_client,
+        target_pose=grasp_pose,
+        action_timeout_sec=float(node.action_timeout_sec),
+    ):
+        return False
+
+    node.get_logger().info("Grasp: closing gripper...")
+    msg = Bool()
+    msg.data = True
+    node.gripper_pub.publish(msg)
+    time.sleep(float(node.gripper_cmd_delay_sec))
+
+    lift_pose = PoseStamped()
+    lift_pose.header.frame_id = "base_link"
+    lift_pose.header.stamp = node.get_clock().now().to_msg()
+    lift_pose.pose.position.x = float(grasp_pose.pose.position.x)
+    lift_pose.pose.position.y = float(grasp_pose.pose.position.y)
+    lift_pose.pose.position.z = float(grasp_pose.pose.position.z) + float(hover_z_offset)
+    lift_pose.pose.orientation = grasp_pose.pose.orientation
+
+    node.get_logger().info(
+        node._green(
+            f"Grasp: lifting up to z={lift_pose.pose.position.z:.3f}"
+        )
+    )
+    if not call_execute_pose_action(
+        node=node,
+        action_client=node.action_client,
+        target_pose=lift_pose,
+        action_timeout_sec=float(node.action_timeout_sec),
+    ):
+        return False
+
+    node.get_logger().info(node._green("Grasp completed."))
+    return True
+

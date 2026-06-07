@@ -23,4 +23,4 @@
   ros__parameters:
     calibration_json: ""
     base_frame: "base_link"
-    camera_frame: "camera_link"
+    camera_frame: "camera_base"

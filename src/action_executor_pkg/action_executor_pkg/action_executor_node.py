@@ -24,8 +24,9 @@ from geometry_msgs.msg import PoseStamped
 from std_msgs.msg import Bool
 import json
 import tf2_ros
-from .executors.atomic_actions import execute_move_to, execute_grip, execute_release
+from .executors.atomic_actions import execute_move_to, execute_grip, execute_release, execute_grasp
 from .object_pose_manager import ObjectPoseManager
+from .grasp_candidate_manager import GraspCandidateManager
 
 
 class ActionExecutorNode(Node):
@@ -38,6 +39,9 @@ class ActionExecutorNode(Node):
         self.declare_parameter('move_to_z_offset', 0.12)  # 移动到物体上方的高度偏移（米）
         self.declare_parameter('move_to_x_offset', -0.05)  # moveTo: x 方向偏移（米）
         self.declare_parameter('move_to_y_offset', 0.02)  # moveTo: y 方向偏移（米）
+        self.declare_parameter('grasp_timeout_sec', 5.0)    # grasp 动作等待抓取候选超时 (s)
+        self.declare_parameter('grasp_min_score', 0.0)    # grasp 动作最低抓取得分阈值
+        self.declare_parameter('grasp_candidate_timeout_sec', 3.0)  # 抓取候选过期时间 (s)
         self.declare_parameter('move_to_z_min_clamp', 0.2)  # moveTo 悬停最低 z 限制（米，0=不限制）
         self.declare_parameter('move_to_grip_z_offset', -0.05)  # 移动到物体上方的高度偏移（米）
         self.declare_parameter('grip_z_clamp', 0.14)  # grip 下探最低 z 限制（米，防止碰撞桌面）
@@ -69,6 +73,9 @@ class ActionExecutorNode(Node):
         
         # 获取参数
         self.move_to_height_offset = self.get_parameter('move_to_z_offset').get_parameter_value().double_value
+        self.grasp_timeout_sec = self.get_parameter('grasp_timeout_sec').get_parameter_value().double_value
+        self.grasp_min_score = self.get_parameter('grasp_min_score').get_parameter_value().double_value
+        self.grasp_candidate_timeout_sec = self.get_parameter('grasp_candidate_timeout_sec').get_parameter_value().double_value
         self.move_to_x_offset = self.get_parameter('move_to_x_offset').get_parameter_value().double_value
         self.move_to_y_offset = self.get_parameter('move_to_y_offset').get_parameter_value().double_value
         self.move_to_z_min_clamp = self.get_parameter('move_to_z_min_clamp').get_parameter_value().double_value
@@ -124,6 +131,10 @@ class ActionExecutorNode(Node):
             pose_timeout_sec=float(self.pose_timeout_sec),
             topic_name=pose_topic,
             fallback_topic=pose_topic_fallback,
+        )
+        self.grasp_manager = GraspCandidateManager(
+            self,
+            timeout_sec=float(self.grasp_candidate_timeout_sec),
         )
         self._locked_object_poses: dict[str, PoseStamped] = {}
         
@@ -188,6 +199,8 @@ class ActionExecutorNode(Node):
         )
         self.get_logger().info(f"  - EE fallback orientation (xyzw): {self.ee_down_orientation}")
         self.get_logger().info(f"  - Grip z clamp: {self.grip_z_clamp}m")
+        self.get_logger().info(f"  - Grasp timeout: {self.grasp_timeout_sec}s, min_score: {self.grasp_min_score}")
+        self.get_logger().info(f"  - Grasp candidate timeout: {self.grasp_candidate_timeout_sec}s")
 
     @staticmethod
     def _green(text: str) -> str:
@@ -306,6 +319,16 @@ class ActionExecutorNode(Node):
                         goal_handle.abort()
                         return result
                     self.get_logger().info(f":::::::: action {{release}} 已经完成 ::::::::")
+                elif action_type == "grasp":
+                    success = self._execute_grasp()
+                    if not success:
+                        result.success = False
+                        result.error_message = f"Failed at action {i+1}: {action_type}"
+                        result.actions_executed = i
+                        result.result_json = ""
+                        goal_handle.abort()
+                        return result
+                    self.get_logger().info(f":::::::: action {{grasp}} 已经完成 ::::::::")
                 else:
                     self.get_logger().warn(
                         f"Action type '{action_type}' not implemented yet, skipping"
@@ -352,6 +375,14 @@ class ActionExecutorNode(Node):
     #执行release动作
     def _execute_release(self) -> bool:
         return execute_release(node=self)
+
+    #执行grasp动作（基于GraspNet抓取候选）
+    def _execute_grasp(self) -> bool:
+        return execute_grasp(
+            node=self,
+            grasp_timeout_sec=float(self.grasp_timeout_sec),
+            min_score=float(self.grasp_min_score),
+        )
 
     #执行execute_pose动作
     def _call_execute_pose_action(self, target_pose: PoseStamped) -> bool:
