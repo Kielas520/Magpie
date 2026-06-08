@@ -21,6 +21,62 @@
 
 ---
 
+## 架构根源：层级 Action 嵌套——用"事务"跑"实时"
+
+系统依赖两层 Action 级联完成单一动作：
+
+```
+VlmRobotNode --Action--> /action_executor/execute (ExecuteTaskSequence)
+                                |
+                    +-----------+-----------+
+                    |           |           |
+                    v           v           v
+                moveTo       grip       release
+                    |           |           |
+                    v           v           v
+              ActionClient --Action--> /execute_pose (ExecutePose)
+                                             |
+                                             v
+                                       UR5 RTDE moveL
+```
+
+**每一层 Action 都是完整的 request-feedback-result 三次握手**，Goal -> Accept -> Feedback 流 -> Result，涉及 ROS 序列化 -> DDS 发送 -> DDS 接收 -> Executor 回调调度。单次空载往返 >5ms。
+
+**更致命的是同步阻塞嵌套**：
+
+- `/action_executor/execute` 的 callback（`action_executor_node.py:207`）在处理 moveTo 时，通过 `call_execute_pose_action`（`atomic_actions.py:224`）**同步阻塞等待** `/execute_pose` 返回 result。moveTo 不完成，grip 不发。
+- moveTo -> grip -> release 三个动作**严格串行**，每个动作内部又是一轮同步 Action 调用。
+- 一次完整的"moveTo + grip + release"任务至少经历 3 次 Action 握手（加上 moveTo 内部可能多次 replan，实际可能 5-10 次）。
+
+这相当于用数据库事务的模式跑实时伺服控制——每个子步骤都是"提交请求 -> 等待确认 -> 继续"。
+
+### 对比：正确做法
+
+| 阶段 | 当前（Action 嵌套） | 应有（直连 Topic/RTDE） |
+|------|---------------------|------------------------|
+| 通信模式 | 请求-响应（事务型） | 发布-订阅（流式） |
+| moveTo 跟踪 | 每帧一次 Action goal（同步阻塞发） | 30-50Hz servoL 位姿流 |
+| 动作衔接 | 等上一个 Action succeed 再发下一个 | motion blend，UR5 自动过渡 |
+| 延迟来源 | Action 握手 + DDS 序列化 + isSteady x5 | 仅网络传输 (~1ms) |
+
+### 延迟叠加估算（一次完整 moveTo）
+
+```
+Action 握手（goal accept）        : ~5-10ms
+DDS 序列化/传输                   : ~2-5ms
+RTDE moveL 执行 + isSteady x5    : 250ms+
+Action result 回传                : ~5-10ms
+action_executor 解析 result       : ~1ms
+再发下一个 Action（grip）握手      : ~5-10ms
+...
+```
+
+单次 moveTo 累积额外通信开销 **50-300ms**，远超 RTDE 直连的 <1ms。
+
+**结论**：项目架构本末倒置——高层 Action（`/action_executor/execute`）为"事务发起者"，底层 Action（`/execute_pose`）为"执行者"。本应是 VLM 发一次指令 -> 控制循环高频流式下发轨迹点 -> 完成后回调通知，结果变成了 VLM 发指令 -> 阻塞等 moveTo 完成 -> 阻塞等 grip 完成 -> 阻塞等 release 完成。
+
+---
+
 ## 问题一：所谓”非阻塞”发 goal 实际全程同步阻塞
 
 `atomic_actions.py:180-206` `_send_execute_pose_goal_nonblocking`：

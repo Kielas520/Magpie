@@ -10,7 +10,7 @@
     depth_percentile: 10.0
     object_tf_publish_rate: 10.0
     startup_warmup_sec: 2.0
-    calibration_json: ""
+    calibration_json: ""  # ← 必填！独立 launch 时需覆盖，否则回退到 legacy mic_link→camera_link  # ← 必填！独立 launch 时需覆盖，否则回退到 legacy mic_link→camera_link
 
 /object_pose_marker_node:
   ros__parameters:
@@ -21,6 +21,6 @@
 
 /calibration_visualizer:
   ros__parameters:
-    calibration_json: ""
+    calibration_json: ""  # ← 必填！独立 launch 时需覆盖，否则回退到 legacy mic_link→camera_link
     base_frame: "base_link"
     camera_frame: "camera_link"

@@ -9,8 +9,9 @@ source ~/magpie_ws/install/setup.bash
 
 ros2 launch magpie_bringup full_pipeline_ur5.launch.py \
   robot_ip:=192.168.10.174 \
-  rtde_speed:=0.25 \
-  rtde_accel:=0.5 \
+  speed:=0.25 \
+  acceleration:=0.5 \
+  timeout_sec:=30.0 \
   gripper_port:=/dev/ttyUSB0
 ```
 
@@ -36,9 +37,9 @@ magpie_interfaces.srv.VlmCommand_Response(success=True, result_json='{"say": "�
 |------|--------|------|
 | `robot_ip` | `192.168.10.174` | UR5 控制柜 IP |
 | `gripper_port` | `/dev/ttyUSB0` | Robotiq 2F-140 串口 |
-| `rtde_speed` | `0.50` | moveL 线速度 (m/s)，建议首测用 0.1 |
-| `rtde_accel` | `1.2` | moveL 加速度 (m/s²) |
-| `rtde_timeout` | `30.0` | 单次 moveTo 超时 (s) |
+| `speed` | `0.50` | moveL 线速度 (m/s)，建议首测用 0.1 |
+| `acceleration` | `1.2` | moveL 加速度 (m/s²) |
+| `timeout_sec` | `30.0` | 单次 moveTo 超时 (s) |
 
 `action_executor_node` 内部参数（写死在 launch 中）:
 
