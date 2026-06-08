@@ -2,12 +2,10 @@
 """
 UR5 RTDE Controller Node
 
-替换 ros2_control 链路，通过 RTDE (TCP:30004, 500Hz) 直接控制 UR5:
-- /execute_pose Action Server (与旧方案接口完全一致)
-- moveL 笛卡尔运动 → UR5 内置 IK + 轨迹规划
-- stopL 即时停止
-- 自动断连重试
-- 发布 /ur_rtde_controller/joint_states 和 /ur_rtde_controller/tcp_pose
+通过 RTDE (TCP:30004, 500Hz) 直接控制 UR5:
+- /arm_cmd Topic 订阅: mode="track" → servoL, mode="goto" → moveL
+- /execute_pose Action Server (兼容旧接口)
+- 发布 /ur_rtde_controller/joint_states 和 /ur_rtde_controller/tcp_pose 及 TF
 """
 
 import math
@@ -22,6 +20,7 @@ from rclpy.action import ActionServer, GoalResponse, CancelResponse
 from rclpy.duration import Duration
 
 from magpie_interfaces.action import ExecutePose
+from magpie_interfaces.msg import ArmCmd
 from sensor_msgs.msg import JointState
 from geometry_msgs.msg import PoseStamped, TransformStamped
 import tf2_ros
@@ -62,6 +61,8 @@ class URRTDEControllerNode(Node):
         self.declare_parameter("frame_id", "base_link")
         self.declare_parameter("reconnect_attempts", 5)
         self.declare_parameter("reconnect_delay_sec", 3.0)
+        self.declare_parameter("servol_lookahead_time", 0.08)
+        self.declare_parameter("servol_gain", 300.0)
 
         self._robot_ip = self.get_parameter("robot_ip").value
         self._speed = self.get_parameter("speed").value
@@ -70,6 +71,8 @@ class URRTDEControllerNode(Node):
         self._frame_id = self.get_parameter("frame_id").value
         self._reconnect_attempts = self.get_parameter("reconnect_attempts").value
         self._reconnect_delay = self.get_parameter("reconnect_delay_sec").value
+        self._servol_lookahead = self.get_parameter("servol_lookahead_time").value
+        self._servol_gain = self.get_parameter("servol_gain").value
 
         self._ctrl = None
         self._recv = None
@@ -83,6 +86,12 @@ class URRTDEControllerNode(Node):
             goal_callback=self._goal_cb,
             cancel_callback=self._cancel_cb,
         )
+
+        self._arm_cmd_sub = self.create_subscription(
+            ArmCmd, "/arm_cmd", self._arm_cmd_cb, 10
+        )
+        self._track_count = 0
+        self._track_last_log = 0.0
 
         self._js_pub = self.create_publisher(
             JointState, "/ur_rtde_controller/joint_states", 10
@@ -200,6 +209,59 @@ class URRTDEControllerNode(Node):
 
     def _cancel_cb(self, _goal_handle):
         return CancelResponse.ACCEPT
+
+    def _arm_cmd_cb(self, msg: ArmCmd):
+        if not self._ensure_connected():
+            self.get_logger().warn("arm_cmd ignored: RTDE not connected")
+            return
+
+        target = msg.target_pose
+        aa = quat_to_axis_angle(
+            target.pose.orientation.x,
+            target.pose.orientation.y,
+            target.pose.orientation.z,
+            target.pose.orientation.w,
+        )
+        target_vec = [
+            target.pose.position.x,
+            target.pose.position.y,
+            target.pose.position.z,
+            aa[0], aa[1], aa[2],
+        ]
+
+        with self._ctrl_lock:
+            ctrl = self._ctrl
+
+        if msg.mode == "track":
+            try:
+                ok = ctrl.servoL(target_vec,
+                                 self._speed, self._accel, 0.008,
+                                 self._servol_lookahead, self._servol_gain)
+                if not ok:
+                    self._track_count += 1
+                    if self._track_count <= 3:
+                        self.get_logger().error(
+                            f"servoL returned False")
+                else:
+                    self._track_count += 1
+                    now = time.monotonic()
+                    if now - self._track_last_log > 1.0:
+                        self.get_logger().info(
+                            f"servoL #{self._track_count}: "
+                            f"pos=({target_vec[0]:.3f},{target_vec[1]:.3f},{target_vec[2]:.3f})")
+                        self._track_last_log = now
+            except Exception as e:
+                self.get_logger().warn(f"servoL failed: {e}")
+        elif msg.mode == "goto":
+            try:
+                ctrl.servoStop(self._accel)
+                ctrl.moveL(target_vec, self._speed, self._accel, asynchronous=True)
+                self.get_logger().info(
+                    f"goto: pos=({target_vec[0]:.3f},{target_vec[1]:.3f},{target_vec[2]:.3f})")
+            except Exception as e:
+                self.get_logger().error(f"moveL failed: {e}")
+        else:
+            self.get_logger().warn(f"Unknown arm_cmd mode: '{msg.mode}'")
 
     def _execute_cb(self, goal_handle):
         request = goal_handle.request

@@ -7,3 +7,4 @@
     frame_id: "base_link"
     reconnect_attempts: 5
     reconnect_delay_sec: 3.0
+    home_joint_positions: [0.8012, -2.4541, 2.0399, -1.1393, -1.5782, 0.0230]

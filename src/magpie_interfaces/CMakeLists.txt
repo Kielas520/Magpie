@@ -44,6 +44,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/TrackingResult.msg"
   "msg/ObjectPose.msg"
   "msg/ObjectPoseArray.msg"
+  "msg/ArmCmd.msg"
   "srv/VlmCommand.srv"
   "srv/StartTracking.srv"
   "srv/StopTracking.srv"

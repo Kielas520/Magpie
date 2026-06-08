@@ -1,0 +1,36 @@
+/global_executer_node:
+  ros__parameters:
+    pose_topic: "/object_pose/predicted"
+    pose_topic_fallback: "/object_pose/target"
+    use_predicted_pose: true
+
+    z_safety_height: 0.30
+    move_to_z_min_clamp: 0.30
+    z_release_start_dist: 0.20
+    z_release_end_dist: 0.05
+
+    grasp_circle_radius: 0.15
+
+    pose_timeout_sec: 3.0
+    pose_wait_timeout_sec: 5.0
+    pose_wait_poll_sec: 0.1
+    move_to_tracking_timeout_sec: 20.0
+    move_to_timeout_sec: 20.0
+
+    arm_cmd_rate: 50.0
+    servol_lookahead_time: 0.08
+    servol_gain: 300.0
+
+    ur5_gohome_pose: [-0.0078, -0.1653, 0.4332, -0.3864, -0.9223, -0.0093, 0.0005]
+
+    workspace_corners: [-0.1490, -0.0428, 0.2309, -0.6197, -0.2318, 0.2483, -0.5225, -0.6463, 0.2418, -0.1369, -0.6521, 0.2446, -0.0162, -0.1903, 0.5683, -0.5497, -0.2152, 0.5659, -0.4524, -0.5772, 0.4253, -0.1112, -0.6856, 0.4832]
+
+    gripper_topic: "/gripper"
+    gripper_status_topic: "/gripper_status"
+    gripper_cmd_delay_sec: 1.0
+    gripper_grip_check_timeout: 3.0
+    gripper_release_check_timeout: 3.0
+
+    task_json_topic: "/executor/task_json"
+    state_topic: "/executor/state"
+    arm_cmd_topic: "/arm_cmd"

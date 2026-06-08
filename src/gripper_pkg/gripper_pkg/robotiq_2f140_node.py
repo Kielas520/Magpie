@@ -99,6 +99,9 @@ class Robotiq2F140Node(Node):
                     if gACT == 1 and gSTA in (2, 3) and gFLT == 0:
                         self.is_activated = True
                         self.get_logger().info(f'✓ 夹爪激活成功 (gSTA={gSTA}, 可操作)')
+                        self.gripper.release(speed=self.default_speed,
+                                              force=self.default_force)
+                        self.get_logger().info('初始化：夹爪已打开')
                         return
 
                     if gFLT != 0:
