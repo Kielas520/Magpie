@@ -1,6 +1,30 @@
 # 开发变更日志
 
-> 最近更新：2026-06-04
+> 最近更新：2026-06-08
+
+---
+
+## 2026-06-08 — 决策层重构设计定稿
+
+### 背景
+
+当前 Action 嵌套架构（`/action_executor/execute` → `/execute_pose`）同步阻塞导致实时性差，详见 `docs/architecture/trouble/tracking_defect_analysis.md`。
+
+### 设计内容
+
+- 新建 `global_executer_pkg` 替代 `action_executor_pkg`，完全放弃 ROS Action
+- VLM fire-and-forget（Topic），executor 抢占总线
+- moveTo 统领下探/抬升：Z 轴动态约束 + 约束圆触发抓取 + 轴对齐算法
+- ur_rtde_control 加 Topic 订阅，支持 servoL（跟踪）+ moveL（gohome）
+- vlm_engine ActionClient → Topic
+- gripper_pkg init 自动 release
+
+详见 `docs/architecture/design/decision_layer_refactor.md`
+
+### 受影响文件
+
+- 新增：`docs/architecture/design/decision_layer_refactor.md`
+- 更新：`docs/architecture/trouble/tracking_defect_analysis.md`（新增"架构根源：层级 Action 嵌套"一节）
 
 ---
 
