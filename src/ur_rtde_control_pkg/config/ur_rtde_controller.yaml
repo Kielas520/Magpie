@@ -3,6 +3,8 @@
     robot_ip: "192.168.10.174"
     speed: 1.0
     servo_time: 1.0
+    servol_lookahead_time: 0.20
+    servol_gain: 300.0
     acceleration: 1.2
     timeout_sec: 30.0
     frame_id: "base_link"

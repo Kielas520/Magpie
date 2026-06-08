@@ -6,6 +6,7 @@ Communication: all via Topic (no ROS Action).
 """
 
 import enum
+import math
 import re
 import threading
 import time
@@ -49,6 +50,9 @@ class GlobalExecutorNode(Node):
         self._gripper_is_open = False
         self._gripper_is_closed = False
         self._gripper_cmd_sent_at = 0.0
+        self._gripper_cmd_pending = ''
+        self._grip_phase = 0
+        self._grip_target: PoseStamped | None = None
 
         self._ee_pose: PoseStamped | None = None
         self._ee_lock = threading.Lock()
@@ -99,8 +103,13 @@ class GlobalExecutorNode(Node):
         self.declare_parameter('pose_topic_fallback', '/object_pose/target')
         self.declare_parameter('use_predicted_pose', True)
         self.declare_parameter('z_safety_height', 0.30)
-        self.declare_parameter('move_to_z_min_clamp', 0.30)
+        self.declare_parameter('move_to_z_min_clamp', 0.05)
         self.declare_parameter('track_z_offset', 0.22)
+        self.declare_parameter('lift_z_margin', 0.10)
+        self.declare_parameter('grip_z_offset', -0.16)
+        self.declare_parameter('grip_z_clamp', 0.14)
+        self.declare_parameter('approach_x_offset', -0.05)
+        self.declare_parameter('approach_y_offset', 0.02)
         self.declare_parameter('z_release_start_dist', 0.20)
         self.declare_parameter('z_release_end_dist', 0.05)
         self.declare_parameter('grasp_circle_radius', 0.15)
@@ -173,6 +182,8 @@ class GlobalExecutorNode(Node):
         with self._state_lock:
             old = self._state
             self._state = new
+        if new == State.GRIPPING:
+            self._grip_phase = 0
         self._publish_state(new.name)
         self.get_logger().info(f'{old.name} → {new.name}')
 
@@ -243,6 +254,20 @@ class GlobalExecutorNode(Node):
 
         self._last_pose_time = time.monotonic()
 
+        obj_pt = Point()
+        obj_pt.x = obj_pose.pose.position.x
+        obj_pt.y = obj_pose.pose.position.y
+        obj_pt.z = obj_pose.pose.position.z
+
+        in_circle = self._constraint.check_grasp_trigger(self._ee_pose, obj_pt)
+        aligned = self._check_axis_aligned()
+
+        if in_circle and aligned:
+            self.get_logger().info('Constraint circle + axis aligned → advance')
+            self._publish_arm_cmd('stop', PoseStamped())
+            self._advance_act()
+            return
+
         target = self._build_track_pose(obj_pose)
         self._publish_arm_cmd('track', target)
 
@@ -254,31 +279,56 @@ class GlobalExecutorNode(Node):
                 f'pos=({target.pose.position.x:.3f},{target.pose.position.y:.3f},{target.pose.position.z:.3f})')
             self._track_last_log = now
 
-        obj_pt = Point()
-        obj_pt.x = obj_pose.pose.position.x
-        obj_pt.y = obj_pose.pose.position.y
-        obj_pt.z = obj_pose.pose.position.z
-        if self._constraint.check_grasp_trigger(self._ee_pose, obj_pt):
-            self.get_logger().info('Constraint circle triggered')
-            self._set_state(State.GRIPPING)
+        if (self._track_count == 1 or self._track_count % 50 == 0):
+            self.get_logger().info(
+                f'grasp checks: in_circle={in_circle} aligned={aligned}')
+
+    def _check_axis_aligned(self) -> bool:
+        with self._ee_lock:
+            ee = self._ee_pose
+        if ee is None:
+            return False
+
+        q1 = (ee.pose.orientation.x, ee.pose.orientation.y,
+              ee.pose.orientation.z, ee.pose.orientation.w)
+        q2 = (self.p('ee_down_orientation_x'), self.p('ee_down_orientation_y'),
+              self.p('ee_down_orientation_z'), self.p('ee_down_orientation_w'))
+
+        dot = abs(q1[0] * q2[0] + q1[1] * q2[1] + q1[2] * q2[2] + q1[3] * q2[3])
+        dot = min(1.0, dot)
+        angle_rad = 2.0 * math.acos(dot)
+        angle_deg = math.degrees(angle_rad)
+
+        return angle_deg < 15.0
+
+    def _check_z_descended(self, obj_pt: Point) -> bool:
+        with self._ee_lock:
+            ee = self._ee_pose
+        if ee is None:
+            return False
+        dz = ee.pose.position.z - obj_pt.z
+        return dz < 0.2
 
     def _build_track_pose(self, obj_pose: PoseStamped) -> PoseStamped:
         target = PoseStamped()
         target.header.frame_id = 'base_link'
         target.header.stamp = self.get_clock().now().to_msg()
 
-        target.pose.position.x = obj_pose.pose.position.x
-        target.pose.position.y = obj_pose.pose.position.y
-        target.pose.position.z = obj_pose.pose.position.z + self.p('track_z_offset')
-        z_min = self.p('move_to_z_min_clamp')
-        if target.pose.position.z < z_min:
-            target.pose.position.z = z_min
+        obj_x = obj_pose.pose.position.x
+        obj_y = obj_pose.pose.position.y
+        obj_z = obj_pose.pose.position.z
+
+        target.pose.position.x = obj_x + self.p('approach_x_offset')
+        target.pose.position.y = obj_y + self.p('approach_y_offset')
+        target.pose.position.z = obj_z + self.p('track_z_offset')
+        z_safety = self.p('z_safety_height')
+        if target.pose.position.z < z_safety:
+            target.pose.position.z = z_safety
 
         target.pose.orientation.x = self.p('ee_down_orientation_x')
         target.pose.orientation.y = self.p('ee_down_orientation_y')
         target.pose.orientation.z = self.p('ee_down_orientation_z')
         target.pose.orientation.w = self.p('ee_down_orientation_w')
-
         return target
 
     def _publish_arm_cmd(self, mode: str, pose: PoseStamped):
@@ -290,10 +340,76 @@ class GlobalExecutorNode(Node):
     # ── GRIPPING / RELEASING ────────────────────────────
 
     def _step_gripping(self):
-        if not self._gripper_is_closed:
-            self._send_gripper(True)
+        if self._grip_phase == 0:
+            obj_pose = self._pose_manager.get_pose(
+                self._current_target_name, self.p('pose_timeout_sec'))
+            if obj_pose is None:
+                self.get_logger().warn('Grip: no pose for descend')
+                self._set_state(State.GOHOME)
+                return
+            self._grip_target = PoseStamped()
+            self._grip_target.header.frame_id = 'base_link'
+            self._grip_target.header.stamp = self.get_clock().now().to_msg()
+            self._grip_target.pose.position.x = obj_pose.pose.position.x + self.p('approach_x_offset')
+            self._grip_target.pose.position.y = obj_pose.pose.position.y + self.p('approach_y_offset')
+            self._grip_target.pose.position.z = obj_pose.pose.position.z + self.p('grip_z_offset')
+            z_min = self.p('grip_z_clamp')
+            if self._grip_target.pose.position.z < z_min:
+                self._grip_target.pose.position.z = z_min
+            self._grip_target.pose.orientation.x = self.p('ee_down_orientation_x')
+            self._grip_target.pose.orientation.y = self.p('ee_down_orientation_y')
+            self._grip_target.pose.orientation.z = self.p('ee_down_orientation_z')
+            self._grip_target.pose.orientation.w = self.p('ee_down_orientation_w')
+            self._publish_arm_cmd_goto(self._grip_target)
+            self.get_logger().info(f'Grip descend: Z={self._grip_target.pose.position.z:.3f}')
+            self._grip_phase = 1
             return
-        self._advance_act()
+
+        if self._grip_phase == 1:
+            with self._ee_lock:
+                ee = self._ee_pose
+            if ee is None or self._grip_target is None:
+                return
+            dz = ee.pose.position.z - self._grip_target.pose.position.z
+            if abs(dz) <= 0.03:
+                self._gripper_cmd_pending = ''
+                self._send_gripper(True)
+                self.get_logger().info('Grip: closing')
+                self._grip_phase = 2
+            return
+
+        if self._grip_phase == 2:
+            if not self._gripper_is_closed:
+                return
+            lift_target_z = self._grip_target.pose.position.z + self.p('lift_z_margin')
+            lift = PoseStamped()
+            lift.header.frame_id = 'base_link'
+            lift.header.stamp = self.get_clock().now().to_msg()
+            lift.pose.position.x = self._grip_target.pose.position.x
+            lift.pose.position.y = self._grip_target.pose.position.y
+            lift.pose.position.z = lift_target_z
+            lift.pose.orientation = self._grip_target.pose.orientation
+            self._publish_arm_cmd_goto(lift)
+            self.get_logger().info(f'Grip lift: Z={lift_target_z:.3f}')
+            self._grip_phase = 3
+            return
+
+        if self._grip_phase == 3:
+            with self._ee_lock:
+                ee = self._ee_pose
+            lift_target_z = self._grip_target.pose.position.z + self.p('lift_z_margin')
+            if ee is not None and ee.pose.position.z >= lift_target_z - 0.03:
+                self.get_logger().info('Grip done')
+                self._grip_phase = 0
+                self._grip_target = None
+                self._advance_act()
+            return
+
+    def _publish_arm_cmd_goto(self, pose: PoseStamped):
+        msg = ArmCmd()
+        msg.mode = 'goto'
+        msg.target_pose = pose
+        self._arm_cmd_pub.publish(msg)
 
     def _step_releasing(self):
         if not self._gripper_is_open:
@@ -302,13 +418,18 @@ class GlobalExecutorNode(Node):
         self._advance_act()
 
     def _send_gripper(self, close: bool):
+        cmd = 'close' if close else 'open'
+        if self._gripper_cmd_pending == cmd:
+            return
         self._gripper_pub.publish(Bool(data=close))
+        self._gripper_cmd_pending = cmd
         self._gripper_cmd_sent_at = time.monotonic()
 
     # ── Act iterator ────────────────────────────────────
 
     def _advance_act(self):
         self._act_index += 1
+        self._gripper_cmd_pending = ''
         if self._act_index >= len(self._acts):
             self.get_logger().info('All acts done → GOHOME')
             self._set_state(State.GOHOME)
@@ -352,8 +473,8 @@ class GlobalExecutorNode(Node):
         m = re.search(r'位置=(\d+)', msg.data)
         if m:
             pos = int(m.group(1))
-            self._gripper_is_open = (pos == 0)
-            self._gripper_is_closed = (pos >= 200)
+            self._gripper_is_open = (pos < 20)
+            self._gripper_is_closed = (pos >= 50)
 
     # ── TF / EE ─────────────────────────────────────────
 

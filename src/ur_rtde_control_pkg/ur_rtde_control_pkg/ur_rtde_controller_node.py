@@ -3,7 +3,7 @@
 UR5 RTDE Controller Node
 
 通过 RTDE (TCP:30004, 500Hz) 直接控制 UR5:
-- /arm_cmd Topic 订阅: mode="track" → servoL, mode="goto" → moveL
+- /arm_cmd Topic 订阅: mode="track" → servoL (50Hz 流式跟踪), mode="goto" → moveL
 - /execute_pose Action Server (兼容旧接口)
 - 发布 /ur_rtde_controller/joint_states 和 /ur_rtde_controller/tcp_pose 及 TF
 """
@@ -61,7 +61,7 @@ class URRTDEControllerNode(Node):
         self.declare_parameter("frame_id", "base_link")
         self.declare_parameter("reconnect_attempts", 5)
         self.declare_parameter("reconnect_delay_sec", 3.0)
-        self.declare_parameter("servol_lookahead_time", 0.08)
+        self.declare_parameter("servol_lookahead_time", 0.20)
         self.declare_parameter("servol_gain", 300.0)
         self.declare_parameter("servo_speed", 0.05)
         self.declare_parameter("servo_time", 0.5)
@@ -96,6 +96,12 @@ class URRTDEControllerNode(Node):
         )
         self._track_count = 0
         self._track_last_log = 0.0
+
+        self._servo_target = None
+        self._servo_target_lock = threading.Lock()
+        self._servo_running = False
+        self._goto_in_progress = False
+        self.create_timer(0.02, self._servo_timer_cb)
 
         self._js_pub = self.create_publisher(
             JointState, "/ur_rtde_controller/joint_states", 10
@@ -233,39 +239,72 @@ class URRTDEControllerNode(Node):
             aa[0], aa[1], aa[2],
         ]
 
-        with self._ctrl_lock:
-            ctrl = self._ctrl
-
         if msg.mode == "track":
-            try:
-                ok = ctrl.servoL(target_vec,
-                                 self._servo_speed, self._accel, self._servo_time,
-                                 self._servol_lookahead, self._servol_gain)
-                if not ok:
-                    self._track_count += 1
-                    if self._track_count <= 3:
-                        self.get_logger().error(
-                            f"servoL returned False")
-                else:
-                    self._track_count += 1
-                    now = time.monotonic()
-                    if now - self._track_last_log > 1.0:
-                        self.get_logger().info(
-                            f"servoL #{self._track_count}: "
-                            f"pos=({target_vec[0]:.3f},{target_vec[1]:.3f},{target_vec[2]:.3f})")
-                        self._track_last_log = now
-            except Exception as e:
-                self.get_logger().warn(f"servoL failed: {e}")
+            with self._servo_target_lock:
+                self._servo_target = target_vec
+            self._servo_running = True
+        elif msg.mode == "stop":
+            self._servo_running = False
+            with self._ctrl_lock:
+                ctrl = self._ctrl
+            if ctrl:
+                try:
+                    ctrl.servoStop(self._accel)
+                except Exception:
+                    pass
         elif msg.mode == "goto":
-            try:
-                ctrl.servoStop(self._accel)
-                ctrl.moveL(target_vec, self._speed, self._accel, asynchronous=True)
-                self.get_logger().info(
-                    f"goto: pos=({target_vec[0]:.3f},{target_vec[1]:.3f},{target_vec[2]:.3f})")
-            except Exception as e:
-                self.get_logger().error(f"moveL failed: {e}")
+            self._servo_running = False
+            self._goto_in_progress = True
+            with self._ctrl_lock:
+                ctrl = self._ctrl
+            if ctrl:
+                try:
+                    ctrl.moveL(target_vec, self._speed, self._accel, asynchronous=True)
+                    self.get_logger().info(
+                        f"goto: pos=({target_vec[0]:.3f},{target_vec[1]:.3f},{target_vec[2]:.3f})")
+                except Exception as e:
+                    self.get_logger().error(f"moveL failed: {e}")
         else:
             self.get_logger().warn(f"Unknown arm_cmd mode: '{msg.mode}'")
+
+    def _servo_timer_cb(self):
+        if not self._servo_running:
+            return
+
+        if self._goto_in_progress:
+            with self._ctrl_lock:
+                ctrl = self._ctrl
+            if ctrl and ctrl.isSteady():
+                self._goto_in_progress = False
+            else:
+                return
+
+        with self._servo_target_lock:
+            target = list(self._servo_target) if self._servo_target is not None else None
+        if target is None:
+            return
+
+        if not self._ensure_connected():
+            return
+
+        with self._ctrl_lock:
+            ctrl = self._ctrl
+        if ctrl is None:
+            return
+
+        try:
+            ok = ctrl.servoL(target, self._servo_speed, self._accel, self._servo_time,
+                             self._servol_lookahead, self._servol_gain)
+            if ok:
+                self._track_count += 1
+                now = time.monotonic()
+                if now - self._track_last_log > 1.0:
+                    self.get_logger().info(
+                        f"servoL #{self._track_count}: "
+                        f"pos=({target[0]:.3f},{target[1]:.3f},{target[2]:.3f})")
+                    self._track_last_log = now
+        except Exception as e:
+            self.get_logger().warn(f"servoL failed: {e}")
 
     def _execute_cb(self, goal_handle):
         request = goal_handle.request
