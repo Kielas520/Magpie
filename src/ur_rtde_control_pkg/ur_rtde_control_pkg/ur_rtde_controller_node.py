@@ -63,6 +63,8 @@ class URRTDEControllerNode(Node):
         self.declare_parameter("reconnect_delay_sec", 3.0)
         self.declare_parameter("servol_lookahead_time", 0.08)
         self.declare_parameter("servol_gain", 300.0)
+        self.declare_parameter("servo_speed", 0.05)
+        self.declare_parameter("servo_time", 0.5)
 
         self._robot_ip = self.get_parameter("robot_ip").value
         self._speed = self.get_parameter("speed").value
@@ -73,6 +75,8 @@ class URRTDEControllerNode(Node):
         self._reconnect_delay = self.get_parameter("reconnect_delay_sec").value
         self._servol_lookahead = self.get_parameter("servol_lookahead_time").value
         self._servol_gain = self.get_parameter("servol_gain").value
+        self._servo_speed = self.get_parameter("servo_speed").value
+        self._servo_time = self.get_parameter("servo_time").value
 
         self._ctrl = None
         self._recv = None
@@ -235,7 +239,7 @@ class URRTDEControllerNode(Node):
         if msg.mode == "track":
             try:
                 ok = ctrl.servoL(target_vec,
-                                 self._speed, self._accel, 0.008,
+                                 self._servo_speed, self._accel, self._servo_time,
                                  self._servol_lookahead, self._servol_gain)
                 if not ok:
                     self._track_count += 1

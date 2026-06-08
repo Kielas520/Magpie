@@ -100,6 +100,7 @@ class GlobalExecutorNode(Node):
         self.declare_parameter('use_predicted_pose', True)
         self.declare_parameter('z_safety_height', 0.30)
         self.declare_parameter('move_to_z_min_clamp', 0.30)
+        self.declare_parameter('track_z_offset', 0.22)
         self.declare_parameter('z_release_start_dist', 0.20)
         self.declare_parameter('z_release_end_dist', 0.05)
         self.declare_parameter('grasp_circle_radius', 0.15)
@@ -113,6 +114,10 @@ class GlobalExecutorNode(Node):
         self.declare_parameter('servol_gain', 300.0)
         self.declare_parameter('ur5_gohome_pose',
                                [0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0])
+        self.declare_parameter('ee_down_orientation_x', 0.0)
+        self.declare_parameter('ee_down_orientation_y', 1.0)
+        self.declare_parameter('ee_down_orientation_z', 0.0)
+        self.declare_parameter('ee_down_orientation_w', 0.0)
         self.declare_parameter('workspace_corners', [0.0] * 24)
         self.declare_parameter('gripper_topic', '/gripper')
         self.declare_parameter('gripper_status_topic', '/gripper_status')
@@ -264,11 +269,15 @@ class GlobalExecutorNode(Node):
 
         target.pose.position.x = obj_pose.pose.position.x
         target.pose.position.y = obj_pose.pose.position.y
-        target.pose.position.z = obj_pose.pose.position.z
+        target.pose.position.z = obj_pose.pose.position.z + self.p('track_z_offset')
+        z_min = self.p('move_to_z_min_clamp')
+        if target.pose.position.z < z_min:
+            target.pose.position.z = z_min
 
-        axis_idx = best_alignment_axis(obj_pose.pose.orientation)
-        target.pose.orientation = obj_pose.pose.orientation
-        # TODO: apply rotation to align chosen axis with gripper down
+        target.pose.orientation.x = self.p('ee_down_orientation_x')
+        target.pose.orientation.y = self.p('ee_down_orientation_y')
+        target.pose.orientation.z = self.p('ee_down_orientation_z')
+        target.pose.orientation.w = self.p('ee_down_orientation_w')
 
         return target
 
@@ -281,14 +290,16 @@ class GlobalExecutorNode(Node):
     # ── GRIPPING / RELEASING ────────────────────────────
 
     def _step_gripping(self):
-        self._send_gripper(True)
-        if self._gripper_is_closed:
-            self._advance_act()
+        if not self._gripper_is_closed:
+            self._send_gripper(True)
+            return
+        self._advance_act()
 
     def _step_releasing(self):
-        self._send_gripper(False)
-        if self._gripper_is_open:
-            self._advance_act()
+        if not self._gripper_is_open:
+            self._send_gripper(False)
+            return
+        self._advance_act()
 
     def _send_gripper(self, close: bool):
         self._gripper_pub.publish(Bool(data=close))
@@ -342,7 +353,7 @@ class GlobalExecutorNode(Node):
         if m:
             pos = int(m.group(1))
             self._gripper_is_open = (pos == 0)
-            self._gripper_is_closed = (pos > 200)
+            self._gripper_is_closed = (pos >= 200)
 
     # ── TF / EE ─────────────────────────────────────────
 
