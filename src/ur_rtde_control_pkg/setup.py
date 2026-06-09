@@ -24,6 +24,7 @@ setup(
     entry_points={
         'console_scripts': [
             'ur_rtde_controller_node = ur_rtde_control_pkg.ur_rtde_controller_node:main',
+            'workspace_visualizer = ur_rtde_control_pkg.workspace_visualizer:main',
         ],
     },
 )

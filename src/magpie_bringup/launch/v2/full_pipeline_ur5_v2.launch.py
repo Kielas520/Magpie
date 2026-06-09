@@ -199,4 +199,20 @@ def generate_launch_description():
             ],
         ),
 
+        # ── 10. 工作空间可视化 ──────────────────────────────────────
+        Node(
+            package='ur_rtde_control_pkg',
+            executable='workspace_visualizer',
+            name='workspace_visualizer',
+            output='screen',
+            parameters=[
+                {
+                    'global_planner_yaml': os.path.join(
+                        get_package_share_directory('global_planner_pkg'),
+                        'config', 'global_planner.yaml'
+                    )
+                }
+            ],
+        ),
+
     ])
