@@ -4,7 +4,7 @@
 
 写入目标:
   1. 关节角 → ur_rtde_controller.yaml (home_joint_positions)
-  2. TCP Pose → global_executer.yaml (ur5_gohome_pose)
+  2. TCP Pose → global_planner.yaml (ur5_gohome_pose)
 
 用法:
   python3 tools/ur5_gohome_pose.py [robot_ip]
@@ -96,7 +96,7 @@ except FileNotFoundError:
     print(f"   请手动将以下行加入 ur_rtde_controller.yaml:")
     print(f"   {joint_yaml_line}")
 
-# ── 写入 global_executer.yaml (TCP Pose) ──
+# ── 写入 global_planner.yaml (TCP Pose) ──
 if tcp is not None:
     # 轴角 → 四元数
     rx, ry, rz = tcp[3], tcp[4], tcp[5]
@@ -116,7 +116,7 @@ if tcp is not None:
     )
 
     exec_yaml_path = os.path.join(
-        repo_root, "src", "global_executer_pkg", "config", "global_executer.yaml"
+        repo_root, "src", "global_planner_pkg", "config", "global_planner.yaml"
     )
 
     try:
@@ -136,11 +136,11 @@ if tcp is not None:
             print(f"\u2705 TCP 位姿已写入 {exec_yaml_path}")
             print(f"   {tcp_yaml_line}")
         else:
-            print("\u26a0\ufe0f 请手动将以下行加入 global_executer.yaml:")
+            print("\u26a0\ufe0f 请手动将以下行加入 global_planner.yaml:")
             print(f"   {tcp_yaml_line}")
     except FileNotFoundError:
         print(f"\u26a0\ufe0f 找不到 {exec_yaml_path}")
-        print(f"   请手动将以下行加入 global_executer.yaml:")
+        print(f"   请手动将以下行加入 global_planner.yaml:")
         print(f"   {tcp_yaml_line}")
 
 recv.disconnect()

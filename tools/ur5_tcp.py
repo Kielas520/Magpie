@@ -169,7 +169,7 @@ def teach_corners(recv):
 
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     exec_yaml = os.path.join(
-        repo_root, 'src', 'global_executer_pkg', 'config', 'global_executer.yaml')
+        repo_root, 'src', 'global_planner_pkg', 'config', 'global_planner.yaml')
 
     print(f"\n  写入: {yaml_line}")
     _update_yaml_param(exec_yaml, 'workspace_corners', yaml_line)

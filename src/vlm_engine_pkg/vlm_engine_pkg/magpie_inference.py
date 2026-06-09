@@ -175,7 +175,7 @@ class VlmRobotNode(Node):
         response.result_json = result_json_str
         response.message = ''
 
-        # fire-and-forget 发布到 global_executer
+        # fire-and-forget 发布到 global_planner
         self.executor_task_pub.publish(String(data=result_json_str))
         self.get_logger().info("已发送任务到 /executor/task_json")
 

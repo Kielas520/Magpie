@@ -1,12 +1,12 @@
 """全流程 launch v2: Topic 驱动架构，无 ROS Action。
 
 架构:
-  global_executer → /arm_cmd (Topic, ArmCmd)
+  global_planner → /arm_cmd (Topic, ArmCmd)
       → ur_rtde_controller_node (servoL/moveL + TF: base_link→right_arm_flange_link)
       → TCP:30004 (RTDE 500Hz)
       → UR5 内置 IK + 轨迹规划
 
-与 v1 (full_pipeline_ur5.launch.py) 区别: action_executor → global_executer, 纯 Topic 通信。
+与 v1 (full_pipeline_ur5.launch.py) 区别: action_executor → global_planner, 纯 Topic 通信。
 
 参数管理:
   各功能包的参数统一放在各自 package 的 config/<name>.yaml 中。
@@ -150,14 +150,14 @@ def generate_launch_description():
 
         # ── 7. 全局执行器 (v2) ──────────────────────────────────────
         Node(
-            package='global_executer_pkg',
-            executable='global_executer_node',
-            name='global_executer_node',
+            package='global_planner_pkg',
+            executable='global_planner_node',
+            name='global_planner_node',
             output='screen',
             parameters=[
                 os.path.join(
-                    get_package_share_directory('global_executer_pkg'),
-                    'config', 'global_executer.yaml',
+                    get_package_share_directory('global_planner_pkg'),
+                    'config', 'global_planner.yaml',
                 ),
             ],
         ),

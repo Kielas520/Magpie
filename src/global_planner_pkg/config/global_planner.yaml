@@ -1,4 +1,4 @@
-/global_executer_node:
+/global_planner_node:
   ros__parameters:
     # ── 位姿数据源 ──
     pose_topic: "/object_pose/predicted"    # 主位姿源 (kalman)

@@ -1,4 +1,4 @@
-# global_executer 新架构启动指南
+# global_planner 新架构启动指南
 
 > 适用版本：v2 (Topic 驱动，无 ROS Action)
 > 日期：2026-06-08
@@ -30,7 +30,7 @@ ros2 launch magpie_bringup full_pipeline_ur5_v2.launch.py \
   gripper_port:=/dev/ttyUSB0
 ```
 
-**启动行为**：global_executer 启动后自动执行 gohome（moveL 到位 + 打开夹爪），进入 IDLE 等待任务。
+**启动行为**：global_planner 启动后自动执行 gohome（moveL 到位 + 打开夹爪），进入 IDLE 等待任务。
 
 ## 发送任务
 
@@ -39,7 +39,7 @@ ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '请帮我把纸巾放到篮子里'}"
 ```
 
-VLM 返回 JSON → 自动发布到 `/executor/task_json` → global_executer 接管。fire-and-forget，不阻塞 /vlm/task_command 响应。
+VLM 返回 JSON → 自动发布到 `/executor/task_json` → global_planner 接管。fire-and-forget，不阻塞 /vlm/task_command 响应。
 
 ## 启动参数
 
@@ -52,7 +52,7 @@ VLM 返回 JSON → 自动发布到 `/executor/task_json` → global_executer �
 | `speed` | `0.50` | moveL 线速度（gohome 用），servoL 不受此限制 |
 | `acceleration` | `1.2` | moveL 加速度 |
 
-### global_executer 参数（`global_executer.yaml`）
+### global_planner 参数（`global_planner.yaml`）
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
@@ -81,7 +81,7 @@ VLM 返回 JSON → 自动发布到 `/executor/task_json` → global_executer �
 | 4 | `object_pose_node` | `object_pose_pkg` | 2D→3D 位姿，`/object_pose/target` |
 | 5 | `kalman_predictor_node` | `kalman_predictor` | EKF，`/object_pose/predicted` |
 | 6 | `object_pose_marker_node` | `object_pose_pkg` | RViz 3D 标记 |
-| 7 | `global_executer_node` | `global_executer_pkg` | **核心** 状态机 + Topic 下发 |
+| 7 | `global_planner_node` | `global_planner_pkg` | **核心** 状态机 + Topic 下发 |
 | 8 | `ur_rtde_controller_node` | `ur_rtde_control_pkg` | UR5 (servoL/moveL)，TF，joint_states |
 | 9 | `robotiq_2f140_node` | `gripper_pkg` | 夹爪（激活后自动 release） |
 
@@ -94,13 +94,13 @@ VLM 返回 JSON → 自动发布到 `/executor/task_json` → global_executer �
 ### 7. 全局执行器
 
 ```bash
-ros2 launch global_executer_pkg global_executer.launch.py
+ros2 launch global_planner_pkg global_planner.launch.py
 ```
 
 或参数覆盖：
 
 ```bash
-ros2 run global_executer_pkg global_executer_node --ros-args \
+ros2 run global_planner_pkg global_planner_node --ros-args \
   -p grasp_circle_radius:=0.15 \
   -p z_safety_height:=0.30 \
   -p arm_cmd_rate:=50.0
@@ -187,7 +187,7 @@ ros2 topic pub /gripper std_msgs/msg/Bool "{data: false}" --once
 
 ## 真机首次上机 checklist
 
-1. [ ] UR5 示教到安全复位位姿，运行 `python3 tools/ur5_gohome_pose.py` 写入 TCP 位姿到 `global_executer.yaml`
+1. [ ] UR5 示教到安全复位位姿，运行 `python3 tools/ur5_gohome_pose.py` 写入 TCP 位姿到 `global_planner.yaml`
 2. [ ] 标定工作空间 8 角点，填入 `workspace_corners`
 3. [ ] 修改 `grasp_circle_radius` 为法兰到夹爪中心实测值
 4. [ ] 夹爪串口权限: `sudo chmod 666 /dev/ttyUSB0`

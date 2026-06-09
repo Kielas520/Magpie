@@ -1,4 +1,4 @@
-# 重构项目决策层 — global_executer 完整方案
+# 重构项目决策层 — global_planner 完整方案
 
 > 日期：2026-06-08
 > 状态：设计定稿，待开发
@@ -28,11 +28,11 @@ vlm_engine ──Action──▶ /action_executor/execute ──Action──▶ 
 
 ## 目标架构
 
-新建 `global_executer_pkg` 替代 `action_executor_pkg`，完全放弃 ROS Action，改用 Topic。
+新建 `global_planner_pkg` 替代 `action_executor_pkg`，完全放弃 ROS Action，改用 Topic。
 
 ```
                                                     ┌────────────────────────────────┐
-                                                    │       global_executer_pkg       │
+                                                    │       global_planner_pkg       │
    vlm_engine ────Topic──▶ /executor/task_json       │                                 │
                   (JSON)                              │  ┌──────────────────────────┐  │
                                                       │  │  状态机                     │  │
@@ -159,12 +159,12 @@ acts = [["moveTo", "obj1"], ["grip"], ["moveTo", "obj2"], ["release"]]
 
 | 包 | 改动 | 程度 |
 |---|------|------|
-| **global_executer_pkg** | 新建包：状态机、Topic 通信、servoL 位姿流、约束圆/Z 动态/轴对齐/工作空间约束 | 全新 |
+| **global_planner_pkg** | 新建包：状态机、Topic 通信、servoL 位姿流、约束圆/Z 动态/轴对齐/工作空间约束 | 全新 |
 | **ur_rtde_control_pkg** | 加 Topic 订阅 `/arm_cmd`，收到 PoseStamped 按 mode 调 servoL/moveL | 中等 |
 | **vlm_engine_pkg** | 去掉 ActionClient `/action_executor/execute` → Topic 发布 `/executor/task_json` + 订阅 `/executor/state` | 中等 |
 | **gripper_pkg** | `activate_gripper()` 成功后加一次 `release()`，保证初始化打开夹爪 | 极小 |
 | **magpie_interfaces** | 新定义：VLM 任务触发 msg、状态机反馈 msg、arm_cmd msg（PoseStamped + mode） | 中等 |
-| **magpie_bringup** | launch：`action_executor` → `global_executer` | 小 |
+| **magpie_bringup** | launch：`action_executor` → `global_planner` | 小 |
 
 **不需要改**：
 - `kalman_predictor`、`object_pose_pkg`、`tracking_pkg`、`foundationpose_pkg`、`voice_command_pkg`
@@ -174,7 +174,7 @@ acts = [["moveTo", "obj1"], ["grip"], ["moveTo", "obj2"], ["release"]]
 ## 参数表
 
 ```yaml
-/global_executer_node:
+/global_planner_node:
   ros__parameters:
     # ── 位姿话题 ──
     pose_topic: "/object_pose/predicted"
@@ -242,7 +242,7 @@ acts = [["moveTo", "obj1"], ["grip"], ["moveTo", "obj2"], ["release"]]
 
 ## 待实现
 
-- [ ] `global_executer_pkg` 包骨架（package.xml、setup.py、setup.cfg、launch）
+- [ ] `global_planner_pkg` 包骨架（package.xml、setup.py、setup.cfg、launch）
 - [ ] `/arm_cmd` msg 定义（PoseStamped + mode: track/goto）
 - [ ] `/executor/task_json` msg 定义
 - [ ] `/executor/state` msg 定义（状态名 + 当前 act + 错误信息）
@@ -256,5 +256,5 @@ acts = [["moveTo", "obj1"], ["grip"], ["moveTo", "obj2"], ["release"]]
 - [ ] ur_rtde_control Topic 订阅改造（servoL/moveL）
 - [ ] vlm_engine ActionClient → Topic + 反馈订阅
 - [ ] gripper_pkg init release
-- [ ] `tools/ur5_gohome_pose.py` 扩展：读取 TCP 位姿写入 `global_executer.yaml`
+- [ ] `tools/ur5_gohome_pose.py` 扩展：读取 TCP 位姿写入 `global_planner.yaml`
 - [ ] magpie_bringup launch 更新

@@ -4,6 +4,18 @@
 
 ---
 
+## 2026-06-08 — 包重命名: global_executer → global_planner
+
+### 变更
+
+- `src/global_executer_pkg/` → `src/global_planner_pkg/`
+- `GlobalExecutorNode` → `GlobalPlannerNode`
+- 节点名 `global_executer_node` → `global_planner_node`
+- 所有相关文件（launch、config、setup.py、package.xml）同步更新
+- 更新所有文档引用和工具脚本
+
+---
+
 ## 2026-06-08 — 决策层重构设计定稿
 
 ### 背景
@@ -12,7 +24,7 @@
 
 ### 设计内容
 
-- 新建 `global_executer_pkg` 替代 `action_executor_pkg`，完全放弃 ROS Action
+- 新建 `global_planner_pkg` 替代 `action_executor_pkg`，完全放弃 ROS Action
 - VLM fire-and-forget（Topic），executor 抢占总线
 - moveTo 统领下探/抬升：Z 轴动态约束 + 约束圆触发抓取 + 轴对齐算法
 - ur_rtde_control 加 Topic 订阅，支持 servoL（跟踪）+ moveL（gohome）

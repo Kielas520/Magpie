@@ -1,5 +1,5 @@
 """
-GlobalExecutorNode: Topic-driven real-time decision layer with state machine.
+GlobalPlannerNode: Topic-driven real-time decision layer with state machine.
 
 State machine iterates over VLM acts array.
 Communication: all via Topic (no ROS Action).
@@ -35,9 +35,9 @@ class State(enum.Enum):
     RELEASING = 4
 
 
-class GlobalExecutorNode(Node):
+class GlobalPlannerNode(Node):
     def __init__(self):
-        super().__init__('global_executer_node')
+        super().__init__('global_planner_node')
 
         self._declare_parameters()
 
@@ -84,7 +84,7 @@ class GlobalExecutorNode(Node):
         self._setup_pub_sub()
         self._setup_timers()
 
-        self.get_logger().info('GlobalExecutorNode started. State: GOHOME')
+        self.get_logger().info('GlobalPlannerNode started. State: GOHOME')
 
     def p(self, name):
         """Shorthand for get_parameter().value, unwrapping arrays."""
@@ -536,7 +536,7 @@ class GlobalExecutorNode(Node):
 
 def main(args=None):
     rclpy.init(args=args)
-    node = GlobalExecutorNode()
+    node = GlobalPlannerNode()
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

@@ -2,7 +2,7 @@ import os
 from glob import glob
 from setuptools import find_packages, setup
 
-package_name = 'global_executer_pkg'
+package_name = 'global_planner_pkg'
 
 setup(
     name=package_name,
@@ -19,11 +19,11 @@ setup(
     zip_safe=True,
     maintainer='oscar',
     maintainer_email='zhouxiaoming@tsingtec.com',
-    description='Global Executor — Topic-driven real-time decision layer',
+    description='Global Planner — Topic-driven real-time decision layer',
     license='MIT',
     entry_points={
         'console_scripts': [
-            'global_executer_node = global_executer_pkg.global_executer_node:main',
+            'global_planner_node = global_planner_pkg.global_planner_node:main',
         ],
     },
 )
