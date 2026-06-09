@@ -3,7 +3,7 @@
 UR5 RTDE Controller Node
 
 通过 RTDE (TCP:30004, 500Hz) 直接控制 UR5:
-- /arm_cmd Topic 订阅: mode="track" → servoL (50Hz 流式跟踪), mode="goto" → moveL
+- /arm_cmd Topic 订阅: mode="track" → servoL (实时流式跟踪, initPeriod/waitPeriod), mode="goto" → moveL
 - /execute_pose Action Server (兼容旧接口)
 - 发布 /ur_rtde_controller/joint_states 和 /ur_rtde_controller/tcp_pose 及 TF
 """
@@ -24,6 +24,8 @@ from magpie_interfaces.msg import ArmCmd
 from sensor_msgs.msg import JointState
 from geometry_msgs.msg import PoseStamped, TransformStamped
 import tf2_ros
+
+from .ruckig_interpolator import RuckigInterpolator
 
 
 JOINT_NAMES = [
@@ -63,8 +65,13 @@ class URRTDEControllerNode(Node):
         self.declare_parameter("reconnect_delay_sec", 3.0)
         self.declare_parameter("servol_lookahead_time", 0.20)
         self.declare_parameter("servol_gain", 300.0)
-        self.declare_parameter("servo_speed", 0.05)
-        self.declare_parameter("servo_time", 0.5)
+        self.declare_parameter("servo_speed", 0.5)
+        self.declare_parameter("servo_time", 0.04)
+        self.declare_parameter("servo_control_rate", 125.0)
+        self.declare_parameter("ruckig_max_velocity", [0.5, 0.5, 0.5, 0.5, 0.5, 0.5])
+        self.declare_parameter("ruckig_max_acceleration", [5.0, 5.0, 5.0, 5.0, 5.0, 5.0])
+        self.declare_parameter("ruckig_max_jerk", [5.0, 5.0, 5.0, 5.0, 5.0, 5.0])
+        self.declare_parameter("debug_replan", False)
 
         self._robot_ip = self.get_parameter("robot_ip").value
         self._speed = self.get_parameter("speed").value
@@ -77,12 +84,22 @@ class URRTDEControllerNode(Node):
         self._servol_gain = self.get_parameter("servol_gain").value
         self._servo_speed = self.get_parameter("servo_speed").value
         self._servo_time = self.get_parameter("servo_time").value
+        self._servo_rate = self.get_parameter("servo_control_rate").value
+        self._debug_replan = self.get_parameter("debug_replan").value
 
         self._ctrl = None
         self._recv = None
         self._ctrl_lock = threading.Lock()
+        self._ruckig_lock = threading.Lock()
 
         self._connect_rtde()
+
+        self._ruckig = RuckigInterpolator(
+            control_period=1.0 / self._servo_rate,
+            max_velocity=self.get_parameter("ruckig_max_velocity").value,
+            max_acceleration=self.get_parameter("ruckig_max_acceleration").value,
+            max_jerk=self.get_parameter("ruckig_max_jerk").value,
+        )
 
         self._action_server = ActionServer(
             self, ExecutePose, "/execute_pose",
@@ -96,12 +113,18 @@ class URRTDEControllerNode(Node):
         )
         self._track_count = 0
         self._track_last_log = 0.0
+        self._debug_last_target = None
+        self._debug_last_interp = None
+        self._debug_servo_count = 0
 
         self._servo_target = None
         self._servo_target_lock = threading.Lock()
         self._servo_running = False
-        self._goto_in_progress = False
-        self.create_timer(0.02, self._servo_timer_cb)
+
+        self._servo_thread_stop = threading.Event()
+        self._servo_thread_obj = threading.Thread(
+            target=self._servo_thread, daemon=True)
+        self._servo_thread_obj.start()
 
         self._js_pub = self.create_publisher(
             JointState, "/ur_rtde_controller/joint_states", 10
@@ -160,6 +183,39 @@ class URRTDEControllerNode(Node):
                 self._connect_rtde()
                 return self._ctrl.isConnected()
             return True
+
+    def _init_ruckig_with_current_pose(self):
+        with self._ctrl_lock:
+            recv = self._recv
+        if recv is None:
+            return False
+        try:
+            tcp = recv.getActualTCPPose()
+            if tcp is not None and len(tcp) >= 6:
+                self._ruckig.set_initial(list(tcp[:6]))
+                self._debug_last_interp = None
+                self.get_logger().info(
+                    f"Ruckig initialized at "
+                    f"pos=({tcp[0]:.3f},{tcp[1]:.3f},{tcp[2]:.3f})")
+                return True
+        except Exception as e:
+            self.get_logger().warn(f"Failed to init Ruckig: {e}")
+        return False
+
+    def _reset_controller_for_servo(self):
+        """Reset controller state before starting RTDE real-time streaming."""
+        with self._ctrl_lock:
+            ctrl = self._ctrl
+        if ctrl is None:
+            return
+        try:
+            ctrl.servoStop(self._accel)
+        except Exception:
+            pass
+        try:
+            ctrl.stopScript()
+        except Exception:
+            pass
 
     def _publish_state(self):
         with self._ctrl_lock:
@@ -240,9 +296,27 @@ class URRTDEControllerNode(Node):
         ]
 
         if msg.mode == "track":
+            with self._ruckig_lock:
+                if not self._ruckig.initialized:
+                    self._reset_controller_for_servo()
+                    self._init_ruckig_with_current_pose()
+                if self._ruckig.initialized:
+                    self._ruckig.set_target(target_vec)
             with self._servo_target_lock:
                 self._servo_target = target_vec
             self._servo_running = True
+
+            if self._debug_replan:
+                if self._debug_last_target is not None:
+                    dpos = math.sqrt(
+                        (target_vec[0] - self._debug_last_target[0]) ** 2 +
+                        (target_vec[1] - self._debug_last_target[1]) ** 2 +
+                        (target_vec[2] - self._debug_last_target[2]) ** 2)
+                    if dpos > 0.001:
+                        self.get_logger().info(
+                            f'[replan] target Δ={dpos*1000:.1f}mm  '
+                            f'new=({target_vec[0]:.4f},{target_vec[1]:.4f},{target_vec[2]:.4f})')
+                self._debug_last_target = list(target_vec)
         elif msg.mode == "stop":
             self._servo_running = False
             with self._ctrl_lock:
@@ -253,12 +327,14 @@ class URRTDEControllerNode(Node):
                 except Exception:
                     pass
         elif msg.mode == "goto":
+            was_tracking = self._servo_running
             self._servo_running = False
-            self._goto_in_progress = True
             with self._ctrl_lock:
                 ctrl = self._ctrl
             if ctrl:
                 try:
+                    if was_tracking:
+                        ctrl.servoStop(self._accel)
                     ctrl.moveL(target_vec, self._speed, self._accel, asynchronous=True)
                     self.get_logger().info(
                         f"goto: pos=({target_vec[0]:.3f},{target_vec[1]:.3f},{target_vec[2]:.3f})")
@@ -267,44 +343,64 @@ class URRTDEControllerNode(Node):
         else:
             self.get_logger().warn(f"Unknown arm_cmd mode: '{msg.mode}'")
 
-    def _servo_timer_cb(self):
-        if not self._servo_running:
-            return
+    def _servo_thread(self):
+        while not self._servo_thread_stop.is_set():
+            if not self._servo_running:
+                time.sleep(0.01)
+                continue
 
-        if self._goto_in_progress:
+            if not self._ensure_connected():
+                time.sleep(0.1)
+                continue
+
             with self._ctrl_lock:
                 ctrl = self._ctrl
-            if ctrl and ctrl.isSteady():
-                self._goto_in_progress = False
-            else:
-                return
+            if ctrl is None:
+                time.sleep(0.1)
+                continue
 
-        with self._servo_target_lock:
-            target = list(self._servo_target) if self._servo_target is not None else None
-        if target is None:
-            return
+            with self._ruckig_lock:
+                if self._ruckig.initialized:
+                    interp_pose = self._ruckig.step()
+                else:
+                    interp_pose = None
 
-        if not self._ensure_connected():
-            return
+            if interp_pose is None:
+                with self._servo_target_lock:
+                    interp_pose = list(self._servo_target) if self._servo_target is not None else None
+            if interp_pose is None:
+                time.sleep(0.01)
+                continue
 
-        with self._ctrl_lock:
-            ctrl = self._ctrl
-        if ctrl is None:
-            return
+            try:
+                t_start = ctrl.initPeriod()
+                ok = ctrl.servoL(interp_pose, self._servo_speed, self._accel, self._servo_time,
+                                 self._servol_lookahead, self._servol_gain)
+                ctrl.waitPeriod(t_start)
 
-        try:
-            ok = ctrl.servoL(target, self._servo_speed, self._accel, self._servo_time,
-                             self._servol_lookahead, self._servol_gain)
-            if ok:
                 self._track_count += 1
+                self._debug_servo_count += 1
                 now = time.monotonic()
                 if now - self._track_last_log > 1.0:
                     self.get_logger().info(
-                        f"servoL #{self._track_count}: "
-                        f"pos=({target[0]:.3f},{target[1]:.3f},{target[2]:.3f})")
+                        f"servoL #{self._track_count} ok={ok}: "
+                        f"pos=({interp_pose[0]:.3f},{interp_pose[1]:.3f},{interp_pose[2]:.3f})")
                     self._track_last_log = now
-        except Exception as e:
-            self.get_logger().warn(f"servoL failed: {e}")
+
+                if self._debug_replan and self._debug_servo_count % 25 == 0:
+                    if self._debug_last_interp is not None:
+                        dpos = math.sqrt(
+                            (interp_pose[0] - self._debug_last_interp[0]) ** 2 +
+                            (interp_pose[1] - self._debug_last_interp[1]) ** 2 +
+                            (interp_pose[2] - self._debug_last_interp[2]) ** 2)
+                        self.get_logger().info(
+                            f'[servo] c#{self._debug_servo_count}  '
+                            f'interp=({interp_pose[0]:.4f},{interp_pose[1]:.4f},{interp_pose[2]:.4f})  '
+                            f'Δ={dpos*1000:.1f}mm  tstart={t_start:.1f}')
+                    self._debug_last_interp = list(interp_pose)
+            except Exception as e:
+                self.get_logger().warn(f"servoL failed: {e}")
+                time.sleep(0.1)
 
     def _execute_cb(self, goal_handle):
         request = goal_handle.request
@@ -431,8 +527,16 @@ class URRTDEControllerNode(Node):
         return result
 
     def destroy_node(self):
+        self._servo_thread_stop.set()
+        self._servo_running = False
+        if self._servo_thread_obj and self._servo_thread_obj.is_alive():
+            self._servo_thread_obj.join(timeout=2.0)
         with self._ctrl_lock:
             if self._ctrl is not None:
+                try:
+                    self._ctrl.servoStop(self._accel)
+                except Exception:
+                    pass
                 try:
                     self._ctrl.disconnect()
                 except Exception:

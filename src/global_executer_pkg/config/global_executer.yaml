@@ -30,6 +30,8 @@
     pose_wait_poll_sec: 0.1        # 等位姿轮询间隔 (s)
     move_to_tracking_timeout_sec: 20.0  # moveTo 总超时 (s)
     move_to_timeout_sec: 20.0      # 单次 moveTo 超时 (s)
+    move_to_stable_thresh: 0.02    # 物体移动超过此距离 (m) 重置稳定计时
+    move_to_stable_timeout: 3.0    # 物体稳定此时间 (s) 后退出跟踪
 
     # ── 伺服 ──
     arm_cmd_rate: 50.0             # arm_cmd 发布频率 (Hz)
@@ -59,3 +61,6 @@
     task_json_topic: "/executor/task_json"
     state_topic: "/executor/state"
     arm_cmd_topic: "/arm_cmd"
+
+    # ── 调试 ──
+    debug_tracking: true
