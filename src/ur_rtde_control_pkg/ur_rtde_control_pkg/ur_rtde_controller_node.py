@@ -155,9 +155,12 @@ class URRTDEControllerNode(Node):
 
         for attempt in range(1, self._reconnect_attempts + 1):
             try:
-                self._ctrl = rtde_control.RTDEControlInterface(self._robot_ip)
-                self._recv = rtde_receive.RTDEReceiveInterface(self._robot_ip)
-                if self._ctrl.isConnected():
+                new_ctrl = rtde_control.RTDEControlInterface(self._robot_ip)
+                new_recv = rtde_receive.RTDEReceiveInterface(self._robot_ip)
+                if new_ctrl.isConnected():
+                    with self._ctrl_lock:
+                        self._ctrl = new_ctrl
+                        self._recv = new_recv
                     self.get_logger().info(
                         f"RTDE connected to {self._robot_ip}"
                     )
@@ -175,14 +178,16 @@ class URRTDEControllerNode(Node):
         )
 
     def _ensure_connected(self):
+        connected = False
         with self._ctrl_lock:
-            if self._ctrl is None:
-                self._connect_rtde()
+            if self._ctrl is not None and self._ctrl.isConnected():
+                connected = True
+        
+        if not connected:
+            self._connect_rtde()
+            with self._ctrl_lock:
                 return self._ctrl is not None and self._ctrl.isConnected()
-            if not self._ctrl.isConnected():
-                self._connect_rtde()
-                return self._ctrl.isConnected()
-            return True
+        return True
 
     def _init_ruckig_with_current_pose(self):
         with self._ctrl_lock:
@@ -543,6 +548,11 @@ class URRTDEControllerNode(Node):
                     pass
                 try:
                     self._ctrl.disconnect()
+                except Exception:
+                    pass
+            if self._recv is not None:
+                try:
+                    self._recv.disconnect()
                 except Exception:
                     pass
         super().destroy_node()

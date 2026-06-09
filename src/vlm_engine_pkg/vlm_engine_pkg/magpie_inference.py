@@ -135,7 +135,7 @@ class VlmRobotNode(Node):
         # 调用 LLM
         start = time.time()
         #将图像转换为base64编码，然后传递给LLM
-        result_text = self.bot.chat(prompt, img_base64)
+        result_text = self.bot.chat(prompt, img_base64, json_mode=True)
         elapsed = time.time() - start
         self.get_logger().info(f"LLM 指令生成用时: {elapsed:.2f} 秒")
 

@@ -243,6 +243,11 @@ class TrackerServiceNode(Node):
 
             if not init_ok:
                 self.get_logger().error(f'Failed to init remote tracker for {obj_name}')
+                try:
+                    tracker.release()
+                    tracker.destroy()
+                except Exception:
+                    pass
                 for sid, data in self._sessions.items():
                     try:
                         data['tracker'].release()
@@ -301,7 +306,9 @@ class TrackerServiceNode(Node):
         if not self._sessions or self.latest_frame is None:
             return
 
-        debug_frame = self.latest_frame.copy()
+        debug_frame = None
+        if self.debug_image_pub.get_subscription_count() > 0:
+            debug_frame = self.latest_frame.copy()
         base_stamp = self.get_clock().now().to_msg()
 
         for idx, (session_id, data) in enumerate(list(self._sessions.items())):
@@ -326,22 +333,25 @@ class TrackerServiceNode(Node):
                 msg.bbox.center.theta = 0.0
                 msg.bbox.size_x = float(w)
                 msg.bbox.size_y = float(h)
-                cv2.rectangle(debug_frame, (x, y), (x + w, y + h), (0, 255, 0), 2)
-                cv2.putText(debug_frame, object_name or 'tracking', (x, y - 8),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+                if debug_frame is not None:
+                    cv2.rectangle(debug_frame, (x, y), (x + w, y + h), (0, 255, 0), 2)
+                    cv2.putText(debug_frame, object_name or 'tracking', (x, y - 8),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
             else:
                 msg.bbox.center.position.x = 0.0
                 msg.bbox.center.position.y = 0.0
                 msg.bbox.center.theta = 0.0
                 msg.bbox.size_x = 0.0
                 msg.bbox.size_y = 0.0
-                cv2.putText(debug_frame, f'{object_name}:lost', (10, 30 + idx * 22),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
+                if debug_frame is not None:
+                    cv2.putText(debug_frame, f'{object_name}:lost', (10, 30 + idx * 22),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
             self.result_pub.publish(msg)
 
-        debug_msg = self.bridge.cv2_to_imgmsg(debug_frame, encoding='bgr8')
-        debug_msg.header.stamp = base_stamp
-        self.debug_image_pub.publish(debug_msg)
+        if debug_frame is not None:
+            debug_msg = self.bridge.cv2_to_imgmsg(debug_frame, encoding='bgr8')
+            debug_msg.header.stamp = base_stamp
+            self.debug_image_pub.publish(debug_msg)
 
 
 def main(args=None):

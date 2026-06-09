@@ -57,7 +57,8 @@ def get_depth_in_bbox(
         return 0.0, 0.0, 0.0
 
     roi = depth_image[y_i:y_j, x_i:x_j]
-    valid = roi[roi > 0]
+    valid_mask = (roi > 0) & np.isfinite(roi)
+    valid = roi[valid_mask]
     if valid.size == 0:
         return 0.0, 0.0, 0.0
 
@@ -102,7 +103,7 @@ def smooth_position(
     alpha: float,
 ) -> np.ndarray:
     alpha = float(np.clip(alpha, 0.0, 1.0))
-    if previous is None or not (0.0 < alpha < 1.0):
+    if previous is None:
         return current
     return alpha * current + (1.0 - alpha) * previous
 

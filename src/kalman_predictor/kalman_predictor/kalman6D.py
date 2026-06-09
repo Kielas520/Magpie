@@ -98,16 +98,20 @@ class Kalman6D:
         # 对齐 3D 版本的解耦过程噪声 Q (对角线近似，保持调参体感一致)
         self.Q.fill(0)
         
-        qp_xy = (pos_noise_xy * dt) ** 2
-        qp_z = (pos_noise_z * dt) ** 2
-        qv_xy = (vel_noise_xy * dt) ** 2
-        qv_z = (vel_noise_z * dt) ** 2
+        qp_xy = (pos_noise_xy**2) * (dt**3) / 3.0
+        q_cov_xy = (pos_noise_xy**2) * (dt**2) / 2.0
+        qv_xy = (vel_noise_xy**2) * dt
+
+        qp_z = (pos_noise_z**2) * (dt**3) / 3.0
+        q_cov_z = (pos_noise_z**2) * (dt**2) / 2.0
+        qv_z = (vel_noise_z**2) * dt
+
         qr = (rot_noise * dt) ** 2
         qvr = (rot_vel_noise * dt) ** 2
 
-        self.Q[0,0] = qp_xy; self.Q[1,1] = qv_xy  # X
-        self.Q[2,2] = qp_xy; self.Q[3,3] = qv_xy  # Y
-        self.Q[4,4] = qp_z;  self.Q[5,5] = qv_z   # Z
+        self.Q[0,0] = qp_xy; self.Q[1,1] = qv_xy; self.Q[0,1] = q_cov_xy; self.Q[1,0] = q_cov_xy
+        self.Q[2,2] = qp_xy; self.Q[3,3] = qv_xy; self.Q[2,3] = q_cov_xy; self.Q[3,2] = q_cov_xy
+        self.Q[4,4] = qp_z;  self.Q[5,5] = qv_z;  self.Q[4,5] = q_cov_z;  self.Q[5,4] = q_cov_z
         
         for i in range(3):
             idx = 6 + i * 2

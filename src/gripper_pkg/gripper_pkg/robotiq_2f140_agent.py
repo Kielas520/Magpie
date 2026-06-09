@@ -35,6 +35,18 @@ class Robotiq2F140Agent:
                 timeout=1,
             )
 
+    def close(self):
+        with self.lock:
+            if self.ser is not None:
+                try:
+                    self.ser.close()
+                except Exception:
+                    pass
+                self.ser = None
+
+    def __del__(self):
+        self.close()
+
     def _write_fc16(self, register, values):
         """Write multiple holding registers (FC16)"""
         count = len(values)

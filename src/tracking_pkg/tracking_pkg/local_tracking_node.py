@@ -81,7 +81,10 @@ class TrackingNode(Node):
             bbox_raw = bboxes_raw[4 * i : 4 * i + 4]
             bbox_pixel = tuple(int(v) for v in bbox_raw)
             try:
-                tracker = cv2.TrackerCSRT.create()
+                if hasattr(cv2, 'legacy') and hasattr(cv2.legacy, 'TrackerCSRT_create'):
+                    tracker = cv2.legacy.TrackerCSRT_create()
+                else:
+                    tracker = cv2.TrackerCSRT_create() # type: ignore
                 tracker.init(frame, bbox_pixel)
                 session_id = uuid.uuid4().hex[:8]
                 self._sessions[session_id] = {
@@ -131,7 +134,9 @@ class TrackingNode(Node):
         if not self._sessions or self.latest_frame is None:
             return
 
-        debug_frame = self.latest_frame.copy()
+        debug_frame = None
+        if self.debug_image_pub.get_subscription_count() > 0:
+            debug_frame = self.latest_frame.copy()
         base_stamp = self.get_clock().now().to_msg()
 
         for idx, (session_id, data) in enumerate(list(self._sessions.items())):
@@ -157,24 +162,27 @@ class TrackingNode(Node):
                 msg.bbox.center.theta = 0.0
                 msg.bbox.size_x = float(w)
                 msg.bbox.size_y = float(h)
-                cv2.rectangle(debug_frame, (x, y), (x + w, y + h), (0, 255, 0), 2)
-                label = object_name if object_name else 'tracking'
-                cv2.putText(debug_frame, label, (x, y - 8),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+                if debug_frame is not None:
+                    cv2.rectangle(debug_frame, (x, y), (x + w, y + h), (0, 255, 0), 2)
+                    label = object_name if object_name else 'tracking'
+                    cv2.putText(debug_frame, label, (x, y - 8),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
             else:
                 msg.bbox.center.position.x = 0.0
                 msg.bbox.center.position.y = 0.0
                 msg.bbox.center.theta = 0.0
                 msg.bbox.size_x = 0.0
                 msg.bbox.size_y = 0.0
-                cv2.putText(debug_frame, f'{object_name}:lost', (10, 30 + idx * 22),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
+                if debug_frame is not None:
+                    cv2.putText(debug_frame, f'{object_name}:lost', (10, 30 + idx * 22),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
 
             self.result_pub.publish(msg)
 
-        debug_msg = self.bridge.cv2_to_imgmsg(debug_frame, encoding='bgr8')
-        debug_msg.header.stamp = base_stamp
-        self.debug_image_pub.publish(debug_msg)
+        if debug_frame is not None:
+            debug_msg = self.bridge.cv2_to_imgmsg(debug_frame, encoding='bgr8')
+            debug_msg.header.stamp = base_stamp
+            self.debug_image_pub.publish(debug_msg)
 
 
 def main(args=None):

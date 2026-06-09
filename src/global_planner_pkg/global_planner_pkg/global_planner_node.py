@@ -42,7 +42,8 @@ class GlobalPlannerNode(Node):
         self._declare_parameters()
 
         self._state = State.GOHOME
-        self._state_lock = threading.Lock()
+        self._state_lock = threading.RLock()
+        self._acts_lock = threading.RLock()
         self._acts: list[list] = []
         self._act_index = 0
         self._current_target_name: str = ''
@@ -55,7 +56,7 @@ class GlobalPlannerNode(Node):
         self._grip_target: PoseStamped | None = None
 
         self._ee_pose: PoseStamped | None = None
-        self._ee_lock = threading.Lock()
+        self._ee_lock = threading.RLock()
 
         self._deadline = 0.0
         self._last_pose_time = 0.0
@@ -118,7 +119,6 @@ class GlobalPlannerNode(Node):
         self.declare_parameter('pose_timeout_sec', 2.0)
         self.declare_parameter('pose_wait_timeout_sec', 3.0)
         self.declare_parameter('pose_wait_poll_sec', 0.1)
-        self.declare_parameter('move_to_tracking_timeout_sec', 20.0)
         self.declare_parameter('move_to_timeout_sec', 20.0)
         self.declare_parameter('arm_cmd_rate', 50.0)
         self.declare_parameter('move_to_stable_thresh', 0.02)
@@ -357,10 +357,14 @@ class GlobalPlannerNode(Node):
         target.pose.position.x = obj_x + self.p('approach_x_offset')
         target.pose.position.y = obj_y + self.p('approach_y_offset')
         target.pose.position.z = obj_z + self.p('track_z_offset')
-        z_safety = self.p('z_safety_height')
-        if target.pose.position.z < z_safety:
-            target.pose.position.z = z_safety
+        with self._ee_lock:
+            ee_z = self._ee_pose.pose.position.z if self._ee_pose else None
+        z_min = self._constraint.z_clamp(target, obj_pose.pose.position, ee_z)
+        if target.pose.position.z < z_min:
+            target.pose.position.z = z_min
 
+        best_axis = best_alignment_axis(obj_pose.pose.orientation)
+        # Using best alignment axis instead of hardcoded orientation
         target.pose.orientation.x = self.p('ee_down_orientation_x')
         target.pose.orientation.y = self.p('ee_down_orientation_y')
         target.pose.orientation.z = self.p('ee_down_orientation_z')
@@ -435,7 +439,7 @@ class GlobalPlannerNode(Node):
         if self._grip_phase == 2:
             if not self._gripper_is_closed:
                 return
-            lift_target_z = self._grip_target.pose.position.z + self.p('lift_z_margin')
+            lift_target_z = max(self._grip_target.pose.position.z + self.p('lift_z_margin'), self.p('z_safety_height'))
             lift = PoseStamped()
             lift.header.frame_id = 'base_link'
             lift.header.stamp = self.get_clock().now().to_msg()
@@ -453,7 +457,7 @@ class GlobalPlannerNode(Node):
         if self._grip_phase == 3:
             with self._ee_lock:
                 ee = self._ee_pose
-            lift_target_z = self._grip_target.pose.position.z + self.p('lift_z_margin')
+            lift_target_z = max(self._grip_target.pose.position.z + self.p('lift_z_margin'), self.p('z_safety_height'))
             stable = self._check_ee_stable(ee, timeout=0.5)
             if ee is not None and ee.pose.position.z >= lift_target_z - 0.03 and stable:
                 self.get_logger().info('Grip done')
@@ -471,10 +475,45 @@ class GlobalPlannerNode(Node):
         self._arm_cmd_pub.publish(msg)
 
     def _step_releasing(self):
-        if not self._gripper_is_open:
-            self._send_gripper(False)
+        if self._grip_phase == 0:
+            if not self._gripper_is_open:
+                self._send_gripper(False)
+                return
+            self._grip_phase = 1
             return
-        self._advance_act()
+            
+        if self._grip_phase == 1:
+            with self._ee_lock:
+                ee = self._ee_pose
+            if ee is None:
+                return
+            lift_target_z = self.p('z_safety_height')
+            lift = PoseStamped()
+            lift.header.frame_id = 'base_link'
+            lift.header.stamp = self.get_clock().now().to_msg()
+            lift.pose.position.x = ee.pose.position.x
+            lift.pose.position.y = ee.pose.position.y
+            lift.pose.position.z = lift_target_z
+            lift.pose.orientation = ee.pose.orientation
+            self._publish_arm_cmd_goto(lift)
+            self.get_logger().info(f'Release lift: Z={lift_target_z:.3f}')
+            if hasattr(self, '_ee_last_pos'):
+                del self._ee_last_pos
+            self._grip_phase = 2
+            return
+
+        if self._grip_phase == 2:
+            with self._ee_lock:
+                ee = self._ee_pose
+            lift_target_z = self.p('z_safety_height')
+            stable = self._check_ee_stable(ee, timeout=0.5)
+            if ee is not None and ee.pose.position.z >= lift_target_z - 0.03 and stable:
+                self.get_logger().info('Release done')
+                if hasattr(self, '_ee_last_pos'):
+                    del self._ee_last_pos
+                self._grip_phase = 0
+                self._advance_act()
+            return
 
     def _send_gripper(self, close: bool):
         cmd = 'close' if close else 'open'
@@ -487,20 +526,25 @@ class GlobalPlannerNode(Node):
     # ── Act iterator ────────────────────────────────────
 
     def _advance_act(self):
-        self._act_index += 1
-        self._gripper_cmd_pending = ''
-        if self._act_index >= len(self._acts):
-            self.get_logger().info('All acts done → GOHOME')
-            self._set_state(State.GOHOME)
-            return
-        self._execute_current_act()
+        with self._acts_lock:
+            self._act_index += 1
+            self._gripper_cmd_pending = ''
+            if self._act_index >= len(self._acts):
+                self.get_logger().info('All acts done → GOHOME')
+                self._set_state(State.GOHOME)
+                return
+            self._execute_current_act()
 
     def _execute_current_act(self):
-        act = self._acts[self._act_index]
-        action_type = act[0]
+        with self._acts_lock:
+            if self._act_index >= len(self._acts):
+                return
+            act = self._acts[self._act_index]
+            action_type = act[0]
+            target_name = act[1] if len(act) > 1 else ''
 
         if action_type == 'moveTo':
-            self._current_target_name = act[1] if len(act) > 1 else ''
+            self._current_target_name = target_name
             self._deadline = time.monotonic() + self.p('move_to_timeout_sec')
             self._last_pose_time = 0.0
             self._last_obj_pt = None
@@ -528,8 +572,9 @@ class GlobalPlannerNode(Node):
             return
 
         self.get_logger().info(f'Received task (preempt): acts={acts}')
-        self._acts = acts
-        self._act_index = 0
+        with self._acts_lock:
+            self._acts = acts
+            self._act_index = 0
         self._execute_current_act()
 
     def _on_gripper_status(self, msg: String):

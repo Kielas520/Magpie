@@ -6,16 +6,16 @@
     use_predicted_pose: true
 
     # ── 悬停与安全高度 ──
-    z_safety_height: 0.35          # 远场 (>z_release_start) 最低 Z (m)
-    move_to_z_min_clamp: 0.24      # 下探硬限位 (m)，末端绝不低于此值
-    track_z_offset: 0.05           # moveTo 悬停时在物体上方的 Z 偏移 (m)
+    z_safety_height: 0.40          # 远场 (>z_release_start) 最低 Z (m)
+    move_to_z_min_clamp: 0.25      # 下探硬限位 (m)，末端绝不低于此值
+    track_z_offset: 0.28           # moveTo 悬停时在物体上方的 Z 偏移 (m)
     z_release_start_dist: 0.20     # XY 距目标小于此值开始释放 Z (m) [已弃用，grip 阶段接管]
     z_release_end_dist: 0.05       # XY 距目标小于此值完全释放 Z (m) [已弃用]
 
     # ── 抓取: 下探 → 夹紧 → 抬升 ──
     grip_z_offset: 0.17           # 下探量 (m)，grip 时 Z = 物体Z + 此值
     grip_z_clamp: 0.14             # grip 下探最低 Z 硬限位 (m)，防撞桌面
-    lift_z_margin: 0.10            # grip 完成后抬升量 (m)，加在 grip 目标 Z 上
+    lift_z_margin: 0.15            # grip 完成后抬升量 (m)，加在 grip 目标 Z 上
 
     # ── 末端接近偏移 ──
     approach_x_offset: -0.06       # 从物体前表面向中心补偿的 X 偏移 (m)

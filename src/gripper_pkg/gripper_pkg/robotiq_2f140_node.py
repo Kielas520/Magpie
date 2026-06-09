@@ -79,6 +79,7 @@ class Robotiq2F140Node(Node):
 
                 poll_interval = 0.05
                 elapsed = 0.0
+                gFLT, gSTA = 0, 0
                 while elapsed < timeout:
                     time.sleep(poll_interval)
                     elapsed += poll_interval
@@ -193,6 +194,16 @@ class Robotiq2F140Node(Node):
         except Exception as e:
             self.get_logger().error(f'夹爪通信失败: {e}')
 
+
+    def destroy_node(self):
+        if hasattr(self, 'retry_timer') and self.retry_timer is not None:
+            self.retry_timer.cancel()
+        if hasattr(self, 'gripper') and self.gripper is not None:
+            try:
+                self.gripper.close()
+            except Exception:
+                pass
+        super().destroy_node()
 
 def main(args=None):
     rclpy.init(args=args)

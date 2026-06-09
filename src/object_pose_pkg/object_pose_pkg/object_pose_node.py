@@ -299,7 +299,7 @@ class ObjectPoseNode(Node):
         if depth_m <= 0.0:
             return None
 
-        if None in (self._fx, self._fy, self._cx, self._cy):
+        if None in (self._fx, self._fy, self._cx, self._cy) or self._fx == 0.0 or self._fy == 0.0:
             return None
 
         xyz = deproject_to_3d(

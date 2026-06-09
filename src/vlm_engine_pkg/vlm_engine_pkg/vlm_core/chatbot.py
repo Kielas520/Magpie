@@ -22,11 +22,6 @@ class ChatBot:
         self.conversation = [{"role": "system", "content": system_prompt}]
 
     # ===================== 工具函数 =====================
-    def encode_image(self, image_path: str) -> str:
-        """将图像编码为 base64 字符串"""
-        with open(image_path, "rb") as f:
-            return base64.b64encode(f.read()).decode("utf-8")
-
     def extract_json(self, response_text: str) -> str | None:
         """从文本中提取 JSON 内容"""
         try:
@@ -55,12 +50,6 @@ class ChatBot:
                 print("解析提取的JSON字符串失败")
                 return None
         return None
-
-    def count_tokens(self, text: str, model_name: str = "gpt-5"):
-        """统计 token 数"""
-        tokenizer = tiktoken.encoding_for_model(model_name)
-        tokens = tokenizer.encode(text)
-        return len(tokens), len(text), tokens
 
     # ===================== 公共辅助函数 =====================
     def _build_message_content(self, text: str, img_base64: str | None):
@@ -133,47 +122,6 @@ class ChatBot:
             return self.extract_json(text)
 
         return text 
-
-    def chat_with_metrics(self, user_input: str, img_base64: str | None = None, use_history=False, json_mode=False) -> dict:
-        """带性能指标的聊天接口"""
-        start = time.time()
-        msg_content = self._build_message_content(user_input, img_base64)
-        messages = self._build_messages(msg_content, use_history)
-        params = self._build_api_params(messages, json_mode)
-
-        response = self.client.chat.completions.create(**params)
-        text, first_token_time = self._stream_response(response)
-        end = time.time()
-
-        token_count, char_count, _ = self.count_tokens(text)
-        total_time = end - start
-        first_delay = (first_token_time - start) if first_token_time else 0.0
-
-        metrics = {
-            "first_token_delay": first_delay,
-            "total_time": total_time,
-            "token_count": token_count,
-            "tokens_per_second": token_count / total_time if total_time > 0 else 0,
-            "char_count": char_count,
-            "char_per_second": char_count / total_time if total_time > 0 else 0,
-        }
-
-        print(f"首字延迟: {metrics['first_token_delay']:.2f}s")
-        print(f"平均速率: {metrics['tokens_per_second']:.2f} tok/s")
-
-        if use_history:
-            self.conversation += [
-                {"role": "user", "content": msg_content},
-                {"role": "assistant", "content": text},
-            ]
-
-        return {"response": self.extract_json(text) if json_mode else text, "metrics": metrics}
-
-    def clear_history(self):
-        """清除对话历史"""
-        self.conversation = [self.conversation[0]]
-
-
 
 if __name__ == "__main__":
 

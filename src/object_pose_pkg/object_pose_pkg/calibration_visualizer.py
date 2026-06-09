@@ -67,29 +67,31 @@ class CalibrationVisualizer(Node):
     # ──────────────────────────────────────────────────────────────────
 
     def _load_and_publish_calibration(self, json_path: str):
-        with open(json_path) as f:
-            calib = json.load(f)
+        try:
+            with open(json_path) as f:
+                calib = json.load(f)
+            t = TransformStamped()
+            t.header.stamp = self.get_clock().now().to_msg()
+            t.header.frame_id = self._base_frame
+            t.child_frame_id  = self._camera_frame
+            t.transform.translation.x = calib['position'][0]
+            t.transform.translation.y = calib['position'][1]
+            t.transform.translation.z = calib['position'][2]
+            t.transform.rotation.x = calib['orientation'][0]
+            t.transform.rotation.y = calib['orientation'][1]
+            t.transform.rotation.z = calib['orientation'][2]
+            t.transform.rotation.w = calib['orientation'][3]
 
-        t = TransformStamped()
-        t.header.stamp = self.get_clock().now().to_msg()
-        t.header.frame_id = self._base_frame
-        t.child_frame_id  = self._camera_frame
-        t.transform.translation.x = calib['position'][0]
-        t.transform.translation.y = calib['position'][1]
-        t.transform.translation.z = calib['position'][2]
-        t.transform.rotation.x = calib['orientation'][0]
-        t.transform.rotation.y = calib['orientation'][1]
-        t.transform.rotation.z = calib['orientation'][2]
-        t.transform.rotation.w = calib['orientation'][3]
+            self._static_broadcaster.sendTransform(t)
 
-        self._static_broadcaster.sendTransform(t)
-
-        self.get_logger().info(
-            f'Loaded calibration from {json_path}\n'
-            f'  Published static TF: {self._base_frame} → {self._camera_frame}\n'
-            f'  Position: {calib["position"]}\n'
-            f'  Orientation: {calib["orientation"]}'
-        )
+            self.get_logger().info(
+                f'Loaded calibration from {json_path}\n'
+                f'  Published static TF: {self._base_frame} → {self._camera_frame}\n'
+                f'  Position: {calib["position"]}\n'
+                f'  Orientation: {calib["orientation"]}'
+            )
+        except Exception as e:
+            self.get_logger().error(f"Failed to load calibration JSON '{json_path}': {e}")
 
     # ──────────────────────────────────────────────────────────────────
     #  相机视锥 Marker
