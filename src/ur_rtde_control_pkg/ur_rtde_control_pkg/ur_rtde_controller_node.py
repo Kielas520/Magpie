@@ -212,10 +212,6 @@ class URRTDEControllerNode(Node):
             ctrl.servoStop(self._accel)
         except Exception:
             pass
-        try:
-            ctrl.stopScript()
-        except Exception:
-            pass
 
     def _publish_state(self):
         with self._ctrl_lock:
@@ -396,7 +392,7 @@ class URRTDEControllerNode(Node):
                         self.get_logger().info(
                             f'[servo] c#{self._debug_servo_count}  '
                             f'interp=({interp_pose[0]:.4f},{interp_pose[1]:.4f},{interp_pose[2]:.4f})  '
-                            f'Δ={dpos*1000:.1f}mm  tstart={t_start:.1f}')
+                            f'Δ={dpos*1000:.1f}mm  tstart={t_start}')
                     self._debug_last_interp = list(interp_pose)
             except Exception as e:
                 self.get_logger().warn(f"servoL failed: {e}")
