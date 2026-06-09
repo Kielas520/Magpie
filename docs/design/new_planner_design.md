@@ -176,53 +176,68 @@ acts = [["moveTo", "obj1"], ["grip"], ["moveTo", "obj2"], ["release"]]
 ```yaml
 /global_planner_node:
   ros__parameters:
-    # ── 位姿话题 ──
-    pose_topic: "/object_pose/predicted"
-    pose_topic_fallback: "/object_pose/target"
+    # ── 位姿数据源 ──
+    pose_topic: "/object_pose/predicted"    # 主位姿源 (kalman)
+    pose_topic_fallback: "/object_pose/target"  # 备用 (object_pose 原始)
     use_predicted_pose: true
 
-    # ── Z 轴动态安全 ──
-    z_safety_height: 0.30           # 桌面安全平面 Z（m）
-    move_to_z_min_clamp: 0.30       # Z 最低硬限位（m）
-    z_release_start_dist: 0.20      # XY 距目标多远开始释放 Z（m）
-    z_release_end_dist: 0.05        # XY 距目标多远完全释放 Z（m）
+    # ── 悬停与安全高度 ──
+    z_safety_height: 0.35          # 远场 Z 安全平面 Z（m）
+    move_to_z_min_clamp: 0.24      # 下探硬限位（m），末端绝不低于此值
+    track_z_offset: 0.05           # moveTo 悬停时在物体上方的 Z 偏移（m）
 
-    # ── 约束圆 ──
-    grasp_circle_radius: 0.15       # 法兰到夹爪中心距离（m），触发 grip
+    # ── 抓取: 下探 → 夹紧 → 抬升 ──
+    grip_z_offset: 0.17            # 下探量（m），grip 时 Z = 物体Z + 此值
+    grip_z_clamp: 0.14             # grip 下探最低 Z 硬限位（m），防撞桌面
+    lift_z_margin: 0.10            # grip 完成后抬升量（m），加在 grip 目标 Z 上
+
+    # ── 末端接近偏移 ──
+    approach_x_offset: -0.06       # 从物体前表面向中心补偿的 X 偏移（m）
+    approach_y_offset: -0.02       # Y 偏移（m）
+
+    # ── 抓取触发 ──
+    grasp_circle_radius: 0.10      # 约束圆半径（m），法兰 XY 距物体 < 此值 + 轴对齐 → 触发
 
     # ── 超时 ──
-    pose_timeout_sec: 2.0
-    pose_wait_timeout_sec: 3.0
-    pose_wait_poll_sec: 0.1
-    move_to_tracking_timeout_sec: 20.0
-    move_to_timeout_sec: 20.0
+    pose_timeout_sec: 3.0          # 位姿过期时间（s）
+    pose_wait_timeout_sec: 5.0     # 等位姿超时（s），超时判定物体丢失
+    pose_wait_poll_sec: 0.1        # 等位姿轮询间隔（s）
+    move_to_tracking_timeout_sec: 20.0  # moveTo 总超时（s）
+    move_to_timeout_sec: 20.0      # 单次 moveTo 超时（s）
+    move_to_stable_thresh: 0.02    # 物体移动超过此距离（m）重置稳定计时
+    move_to_stable_timeout: 3.0    # 物体稳定此时间（s）后退出跟踪并触发抓取
 
     # ── 伺服 ──
-    arm_cmd_rate: 50.0              # arm_cmd 发布频率（Hz）
-    servol_lookahead_time: 0.08     # UR5 servoL lookahead（s）
-    servol_gain: 300.0              # UR5 servoL gain（100-500）
+    arm_cmd_rate: 50.0             # arm_cmd 发布频率（Hz）
+    servol_lookahead_time: 0.08    # UR5 servoL lookahead（s）
+    servol_gain: 300.0             # UR5 servoL gain
 
-    # ── gohome 位姿 (Cartesian: [x, y, z, qx, qy, qz, qw]) ──
-    ur5_gohome_pose: [0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0]
+    # ── gohome 位姿 ──
+    ur5_gohome_pose: [-0.0078, -0.1653, 0.4332, -0.3864, -0.9223, -0.0093, 0.0005]  # [x,y,z,qx,qy,qz,qw]
 
-    # ── 工作空间 ──
-    # 底面4点 + 顶面4点，逆时针，每面第一点最靠近 base_link
-    workspace_corners: [
-      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0],
-      [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
-    ]
+    # ── 末端朝下姿态 (UR5 四元数) ──
+    ee_down_orientation_x: 0.0
+    ee_down_orientation_y: -1.0
+    ee_down_orientation_z: 0.0
+    ee_down_orientation_w: 0.0
+
+    # ── 工作空间 (底面4点+顶面4点, 逆时针, 展平24元素) ──
+    workspace_corners: [-0.1490, -0.0428, 0.2309, -0.6197, -0.2318, 0.2483, -0.5225, -0.6463, 0.2418, -0.1369, -0.6521, 0.2446, -0.0162, -0.1903, 0.5683, -0.5497, -0.2152, 0.5659, -0.4524, -0.5772, 0.4253, -0.1112, -0.6856, 0.4832]
 
     # ── 夹爪 ──
     gripper_topic: "/gripper"
     gripper_status_topic: "/gripper_status"
     gripper_cmd_delay_sec: 1.0
-    gripper_grip_check_timeout: 3.0
-    gripper_release_check_timeout: 3.0
+    gripper_grip_check_timeout: 3.0     # 闭合超时（s）
+    gripper_release_check_timeout: 3.0   # 打开超时（s）
 
-    # ── 话题 ──
+    # ── Topic 名 ──
     task_json_topic: "/executor/task_json"
     state_topic: "/executor/state"
     arm_cmd_topic: "/arm_cmd"
+
+    # ── 调试 ──
+    debug_tracking: true
 ```
 
 ---
@@ -240,21 +255,50 @@ acts = [["moveTo", "obj1"], ["grip"], ["moveTo", "obj2"], ["release"]]
 
 ---
 
-## 待实现
+## 开发进度 (已全部实现)
 
-- [ ] `global_planner_pkg` 包骨架（package.xml、setup.py、setup.cfg、launch）
-- [ ] `/arm_cmd` msg 定义（PoseStamped + mode: track/goto）
-- [ ] `/executor/task_json` msg 定义
-- [ ] `/executor/state` msg 定义（状态名 + 当前 act + 错误信息）
-- [ ] 状态机循环 + acts 队列 + 抢占逻辑
-- [ ] Z 轴动态约束（线性插值）
-- [ ] 约束圆触发 grip
-- [ ] 轴对齐算法
-- [ ] 工作空间 8 角点凸包约束
-- [ ] gohome（moveL 到位检测 + 夹爪打开）
-- [ ] 夹爪状态订阅 + 完成判定闭环
-- [ ] ur_rtde_control Topic 订阅改造（servoL/moveL）
-- [ ] vlm_engine ActionClient → Topic + 反馈订阅
-- [ ] gripper_pkg init release
-- [ ] `tools/ur5_gohome_pose.py` 扩展：读取 TCP 位姿写入 `global_planner.yaml`
-- [ ] magpie_bringup launch 更新
+- [x] `global_planner_pkg` 包骨架（package.xml、setup.py、setup.cfg、launch）
+- [x] `/arm_cmd` msg 定义（PoseStamped + mode: track/goto）
+- [x] `/executor/task_json` msg 定义
+- [x] `/executor/state` msg 定义（状态名 + 当前 act + 错误信息）
+- [x] 状态机循环 + acts 队列 + 抢占逻辑
+- [x] Z 轴动态约束（线性插值）
+- [x] 约束圆触发 grip
+- [x] 轴对齐算法
+- [x] 工作空间 8 角点凸包约束
+- [x] gohome（moveL 到位检测 + 夹爪打开）
+- [x] 夹爪状态订阅 + 完成判定闭环
+- [x] ur_rtde_control Topic 订阅改造（servoL/moveL）
+- [x] vlm_engine ActionClient → Topic + 反馈订阅
+- [x] gripper_pkg init release
+- [x] `tools/ur5_gohome_pose.py` 扩展：读取 TCP 位姿写入 `global_planner.yaml`
+- [x] magpie_bringup launch 更新
+
+---
+
+## 关键特性与系统优化 (最新日志演进)
+
+基于最近的项目开发和代码演进，系统进行了以下深度的关键特性优化：
+
+### 1. 实时跟踪稳定性检测机制 (Stability Check)
+- 引入了 `move_to_stable_thresh` 与 `move_to_stable_timeout` 参数。
+- 在 `MOVING` 跟踪状态下，系统持续计算物体三维坐标的瞬时抖动量。只有当物体在指定时间（默认 3.0s）内位置变动低于设定的距离阈值（默认 0.02m）时，才判定物体达到稳定状态，从而触发下探抓取。
+- 这一机制有效避免了在物体剧烈运动或视觉坐标剧烈震荡时进行盲目抓取，大大提升了抓取的成功率。
+
+### 2. 线程安全伺服系统与 Ruckig 平滑轨迹插值
+- `ur_rtde_controller` 被重构为线程安全的伺服系统。
+- 引入了 **Ruckig 插值器**，通过 `ruckig_max_velocity`、`ruckig_max_acceleration` 和 `ruckig_max_jerk` 参数，为 50-125Hz 高频 `servoL` 流式控制提供了极高精度的轨迹规划与速度/加速度/加加速度平滑。
+- `servoL` 控制循环由原先的 ROS 定时器回调迁移至**独立的后台高频伺服线程**中独立运行，消除因其他任务回调导致的延时抖动。
+- 内部引入互斥锁 `threading.Lock` 保护控制句柄和状态变量，彻底杜绝高频并发下的异常冲突。
+
+### 3. 完整的四阶段下探抓取状态机
+- 设计并实现了完整的四阶段闭环抓取状态机流程：
+  - **阶段 0**：确定下探目标高度，计算并应用末端姿态和偏移。
+  - **阶段 1 (Descend)**：驱动机械臂下探。利用 `grip_z_clamp` 参数进行硬保护，防止撞击桌面。
+  - **阶段 2 (Clamp)**：到位后触发夹爪闭合，检测反馈状态。
+  - **阶段 3 (Lift)**：利用 `lift_z_margin` 将机械臂连同物体平稳抬升，随后切换到下一个动作。
+
+### 4. 彻底排除 URCap 外部控制程序意外终止隐患
+- 在先前的设计中，`_reset_controller_for_servo` 在初始化 servo 状态时会调用 `ctrl.stopScript()`。这句指令会向 UR 控制柜发送终止所有程序运行的指令，从而导致示教器上的外部控制 URCap 程序（External Control）意外中断（即示教器“播放键”变红关闭）。
+- **已移除所有冗余的 `ctrl.stopScript()` 调用**，仅使用更安全优雅的 `ctrl.servoStop(self._accel)` 清理旧的实时运动状态，实现了不停机式、流畅的任务级联。
+- 优化了调试日志显示，移除了 timedelta 在格式化时引发的异常缺陷，保障了高频实时伺服控制的长效连接稳定性。

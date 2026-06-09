@@ -56,19 +56,26 @@ VLM 返回 JSON → 自动发布到 `/executor/task_json` → global_planner 接
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
-| `grasp_circle_radius` | `0.15` | 约束圆半径（m），触发抓取 |
-| `z_safety_height` | `0.30` | Z 安全平面（m） |
-| `z_release_start_dist` | `0.20` | XY 小于此值开始释放 Z（m） |
-| `z_release_end_dist` | `0.05` | XY 小于此值完全释放 Z（m） |
+| `grasp_circle_radius` | `0.10` | 约束圆半径（m），触发抓取 |
+| `z_safety_height` | `0.35` | 远场 Z 安全高度平面（m） |
+| `move_to_z_min_clamp` | `0.24` | 下探硬限位（m），末端绝不低于此值 |
+| `track_z_offset` | `0.05` | moveTo 悬停时在物体上方的 Z 轴偏移量（m） |
+| `grip_z_offset` | `0.17` | 抓取下探量（m），Z = 物体 Z + 此值 |
+| `grip_z_clamp` | `0.14` | grip 下探最低 Z 硬限位（m），防撞桌面 |
+| `lift_z_margin` | `0.10` | grip 完成后抬升量（m），加在 grip 目标 Z 上 |
+| `approach_x_offset` | `-0.06` | 从物体前表面向中心补偿的 X 轴接近中心偏移（m） |
+| `approach_y_offset` | `-0.02` | Y 轴接近中心偏移（m） |
+| `move_to_stable_thresh` | `0.02` | 物体移动超过此距离（m）重置稳定计时 |
+| `move_to_stable_timeout` | `3.0` | 物体稳定此时间（s）后退出跟踪并触发抓取 |
 | `servol_lookahead_time` | `0.08` | UR5 servoL lookahead（s） |
 | `servol_gain` | `300.0` | UR5 servoL gain（100-500） |
 | `arm_cmd_rate` | `50.0` | arm_cmd 发布频率（Hz） |
-| `ur5_gohome_pose` | `[0,0,0.5,0,0,0,1]` | 复位位姿，真机标定后替换 |
-| `workspace_corners` | 8×3 零值 | 工作空间边界，真机标定 |
-| `move_to_timeout_sec` | `20.0` | 单次 moveTo 超时 |
-| `pose_timeout_sec` | `2.0` | 位姿过期时间 |
-| `gripper_grip_check_timeout` | `3.0` | 夹爪闭合超时 |
-| `gripper_release_check_timeout` | `3.0` | 夹爪打开超时 |
+| `ur5_gohome_pose` | `[-0.0078, -0.1653, 0.4332, -0.3864, -0.9223, -0.0093, 0.0005]` | 复位位姿 [x,y,z,qx,qy,qz,qw] |
+| `workspace_corners` | 8×3 零值 | 工作空间边界，真机交互示教 |
+| `move_to_timeout_sec` | `20.0` | 单次 moveTo 超时（s） |
+| `pose_timeout_sec` | `3.0` | 位姿过期时间（s） |
+| `gripper_grip_check_timeout` | `3.0` | 夹爪闭合状态检测超时时间（s） |
+| `gripper_release_check_timeout` | `3.0` | 夹爪打开状态检测超时时间（s） |
 
 ## bringup 启动的节点
 
