@@ -273,6 +273,8 @@ class GlobalPlannerNode(Node):
             obj_dist = math.sqrt(dx * dx + dy * dy + dz * dz)
             if obj_dist > self.p('move_to_stable_thresh'):
                 self._stable_since = time.monotonic()
+                # Extend the deadline if the object is still moving
+                self._deadline = max(self._deadline, time.monotonic() + self.p('move_to_timeout_sec'))
 
         self._last_obj_pt = obj_pt
         if self._stable_since == 0.0:

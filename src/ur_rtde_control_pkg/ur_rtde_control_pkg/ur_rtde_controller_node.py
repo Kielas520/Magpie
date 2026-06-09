@@ -16,10 +16,8 @@ import numpy as np
 
 import rclpy
 from rclpy.node import Node
-from rclpy.action import ActionServer, GoalResponse, CancelResponse
 from rclpy.duration import Duration
 
-from magpie_interfaces.action import ExecutePose
 from magpie_interfaces.msg import ArmCmd
 from sensor_msgs.msg import JointState
 from geometry_msgs.msg import PoseStamped, TransformStamped
@@ -99,13 +97,6 @@ class URRTDEControllerNode(Node):
             max_velocity=self.get_parameter("ruckig_max_velocity").value,
             max_acceleration=self.get_parameter("ruckig_max_acceleration").value,
             max_jerk=self.get_parameter("ruckig_max_jerk").value,
-        )
-
-        self._action_server = ActionServer(
-            self, ExecutePose, "/execute_pose",
-            execute_callback=self._execute_cb,
-            goal_callback=self._goal_cb,
-            cancel_callback=self._cancel_cb,
         )
 
         self._arm_cmd_sub = self.create_subscription(
@@ -275,12 +266,6 @@ class URRTDEControllerNode(Node):
             js.position = [float(v) for v in q[:6]]
             self._js_pub.publish(js)
 
-    def _goal_cb(self, _goal_request):
-        return GoalResponse.ACCEPT
-
-    def _cancel_cb(self, _goal_handle):
-        return CancelResponse.ACCEPT
-
     def _arm_cmd_cb(self, msg: ArmCmd):
         if not self._ensure_connected():
             self.get_logger().warn("arm_cmd ignored: RTDE not connected")
@@ -300,7 +285,7 @@ class URRTDEControllerNode(Node):
             aa[0], aa[1], aa[2],
         ]
 
-        if msg.mode == "track":
+        if msg.mode in ("track", "goto"):
             with self._ruckig_lock:
                 if not self._ruckig.initialized:
                     self._reset_controller_for_servo()
@@ -333,22 +318,6 @@ class URRTDEControllerNode(Node):
                     ctrl.servoStop(self._accel)
                 except Exception:
                     pass
-        elif msg.mode == "goto":
-            was_tracking = self._servo_running
-            self._servo_running = False
-            with self._ruckig_lock:
-                self._ruckig._init = False
-            with self._ctrl_lock:
-                ctrl = self._ctrl
-            if ctrl:
-                try:
-                    if was_tracking:
-                        ctrl.servoStop(self._accel)
-                    ctrl.moveL(target_vec, self._speed, self._accel, asynchronous=True)
-                    self.get_logger().info(
-                        f"goto: pos=({target_vec[0]:.3f},{target_vec[1]:.3f},{target_vec[2]:.3f})")
-                except Exception as e:
-                    self.get_logger().error(f"moveL failed: {e}")
         else:
             self.get_logger().warn(f"Unknown arm_cmd mode: '{msg.mode}'")
 
@@ -410,130 +379,6 @@ class URRTDEControllerNode(Node):
             except Exception as e:
                 self.get_logger().warn(f"servoL failed: {e}")
                 time.sleep(0.1)
-
-    def _execute_cb(self, goal_handle):
-        request = goal_handle.request
-        target = request.target_pose
-        result = ExecutePose.Result()
-
-        if not self._ensure_connected():
-            result.success = False
-            result.error_message = "RTDE not connected"
-            self.get_logger().error(result.error_message)
-            goal_handle.abort()
-            return result
-
-        aa = quat_to_axis_angle(
-            target.pose.orientation.x,
-            target.pose.orientation.y,
-            target.pose.orientation.z,
-            target.pose.orientation.w,
-        )
-        target_vec = [
-            target.pose.position.x,
-            target.pose.position.y,
-            target.pose.position.z,
-            aa[0],
-            aa[1],
-            aa[2],
-        ]
-
-        self.get_logger().info(
-            f"moveL target: pos=({target_vec[0]:.3f},{target_vec[1]:.3f},{target_vec[2]:.3f}) "
-            f"aa=({math.degrees(target_vec[3]):.1f}°,{math.degrees(target_vec[4]):.1f}°,{math.degrees(target_vec[5]):.1f}°)"
-        )
-
-        with self._ctrl_lock:
-            ctrl = self._ctrl
-        try:
-            ctrl.moveL(target_vec, self._speed, self._accel, asynchronous=True)
-        except Exception as e:
-            result.success = False
-            result.error_message = f"moveL failed: {e}"
-            self.get_logger().error(result.error_message)
-            goal_handle.abort()
-            return result
-
-        steady_count = 0
-        deadline = time.monotonic() + self._timeout
-
-        while time.monotonic() < deadline:
-            if goal_handle.is_cancel_requested:
-                with self._ctrl_lock:
-                    ctrl = self._ctrl
-                ctrl.stopL(self._accel)
-                result.success = False
-                result.error_message = "Cancelled"
-                self.get_logger().info("moveL cancelled via stopL")
-                goal_handle.canceled()
-                return result
-
-            if not self._ensure_connected():
-                result.success = False
-                result.error_message = "RTDE connection lost during motion"
-                self.get_logger().error(result.error_message)
-                goal_handle.abort()
-                return result
-
-            with self._ctrl_lock:
-                ctrl = self._ctrl
-            steady = ctrl.isSteady()
-            if steady:
-                steady_count += 1
-                if steady_count >= 5:
-                    result.success = True
-                    self.get_logger().info("moveL completed")
-                    goal_handle.succeed()
-                    return result
-            else:
-                steady_count = 0
-
-            with self._ctrl_lock:
-                recv = self._recv
-            try:
-                tcp = recv.getActualTCPPose()
-            except Exception:
-                tcp = None
-
-            if tcp is not None and len(tcp) >= 6:
-                fb = ExecutePose.Feedback()
-                fb.current_pose.header.frame_id = self._frame_id
-                fb.current_pose.header.stamp = self.get_clock().now().to_msg()
-                fb.current_pose.pose.position.x = float(tcp[0])
-                fb.current_pose.pose.position.y = float(tcp[1])
-                fb.current_pose.pose.position.z = float(tcp[2])
-
-                aa_norm = math.sqrt(
-                    tcp[3] * tcp[3] + tcp[4] * tcp[4] + tcp[5] * tcp[5]
-                )
-                if aa_norm < 1e-10:
-                    fb.current_pose.pose.orientation.w = 1.0
-                else:
-                    half = aa_norm * 0.5
-                    s = math.sin(half) / aa_norm
-                    fb.current_pose.pose.orientation.w = math.cos(half)
-                    fb.current_pose.pose.orientation.x = float(tcp[3]) * s
-                    fb.current_pose.pose.orientation.y = float(tcp[4]) * s
-                    fb.current_pose.pose.orientation.z = float(tcp[5]) * s
-
-                dx = target_vec[0] - float(tcp[0])
-                dy = target_vec[1] - float(tcp[1])
-                dz = target_vec[2] - float(tcp[2])
-                dist = math.sqrt(dx * dx + dy * dy + dz * dz)
-                fb.progress = max(0.0, 1.0 - dist)
-                fb.time_remaining = float(max(0.0, deadline - time.monotonic()))
-                goal_handle.publish_feedback(fb)
-
-            time.sleep(0.05)
-
-        with self._ctrl_lock:
-            ctrl = self._ctrl
-        ctrl.stopL(self._accel)
-        result.success = False
-        result.error_message = f"Timeout after {self._timeout}s"
-        self.get_logger().error(result.error_message)
-        goal_handle.abort()
-        return result
 
     def destroy_node(self):
         self._servo_thread_stop.set()
