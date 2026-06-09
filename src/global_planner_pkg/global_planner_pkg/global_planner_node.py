@@ -373,10 +373,25 @@ class GlobalPlannerNode(Node):
         msg.target_pose = pose
         self._arm_cmd_pub.publish(msg)
 
+    def _check_ee_stable(self, ee: PoseStamped, timeout=0.5) -> bool:
+        if not hasattr(self, '_ee_last_pos'):
+            self._ee_last_pos = (ee.pose.position.x, ee.pose.position.y, ee.pose.position.z)
+            self._ee_stable_since = time.monotonic()
+            return False
+        edx = ee.pose.position.x - self._ee_last_pos[0]
+        edy = ee.pose.position.y - self._ee_last_pos[1]
+        edz = ee.pose.position.z - self._ee_last_pos[2]
+        if math.sqrt(edx*edx + edy*edy + edz*edz) > 0.001:
+            self._ee_stable_since = time.monotonic()
+        self._ee_last_pos = (ee.pose.position.x, ee.pose.position.y, ee.pose.position.z)
+        return (time.monotonic() - self._ee_stable_since) > timeout
+
     # ── GRIPPING / RELEASING ────────────────────────────
 
     def _step_gripping(self):
         if self._grip_phase == 0:
+            if hasattr(self, '_ee_last_pos'):
+                del self._ee_last_pos
             obj_pose = self._pose_manager.get_pose(
                 self._current_target_name, self.p('pose_timeout_sec'))
             if obj_pose is None:
@@ -407,10 +422,13 @@ class GlobalPlannerNode(Node):
             if ee is None or self._grip_target is None:
                 return
             dz = ee.pose.position.z - self._grip_target.pose.position.z
-            if abs(dz) <= 0.03:
+            stable = self._check_ee_stable(ee, timeout=0.5)
+            if abs(dz) <= 0.03 and stable:
                 self._gripper_cmd_pending = ''
                 self._send_gripper(True)
                 self.get_logger().info('Grip: closing')
+                if hasattr(self, '_ee_last_pos'):
+                    del self._ee_last_pos
                 self._grip_phase = 2
             return
 
@@ -427,6 +445,8 @@ class GlobalPlannerNode(Node):
             lift.pose.orientation = self._grip_target.pose.orientation
             self._publish_arm_cmd_goto(lift)
             self.get_logger().info(f'Grip lift: Z={lift_target_z:.3f}')
+            if hasattr(self, '_ee_last_pos'):
+                del self._ee_last_pos
             self._grip_phase = 3
             return
 
@@ -434,8 +454,11 @@ class GlobalPlannerNode(Node):
             with self._ee_lock:
                 ee = self._ee_pose
             lift_target_z = self._grip_target.pose.position.z + self.p('lift_z_margin')
-            if ee is not None and ee.pose.position.z >= lift_target_z - 0.03:
+            stable = self._check_ee_stable(ee, timeout=0.5)
+            if ee is not None and ee.pose.position.z >= lift_target_z - 0.03 and stable:
                 self.get_logger().info('Grip done')
+                if hasattr(self, '_ee_last_pos'):
+                    del self._ee_last_pos
                 self._grip_phase = 0
                 self._grip_target = None
                 self._advance_act()

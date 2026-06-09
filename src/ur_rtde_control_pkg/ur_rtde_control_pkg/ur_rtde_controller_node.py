@@ -209,6 +209,10 @@ class URRTDEControllerNode(Node):
         if ctrl is None:
             return
         try:
+            ctrl.stopL(self._accel)
+        except Exception:
+            pass
+        try:
             ctrl.servoStop(self._accel)
         except Exception:
             pass
@@ -315,6 +319,8 @@ class URRTDEControllerNode(Node):
                 self._debug_last_target = list(target_vec)
         elif msg.mode == "stop":
             self._servo_running = False
+            with self._ruckig_lock:
+                self._ruckig._init = False
             with self._ctrl_lock:
                 ctrl = self._ctrl
             if ctrl:
@@ -325,6 +331,8 @@ class URRTDEControllerNode(Node):
         elif msg.mode == "goto":
             was_tracking = self._servo_running
             self._servo_running = False
+            with self._ruckig_lock:
+                self._ruckig._init = False
             with self._ctrl_lock:
                 ctrl = self._ctrl
             if ctrl:
