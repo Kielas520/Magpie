@@ -34,7 +34,7 @@ class Robotiq2F140Node(Node):
         self._try_connect()
 
         if self.gripper is None:
-            self.get_logger().warn(
+            self.get_logger().warning(
                 f'串口 {self.serial_port} 未就绪，每 {retry_interval}s 重试...'
             )
             self.retry_timer = self.create_timer(retry_interval, self._try_connect)
@@ -65,7 +65,7 @@ class Robotiq2F140Node(Node):
                 self.retry_timer.cancel()
             self.activate_gripper()
         except Exception as e:
-            self.get_logger().warn(f'连接夹爪失败: {e}')
+            self.get_logger().warning(f'连接夹爪失败: {e}')
 
     def activate_gripper(self):
         max_attempts = 2
@@ -85,7 +85,7 @@ class Robotiq2F140Node(Node):
                     elapsed += poll_interval
                     st = self.gripper.get_status()
                     if not st:
-                        self.get_logger().warn('读取状态失败，重试...')
+                        self.get_logger().warning('读取状态失败，重试...')
                         continue
 
                     gACT = st['gACT']
@@ -106,12 +106,12 @@ class Robotiq2F140Node(Node):
                         return
 
                     if gFLT != 0:
-                        self.get_logger().warn(
+                        self.get_logger().warning(
                             f'激活中检测到故障 FLT={gFLT}，将重试激活序列')
                         break
 
                 if gFLT == 0:
-                    self.get_logger().warn(
+                    self.get_logger().warning(
                         f'激活超时 ({timeout}s)，当前 gSTA={gSTA}')
 
                 self.get_logger().info('尝试清除故障...')
@@ -162,7 +162,7 @@ class Robotiq2F140Node(Node):
 
     def gripper_callback(self, msg: Bool):
         if self.gripper is None:
-            self.get_logger().warn('夹爪未连接，忽略指令')
+            self.get_logger().warning('夹爪未连接，忽略指令')
             return
 
         try:

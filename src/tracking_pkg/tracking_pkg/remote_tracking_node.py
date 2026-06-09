@@ -235,7 +235,7 @@ class TrackerServiceNode(Node):
                 if tracker.init(frame, bbox_pixel):
                     init_ok = True
                     break
-                self.get_logger().warn(
+                self.get_logger().warning(
                     f'Init remote tracker failed for {obj_name}, attempt {attempt}/{self.init_retry_count}'
                 )
                 # 服务端首次加载模型可能较慢，短暂等待后重试
@@ -274,7 +274,7 @@ class TrackerServiceNode(Node):
                 data['tracker'].release()
                 data['tracker'].destroy()
             except Exception as e:
-                self.get_logger().warn(f'Error releasing tracker {sid}: {e}')
+                self.get_logger().warning(f'Error releasing tracker {sid}: {e}')
         self._sessions.clear()
 
     def _stop_callback(self, request, response):
@@ -290,7 +290,7 @@ class TrackerServiceNode(Node):
                 data['tracker'].release()
                 data['tracker'].destroy()
             except Exception as e:
-                self.get_logger().warn(f'Error releasing tracker {sid}: {e}')
+                self.get_logger().warning(f'Error releasing tracker {sid}: {e}')
             response.success = True
             response.message = f'Tracking stopped: session={sid}'
         elif sid:

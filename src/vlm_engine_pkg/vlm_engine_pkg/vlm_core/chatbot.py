@@ -123,6 +123,12 @@ class ChatBot:
 
         return text 
 
+    def close(self):
+        try:
+            self.client.close()
+        except Exception:
+            pass
+
 if __name__ == "__main__":
 
     import cv2

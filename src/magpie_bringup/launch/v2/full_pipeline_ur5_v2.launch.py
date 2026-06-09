@@ -21,7 +21,7 @@
 """
 
 import os
-from ament_index_python.packages import get_package_share_directory, get_package_share_path
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
@@ -29,8 +29,10 @@ from launch_ros.actions import Node
 
 
 def generate_launch_description():
-    calib_json = str(get_package_share_path('object_pose_pkg')
-                     / 'json/2026-06-06_21-18-06_calibration_cambase.json')
+    calib_json = os.path.join(
+        get_package_share_directory('object_pose_pkg'),
+        'json/2026-06-06_21-18-06_calibration_cambase.json'
+    )
 
     return LaunchDescription([
         DeclareLaunchArgument('robot_ip', default_value='192.168.10.174',

@@ -157,7 +157,7 @@ class URRTDEControllerNode(Node):
                     )
                     return
             except Exception as e:
-                self.get_logger().warn(
+                self.get_logger().warning(
                     f"RTDE connect attempt {attempt}/{self._reconnect_attempts} "
                     f"failed: {e}"
                 )
@@ -195,7 +195,7 @@ class URRTDEControllerNode(Node):
                     f"pos=({tcp[0]:.3f},{tcp[1]:.3f},{tcp[2]:.3f})")
                 return True
         except Exception as e:
-            self.get_logger().warn(f"Failed to init Ruckig: {e}")
+            self.get_logger().warning(f"Failed to init Ruckig: {e}")
         return False
 
     def _reset_controller_for_servo(self):
@@ -268,7 +268,7 @@ class URRTDEControllerNode(Node):
 
     def _arm_cmd_cb(self, msg: ArmCmd):
         if not self._ensure_connected():
-            self.get_logger().warn("arm_cmd ignored: RTDE not connected")
+            self.get_logger().warning("arm_cmd ignored: RTDE not connected")
             return
 
         target = msg.target_pose
@@ -319,7 +319,7 @@ class URRTDEControllerNode(Node):
                 except Exception:
                     pass
         else:
-            self.get_logger().warn(f"Unknown arm_cmd mode: '{msg.mode}'")
+            self.get_logger().warning(f"Unknown arm_cmd mode: '{msg.mode}'")
 
     def _servo_thread(self):
         while not self._servo_thread_stop.is_set():
@@ -377,7 +377,7 @@ class URRTDEControllerNode(Node):
                             f'Δ={dpos*1000:.1f}mm  tstart={t_start}')
                     self._debug_last_interp = list(interp_pose)
             except Exception as e:
-                self.get_logger().warn(f"servoL failed: {e}")
+                self.get_logger().warning(f"servoL failed: {e}")
                 time.sleep(0.1)
 
     def destroy_node(self):

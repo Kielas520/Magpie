@@ -199,7 +199,7 @@ class FoundationPoseNode(Node):
             self._tf_broadcaster = TransformBroadcaster(self)
 
         if not self._text_prompt:
-            self.get_logger().warn("参数 text_prompt 为空，init 将失败直到你设置有效提示词。")
+            self.get_logger().warning("参数 text_prompt 为空，init 将失败直到你设置有效提示词。")
 
     def destroy_node(self) -> bool:
         self._cleanup_client()
@@ -209,7 +209,7 @@ class FoundationPoseNode(Node):
         try:
             self._client.send_reset("shutdown", "object", self._cam_k)
         except Exception as exc:
-            self.get_logger().warn(f"释放会话异常: {exc}")
+            self.get_logger().warning(f"释放会话异常: {exc}")
         try:
             self._client.close()
         except Exception:

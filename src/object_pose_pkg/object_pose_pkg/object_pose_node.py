@@ -375,7 +375,7 @@ class ObjectPoseNode(Node):
                 )
 
         # ── Fallback: 旧的硬编码 mic_link → camera_link ──────────────
-        self.get_logger().warn(
+        self.get_logger().warning(
             "No calibration JSON provided. "
             "Using hardcoded mic_link → camera_link (legacy)."
         )
@@ -420,7 +420,7 @@ class ObjectPoseNode(Node):
                 timeout=Duration(seconds=0.1),
             )
         except Exception as exc:  # noqa: BLE001
-            self.get_logger().warn(
+            self.get_logger().warning(
                 f"TF transform failed: {camera_frame} -> {self.base_frame}: {exc}"
             )
             return None

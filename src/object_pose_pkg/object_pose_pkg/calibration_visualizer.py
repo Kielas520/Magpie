@@ -49,7 +49,7 @@ class CalibrationVisualizer(Node):
         if calib_path and os.path.exists(calib_path):
             self._load_and_publish_calibration(calib_path)
         else:
-            self.get_logger().warn(
+            self.get_logger().warning(
                 f'Calibration JSON not found: {calib_path}\n'
                 'No base_link → camera_link TF will be published.'
             )

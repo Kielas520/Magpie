@@ -51,14 +51,14 @@ class VoiceCommandNode(Node):
         try:
             command_text = self.get_command_text_from_voice()
         except NotImplementedError as e:
-            self.get_logger().warn(f'语音识别未实现：{e}')
+            self.get_logger().warning(f'语音识别未实现：{e}')
             return
         except Exception as e:
             self.get_logger().error(f'获取语音指令失败: {e}')
             return
 
         if not command_text:
-            self.get_logger().warn('识别到的语音文本为空，跳过本次调用')
+            self.get_logger().warning('识别到的语音文本为空，跳过本次调用')
             return
 
         # 示例：你可以在这里检查/修改命令文本
@@ -73,7 +73,7 @@ class VoiceCommandNode(Node):
     def call_vlm_service(self, command: str) -> None:
         """向 /vlm/task_command 发送文本指令。"""
         if not self._vlm_client.wait_for_service(timeout_sec=1.0):
-            self.get_logger().warn('/vlm/task_command 服务不可用')
+            self.get_logger().warning('/vlm/task_command 服务不可用')
             return
 
         request = VlmCommand.Request()

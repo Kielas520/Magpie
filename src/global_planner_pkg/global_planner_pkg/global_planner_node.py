@@ -244,7 +244,7 @@ class GlobalPlannerNode(Node):
     def _step_moving(self):
         debug = self.p('debug_tracking')
         if time.monotonic() > self._deadline:
-            self.get_logger().warn('moveTo timeout')
+            self.get_logger().warning('moveTo timeout')
             self._set_state(State.GOHOME)
             return
 
@@ -254,7 +254,7 @@ class GlobalPlannerNode(Node):
             if self._last_pose_time == 0.0:
                 return
             if time.monotonic() - self._last_pose_time > self.p('pose_wait_timeout_sec'):
-                self.get_logger().warn(f'Object lost: {self._current_target_name}')
+                self.get_logger().warning(f'Object lost: {self._current_target_name}')
                 self._set_state(State.GOHOME)
             return
 
@@ -401,7 +401,7 @@ class GlobalPlannerNode(Node):
             obj_pose = self._pose_manager.get_pose(
                 self._current_target_name, self.p('pose_timeout_sec'))
             if obj_pose is None:
-                self.get_logger().warn('Grip: no pose for descend')
+                self.get_logger().warning('Grip: no pose for descend')
                 self._set_state(State.GOHOME)
                 return
             self._grip_target = PoseStamped()
@@ -559,7 +559,7 @@ class GlobalPlannerNode(Node):
         elif action_type == 'release':
             self._set_state(State.RELEASING)
         else:
-            self.get_logger().warn(f'Unknown act: {action_type}, skip')
+            self.get_logger().warning(f'Unknown act: {action_type}, skip')
             self._advance_act()
 
     # ── Callbacks ───────────────────────────────────────
@@ -570,7 +570,7 @@ class GlobalPlannerNode(Node):
             self.get_logger().error(f'Task parse error: {error}')
             return
         if not acts:
-            self.get_logger().warn('Empty acts, ignored')
+            self.get_logger().warning('Empty acts, ignored')
             return
 
         self.get_logger().info(f'Received task (preempt): acts={acts}')

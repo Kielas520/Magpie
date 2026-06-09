@@ -97,6 +97,11 @@ class VlmRobotNode(Node):
         self._display_running = False
         if self._display_thread.is_alive():
             self._display_thread.join(timeout=1.0)
+        if hasattr(self, 'bot') and self.bot is not None:
+            try:
+                self.bot.close()
+            except Exception:
+                pass
         return super().destroy_node(*args, **kwargs)
 
     def image_callback(self, msg):
@@ -107,7 +112,7 @@ class VlmRobotNode(Node):
     def command_callback(self, request, response):
         # 检查当前帧是否为空
         if self.current_frame is None:
-            self.get_logger().warn("尚未收到摄像头图像，无法处理指令")
+            self.get_logger().warning("尚未收到摄像头图像，无法处理指令")
             response.success = False
             response.result_json = ''
             response.message = '尚未收到摄像头图像'
@@ -143,7 +148,7 @@ class VlmRobotNode(Node):
         result_dict = self.bot.json_loads(result_text)
 
         if result_dict is None:
-            self.get_logger().warn("LLM 返回结果解析失败")
+            self.get_logger().warning("LLM 返回结果解析失败")
             response.success = False
             response.result_json = ''
             response.message = 'LLM 返回结果解析失败'
@@ -199,10 +204,10 @@ class VlmRobotNode(Node):
                 if response.success:
                     self.get_logger().info(f"已停止跟踪: session_id={sid}")
                 else:
-                    self.get_logger().warn(f"停止跟踪失败 [{sid}]: {response.message}")
+                    self.get_logger().warning(f"停止跟踪失败 [{sid}]: {response.message}")
                     all_ok = False
             except Exception as e:
-                self.get_logger().warn(f"停止跟踪时出错 [{sid}]: {e}")
+                self.get_logger().warning(f"停止跟踪时出错 [{sid}]: {e}")
                 all_ok = False
             if sid in self.current_tracking_session_ids:
                 self.current_tracking_session_ids.remove(sid)
@@ -214,10 +219,10 @@ class VlmRobotNode(Node):
     def _start_tracking_batch(self, objs):
         """单次调用 tracking 服务，传入本批全部对象；服务端会先关闭上次全部追踪器再创建本次的。"""
         if not self.tracking_start_client.wait_for_service(timeout_sec=2.0):
-            self.get_logger().warn("Tracking 服务不可用，跳过自动启动跟踪")
+            self.get_logger().warning("Tracking 服务不可用，跳过自动启动跟踪")
             return
         if self.current_frame_msg is None:
-            self.get_logger().warn("没有可用的帧，跳过启动跟踪")
+            self.get_logger().warning("没有可用的帧，跳过启动跟踪")
             return
 
         h, w = self.current_frame.shape[:2]
@@ -255,7 +260,7 @@ class VlmRobotNode(Node):
                         f"session_ids={self.current_tracking_session_ids}"
                     )
                 else:
-                    self.get_logger().warn(f"跟踪启动失败或部分失败: {resp.message}")
+                    self.get_logger().warning(f"跟踪启动失败或部分失败: {resp.message}")
             except Exception as e:
                 self.get_logger().error(f"调用跟踪服务时出错: {e}")
                 self.current_tracking_session_ids = []

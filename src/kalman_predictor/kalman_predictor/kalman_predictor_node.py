@@ -163,7 +163,7 @@ class KalmanPredictorNode(Node):
                 dist = np.linalg.norm(z_pos - kf.X[np.array([0, 2, 4])])
                 
                 if dist > self._max_jump:
-                    self.get_logger().warn(
+                    self.get_logger().warning(
                         f"跳变阻断: [{name}] 瞬移了 {dist:.3f}m (阈值 {self._max_jump}m)! "
                         f"强制重置该目标状态机..."
                     )
