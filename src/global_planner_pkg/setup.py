@@ -24,6 +24,7 @@ setup(
     entry_points={
         'console_scripts': [
             'global_planner_node = global_planner_pkg.global_planner_node:main',
+            'tracking_test_node = global_planner_pkg.tracking_test_node:main',
         ],
     },
 )

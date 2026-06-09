@@ -68,7 +68,11 @@ class GlobalPlannerNode(Node):
         self._arm_cmd_rate = self.p('arm_cmd_rate')
 
         self._pose_manager = PoseManager(
-            self, self.p('pose_topic'), self.p('pose_topic_fallback'))
+            self,
+            self.p('pose_topic'),
+            self.p('pose_topic_fallback'),
+            use_predicted_pose=self.p('use_predicted_pose')
+        )
 
         self._constraint = Constraint(
             self._reshape_corners(self.p('workspace_corners')),
