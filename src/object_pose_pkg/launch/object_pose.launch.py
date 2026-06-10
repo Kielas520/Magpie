@@ -9,7 +9,10 @@ from launch_ros.actions import Node
 def generate_launch_description():
     pkg_share = get_package_share_directory("object_pose_pkg")
     default_yaml = os.path.join(pkg_share, "config", "object_pose.yaml")
-
+    calib_json = os.path.join(
+        get_package_share_directory('object_pose_pkg'),
+        'json/2026-06-09_22-18-43_calibration_cambase.json'
+    )
     params_file_arg = DeclareLaunchArgument(
         "params_file",
         default_value=default_yaml,
@@ -21,7 +24,13 @@ def generate_launch_description():
         executable="calibration_visualizer",
         name="calibration_visualizer",
         output="screen",
-        parameters=[LaunchConfiguration("params_file")],
+        parameters=[
+                os.path.join(
+                    get_package_share_directory('object_pose_pkg'),
+                    'config', 'object_pose.yaml',
+                ),
+                {'calibration_json': calib_json, 'camera_frame': 'camera_base'},
+            ],
     )
 
     object_pose_node = Node(
@@ -29,7 +38,13 @@ def generate_launch_description():
         executable="object_pose_node",
         name="object_pose_node",
         output="screen",
-        parameters=[LaunchConfiguration("params_file")],
+        parameters=[
+                os.path.join(
+                    get_package_share_directory('object_pose_pkg'),
+                    'config', 'object_pose.yaml',
+                ),
+                {'calibration_json': calib_json, 'camera_frame': 'camera_base'},
+            ],
     )
 
     object_pose_marker_node = Node(
@@ -37,7 +52,13 @@ def generate_launch_description():
         executable="object_pose_marker_node",
         name="object_pose_marker_node",
         output="screen",
-        parameters=[LaunchConfiguration("params_file")],
+        parameters=[
+                os.path.join(
+                    get_package_share_directory('object_pose_pkg'),
+                    'config', 'object_pose.yaml',
+                ),
+                {'calibration_json': calib_json, 'camera_frame': 'camera_base'},
+            ],
     )
 
     return LaunchDescription([

@@ -32,7 +32,7 @@ CFG = {
     "ref_raw":     "/home/tsingtech/Magpie/src/object_pose_pkg/json/2026-05-07_16-07-04_calibration.json",
     "ref_cambase": "/home/tsingtech/Magpie/src/object_pose_pkg/json/2026-05-07_16-07-04_calibration_cambase.json",
     # 待转换的标定文件
-    "input":       "/home/tsingtech/Magpie/src/object_pose_pkg/json/2026-06-06_21-18-06_calibration.json",
+    "input":       "/home/tsingtech/Magpie/src/object_pose_pkg/json/2026-06-09_22-18-43_calibration.json",
     # 行为配置
     "rebuild":     False,
     "output":      None,
