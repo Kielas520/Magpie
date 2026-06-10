@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 from typing import Any
-
 import numpy as np
-
+import cv2
 
 def is_valid_depth(depth_m: float, depth_min: float, depth_max: float) -> bool:
     return (
@@ -11,90 +10,6 @@ def is_valid_depth(depth_m: float, depth_min: float, depth_max: float) -> bool:
         and depth_m != 0.0
         and float(depth_min) < float(depth_m) < float(depth_max)
     )
-
-
-def get_depth_in_bbox(
-    depth_image: np.ndarray,
-    encoding: str,
-    cx: float,
-    cy: float,
-    box_width: float,
-    box_height: float,
-    depth_min: float,
-    depth_max: float,
-    roi_shrink: float = 0.4,
-    depth_percentile: float = 10.0,
-) -> tuple[float, float, float]:
-    """在 bbox 底部 1/3 区域取指定分位深度（兼顾前表面与抗噪，适合斜视抓取）。
-
-    Returns:
-        (depth_m, u_deproj, v_deproj) — depth_m=0.0 表示提取失败。
-        u_deproj/v_deproj 为底部 ROI 中心，用于反投影。
-    """
-    if depth_image is None or depth_image.size == 0:
-        return 0.0, 0.0, 0.0
-
-    depth_img_h, depth_img_w = depth_image.shape[:2]
-
-    # 水平方向：bbox 中心区域的宽度
-    shrink = float(np.clip(roi_shrink, 0.05, 1.0))
-    roi_w = max(1.0, float(box_width) * shrink)
-    roi_h = max(1.0, float(box_height) / 3.0)
-
-    # x 范围：bbox 水平中心
-    x0 = float(cx) - roi_w * 0.5
-    x_i = max(0, int(round(x0)))
-    x_j = min(depth_img_w, int(round(x0 + roi_w)))
-
-    # y 范围：bbox 底部 1/3（图像 y 轴向下，底部 = 大 y）
-    half_h = float(box_height) * 0.5
-    y_bottom = float(cy) + half_h
-    y0 = y_bottom - roi_h
-    y_i = max(0, int(round(y0)))
-    y_j = min(depth_img_h, int(round(y_bottom)))
-
-    if x_j <= x_i or y_j <= y_i:
-        return 0.0, 0.0, 0.0
-
-    roi = depth_image[y_i:y_j, x_i:x_j]
-    valid_mask = (roi > 0) & np.isfinite(roi)
-    valid = roi[valid_mask]
-    if valid.size == 0:
-        return 0.0, 0.0, 0.0
-
-    if encoding == "16UC1":
-        valid_m = valid.astype(np.float32) * 0.001
-    elif encoding == "32FC1":
-        valid_m = valid.astype(np.float32)
-    else:
-        return 0.0, 0.0, 0.0
-
-    depth_m = float(np.percentile(valid_m, float(np.clip(depth_percentile, 0.0, 100.0))))
-    if not is_valid_depth(depth_m, depth_min, depth_max):
-        return 0.0, 0.0, 0.0
-
-    # 反投影点：底部 ROI 中心
-    u_deproj = float(cx)
-    v_deproj = y_bottom - roi_h * 0.5
-    return depth_m, u_deproj, v_deproj
-
-
-def deproject_to_3d(
-    u: float,
-    v: float,
-    depth_m: float,
-    fx: float,
-    fy: float,
-    cx: float,
-    cy: float,
-) -> tuple[float, float, float] | None:
-    if depth_m <= 0.0 or fx == 0.0 or fy == 0.0:
-        return None
-
-    x = (float(u) - float(cx)) * float(depth_m) / float(fx)
-    y = (float(v) - float(cy)) * float(depth_m) / float(fy)
-    z = float(depth_m)
-    return x, y, z
 
 
 def smooth_position(
@@ -141,3 +56,96 @@ def prune_timeout(
             last_positions.pop(name, None)
             removed.append(name)
     return removed
+
+
+def get_robust_3d_centroid(
+    depth_image: np.ndarray,
+    encoding: str,
+    cx_box: float,
+    cy_box: float,
+    box_width: float,
+    box_height: float,
+    depth_min: float,
+    depth_max: float,
+    roi_shrink: float,
+    fx: float,
+    fy: float,
+    cx_cam: float,
+    cy_cam: float
+) -> tuple[float, float, float] | None:
+    """
+    针对 CSRT 等尺度和中心不稳定的跟踪框，采用深度直方图前向峰值提取与批量 3D 质心算法。
+    """
+    if depth_image is None or depth_image.size == 0:
+        return None
+
+    img_h, img_w = depth_image.shape[:2]
+
+    # 1. 计算 ROI 范围，利用 roi_shrink 适度收拢不稳定的边界
+    shrink = float(np.clip(roi_shrink, 0.05, 1.0))
+    w_roi = int(box_width * shrink)
+    h_roi = int(box_height * shrink)
+
+    u_min = max(0, int(cx_box - w_roi / 2))
+    u_max = min(img_w - 1, int(cx_box + w_roi / 2))
+    v_min = max(0, int(cy_box - h_roi / 2))
+    v_max = min(img_h - 1, int(cy_box + h_roi / 2))
+
+    if u_max <= u_min or v_max <= v_min:
+        return None
+
+    roi_depth = depth_image[v_min:v_max, u_min:u_max]
+
+    # 统一转换数据类型至米 (m)
+    if encoding == '16UC1':
+        roi_depth_m = roi_depth.astype(np.float32) / 1000.0
+    elif encoding == '32FC1':
+        roi_depth_m = roi_depth.astype(np.float32)
+    else:
+        return None
+
+    # 2. 筛选指定量程内的全局有效深度
+    valid_mask = (roi_depth_m >= depth_min) & (roi_depth_m <= depth_max)
+    valid_depths = roi_depth_m[valid_mask]
+
+    if len(valid_depths) < 20: 
+        return None
+
+    # 3. 建立深度直方图 (步长 0.05m = 5cm)
+    bins = np.arange(depth_min, depth_max + 0.05, 0.05)
+    hist, bin_edges = np.histogram(valid_depths, bins=bins)
+
+    # 4. 寻找显著的前景峰值
+    # 设定阈值：统计区间需包含框内至少 15% 的有效像素
+    threshold = len(valid_depths) * 0.15
+    valid_peaks_indices = np.where(hist >= threshold)[0]
+
+    if len(valid_peaks_indices) == 0:
+        # 若无明显单峰，退回选择像素分布密度最高的区间
+        target_bin_idx = int(np.argmax(hist))
+    else:
+        # 核心：选择满足阈值且距离相机最近（索引最小）的区间
+        # 从而在纸巾盒与篮子重叠时，准确将前表面（干扰物）与后表面（目标群）在频域分离
+        target_bin_idx = valid_peaks_indices[0]
+
+    peak_min = bin_edges[target_bin_idx]
+    peak_max = bin_edges[target_bin_idx + 1]
+
+    # 5. 提取主峰区间内的有效像素坐标
+    peak_mask = valid_mask & (roi_depth_m >= peak_min) & (roi_depth_m <= peak_max)
+    
+    v_grid, u_grid = np.mgrid[v_min:v_max, u_min:u_max]
+    fg_u = u_grid[peak_mask]
+    fg_v = v_grid[peak_mask]
+    fg_depths = roi_depth_m[peak_mask]
+
+    if len(fg_depths) == 0:
+        return None
+
+    # 6. 批量反投影至相机坐标系
+    X = (fg_u - cx_cam) * fg_depths / fx
+    Y = (fg_v - cy_cam) * fg_depths / fy
+    Z = fg_depths
+
+    # 7. 空间中位数滤波，输出最终 3D 质心
+    return float(np.median(X)), float(np.median(Y)), float(np.median(Z))

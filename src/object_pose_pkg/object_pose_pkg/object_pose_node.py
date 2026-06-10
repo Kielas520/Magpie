@@ -21,8 +21,7 @@ from geometry_msgs.msg import TransformStamped
 from cv_bridge import CvBridge
 import numpy as np
 from object_pose_pkg.object_pose_algorithm import (
-    deproject_to_3d,
-    get_depth_in_bbox,
+    get_robust_3d_centroid,
     prune_timeout,
     update_object_cache,
 )
@@ -60,8 +59,10 @@ class ObjectPoseNode(Node):
         self.declare_parameter("depth_percentile", 10.0)
         # 物体 TF 定时发布频率（Hz），持续发布以保证 TF 树中始终有最新变换（避免动态 TF 被 buffer  prune）
         self.declare_parameter("object_tf_publish_rate", 10.0)
-
-
+        # --- 新增：临近距离冻结阈值（米） ---
+        self.declare_parameter("proximity_freeze_distance", 0.15)
+        
+        self.proximity_freeze_distance = (self.get_parameter("proximity_freeze_distance").get_parameter_value().double_value)
         self.depth_min = self.get_parameter("depth_min").get_parameter_value().double_value
         self.depth_max = self.get_parameter("depth_max").get_parameter_value().double_value
 
@@ -209,17 +210,50 @@ class ObjectPoseNode(Node):
         if pos_base is None:
             return
         
-        #
         now_ns = self.get_clock().now().nanoseconds
         pos_now = np.array(pos_base, dtype=np.float64)
-        pos_smooth = update_object_cache(
-            object_name=obj_name,
-            current_position=pos_now,
-            now_ns=now_ns,
-            alpha=self.position_smoothing_alpha,
-            last_positions=self._last_positions,
-            last_update_ns=self._object_last_stamp,
-        )
+
+        # ==========================================
+        # 临近距离冻结 (Proximity Freezing) 逻辑
+        # ==========================================
+        freeze_update = False
+        # 只有当该物体已经有历史稳定位置，且启用了冻结阈值时才进行判断
+        if obj_name in self._last_positions and self.proximity_freeze_distance > 0.0:
+            last_pos = self._last_positions[obj_name]
+            # 遍历缓存中其他的物体
+            for other_name, other_pos in self._last_positions.items():
+                if other_name != obj_name:
+                    dist = np.linalg.norm(last_pos - other_pos)
+                    if dist < self.proximity_freeze_distance:
+                        freeze_update = True
+                        break
+        
+        if freeze_update:
+            # 如果触发冻结：丢弃 pos_now，沿用上一次稳定坐标
+            pos_smooth = self._last_positions[obj_name]
+            # 手动更新时间戳，防止被 prune_timeout 剔除
+            self._object_last_stamp[obj_name] = now_ns
+            
+            # 调试日志限频，避免刷屏
+            if not hasattr(self, "_freeze_log_counter"):
+                self._freeze_log_counter = 0
+            self._freeze_log_counter += 1
+            if self._freeze_log_counter % 30 == 0:
+                self.get_logger().info(
+                    f"[{obj_name}] Proximity frozen! (Distance to another object < {self.proximity_freeze_distance}m)"
+                )
+        else:
+            # 如果安全：正常走卡尔曼/平滑滤波更新
+            pos_smooth = update_object_cache(
+                object_name=obj_name,
+                current_position=pos_now,
+                now_ns=now_ns,
+                alpha=self.position_smoothing_alpha,
+                last_positions=self._last_positions,
+                last_update_ns=self._object_last_stamp,
+            )
+        # ==========================================
+
         stamp = depth_msg.header.stamp 
         #TODO:这里后续会用foundation_pose_node.py进行替换
         obj_pose = ObjectPose()
@@ -269,14 +303,16 @@ class ObjectPoseNode(Node):
 
     # --- Helpers ---
 
-    def _get_xyz_from_bbox(
-        self,
-        bbox,
-        depth_image: np.ndarray,
-        encoding: str,
+    def _get_xyz_from_bbox(self,
+                        bbox,
+                        depth_image: np.ndarray,
+                        encoding: str,
         ) -> tuple[float, float, float] | None:
-        """给定 bbox，使用底部区域最小深度返回相机坐标系下 (X,Y,Z)。"""
+        """给定 bbox，使用改进的 K-Means 前景分离和 3D 质心算法提取相机坐标系下 (X,Y,Z)。"""
         if depth_image is None:
+            return None
+
+        if None in (self._fx, self._fy, self._cx, self._cy) or self._fx == 0.0 or self._fy == 0.0:
             return None
 
         u = float(bbox.center.position.x)
@@ -284,42 +320,32 @@ class ObjectPoseNode(Node):
         w = float(bbox.size_x)
         h = float(bbox.size_y)
 
-        depth_m, u_proj, v_proj = get_depth_in_bbox(
+        # 调用新的 3D 质心计算算法
+        xyz_cam = get_robust_3d_centroid(
             depth_image=depth_image,
             encoding=encoding,
-            cx=u,
-            cy=v,
+            cx_box=u,
+            cy_box=v,
             box_width=w,
             box_height=h,
             depth_min=self.depth_min,
             depth_max=self.depth_max,
             roi_shrink=self.depth_roi_shrink,
-            depth_percentile=self.depth_percentile,
-        )
-        if depth_m <= 0.0:
-            return None
-
-        if None in (self._fx, self._fy, self._cx, self._cy) or self._fx == 0.0 or self._fy == 0.0:
-            return None
-
-        xyz = deproject_to_3d(
-            u=u_proj,
-            v=v_proj,
-            depth_m=depth_m,
             fx=float(self._fx),
             fy=float(self._fy),
-            cx=float(self._cx),
-            cy=float(self._cy),
+            cx_cam=float(self._cx),
+            cy_cam=float(self._cy)
         )
-        if xyz is None:
-            return None
-        X_cam, Y_cam, Z_cam = xyz
 
-        # 调试日志限频：每 50 帧打印一次
-        if hasattr(self, "_track_log_counter"):
-            self._track_log_counter += 1
-        else:
+        if xyz_cam is None:
+            return None
+
+        X_cam, Y_cam, Z_cam = xyz_cam
+
+        # 调试日志限频：每 30 帧打印一次
+        if not hasattr(self, "_track_log_counter"):
             self._track_log_counter = 0
+        self._track_log_counter += 1
 
         if self._track_log_counter % 30 == 0:
             self.get_logger().info(

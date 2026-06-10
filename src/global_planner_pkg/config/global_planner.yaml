@@ -13,13 +13,13 @@
     z_release_end_dist: 0.05       # XY 距目标小于此值完全释放 Z (m) [已弃用]
 
     # ── 抓取: 下探 → 夹紧 → 抬升 ──
-    grip_z_offset: 0.17           # 下探量 (m)，grip 时 Z = 物体Z + 此值
-    grip_z_clamp: 0.14             # grip 下探最低 Z 硬限位 (m)，防撞桌面
+    grip_z_offset: 0.14           # 下探量 (m)，grip 时 Z = 物体Z + 此值
+    grip_z_clamp: 0.20             # grip 下探最低 Z 硬限位 (m)，防撞桌面
     lift_z_margin: 0.15            # grip 完成后抬升量 (m)，加在 grip 目标 Z 上
 
     # ── 末端接近偏移 ──
-    approach_x_offset: -0.06       # 从物体前表面向中心补偿的 X 偏移 (m)
-    approach_y_offset: -0.02        # Y 偏移 (m)
+    approach_x_offset: -0.02       # 从物体前表面向中心补偿的 X 偏移 (m)
+    approach_y_offset: 0.02        # Y 偏移 (m)
 
     # ── 抓取触发 ──
     grasp_circle_radius: 0.10      # 约束圆半径 (m)，法兰 XY 距物体 < 此值 + 轴对齐 → 触发
