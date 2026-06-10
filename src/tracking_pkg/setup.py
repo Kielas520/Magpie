@@ -15,7 +15,7 @@ setup(
         (os.path.join('share', package_name, 'config'), glob('config/*.yaml')),
         (os.path.join('share', package_name, 'launch'), glob('launch/*.launch.py')),
     ],
-    install_requires=['setuptools', 'pyzmq'],
+    install_requires=['setuptools', 'pyzmq', 'torch', 'timm', 'easydict', 'tensorboardX'],
     zip_safe=True,
     maintainer='oscar',
     maintainer_email='happydrones123@gmail.com',

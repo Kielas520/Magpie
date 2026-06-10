@@ -8,6 +8,7 @@ from cv_bridge import CvBridge
 
 from magpie_interfaces.srv import StartTracking, StopTracking
 from magpie_interfaces.msg import TrackingResult
+from tracking_pkg.core.ostrack_tracker import OSTrackModel
 
 
 class TrackingNode(Node):
@@ -17,9 +18,26 @@ class TrackingNode(Node):
         self.declare_parameter('update_rate', 30.0)
         update_rate = self.get_parameter('update_rate').value
 
+        self.declare_parameter('ostrack_config', 'vitb_384_mae_ce_32x4_ep300')
+        self.declare_parameter('ostrack_checkpoint', '')
+        self.declare_parameter('ostrack_device', 'cuda')
+        self.ostrack_config = self.get_parameter('ostrack_config').value
+        self.ostrack_checkpoint = self.get_parameter('ostrack_checkpoint').value
+        self.ostrack_device = self.get_parameter('ostrack_device').value
+
+        self.ostrack_model = OSTrackModel(
+            config=self.ostrack_config,
+            checkpoint=self.ostrack_checkpoint,
+            device=self.ostrack_device,
+        )
+        self.get_logger().info(
+            f'OSTrack model loaded: config={self.ostrack_config}, '
+            f'device={self.ostrack_device}'
+        )
+
         self.bridge = CvBridge()
         self.latest_frame = None
-        # 支持多对象：session_id -> {'tracker': cv2.Tracker, 'object_name': str}
+        # 支持多对象：session_id -> {'tracker': _OSTrackSession, 'object_name': str}
         self._sessions = {}
 
         # Subscriber: camera image
@@ -46,7 +64,7 @@ class TrackingNode(Node):
         period = 1.0 / update_rate
         self.timer = self.create_timer(period, self._timer_callback)
 
-        self.get_logger().info(f'TrackingNode started (local CSRT), rate={update_rate}Hz')
+        self.get_logger().info(f'TrackingNode started (local OSTrack), rate={update_rate}Hz')
 
     def _image_callback(self, msg):
         self.latest_frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
@@ -81,10 +99,7 @@ class TrackingNode(Node):
             bbox_raw = bboxes_raw[4 * i : 4 * i + 4]
             bbox_pixel = tuple(int(v) for v in bbox_raw)
             try:
-                if hasattr(cv2, 'legacy') and hasattr(cv2.legacy, 'TrackerCSRT_create'):
-                    tracker = cv2.legacy.TrackerCSRT_create()
-                else:
-                    tracker = cv2.TrackerCSRT_create() # type: ignore
+                tracker = self.ostrack_model.create_session()
                 tracker.init(frame, bbox_pixel)
                 session_id = uuid.uuid4().hex[:8]
                 self._sessions[session_id] = {
