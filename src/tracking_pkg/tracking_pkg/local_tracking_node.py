@@ -18,7 +18,7 @@ class TrackingNode(Node):
         self.declare_parameter('update_rate', 30.0)
         update_rate = self.get_parameter('update_rate').value
 
-        self.declare_parameter('ostrack_config', 'vitb_384_mae_ce_32x4_ep300')
+        self.declare_parameter('ostrack_config', 'vitb_256_mae_ce_32x4_ep300')
         self.declare_parameter('ostrack_checkpoint', '')
         self.declare_parameter('ostrack_device', 'cuda')
         self.ostrack_config = self.get_parameter('ostrack_config').value

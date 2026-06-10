@@ -1,8 +1,8 @@
 /tracking_node:
   ros__parameters:
     update_rate: 30.0
-    ostrack_config: "vitb_384_mae_ce_32x4_ep300"
-    ostrack_checkpoint: "/home/tsingtech/OSTrack/output/checkpoints/train/ostrack/vitb_384_mae_ce_32x4_ep300/OSTrack_ep0300.pth.tar"
+    ostrack_config: "vitb_256_mae_ce_32x4_ep300"
+    ostrack_checkpoint: "/home/tsingtech/OSTrack/output/checkpoints/train/ostrack/pytorch_model.bin"
     ostrack_device: "cuda"
 
 /tracker_service_node:

@@ -133,12 +133,12 @@ class OSTrackAdapter:          # 单对象快捷接口（内部持有 Model + Se
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
-| `ostrack_config` | `vitb_384_mae_ce_32x4_ep300` | OSTrack 模型配置名 |
-| `ostrack_checkpoint` | `/home/tsingtech/OSTrack/output/.../OSTrack_ep0300.pth.tar` | 预训练权重路径 |
+| `ostrack_config` | `vitb_256_mae_ce_32x4_ep300` | OSTrack 模型配置名 (256 搜索区域) |
+| `ostrack_checkpoint` | `/home/tsingtech/OSTrack/output/.../pytorch_model.bin` | 预训练权重路径 |
 | `ostrack_device` | `cuda` | 推理设备 (cuda / cpu) |
 
-OSTrack 配置对应 OSTrack 仓库 `experiments/ostrack/` 下的配置文件名（不含 `.yaml`），决定模型结构和推理参数。
-当前使用 OSTrack-384（template=192, search=384），预训练权重通过 ModelScope 下载（`damo/cv_vitb_video-single-object-tracking_ostrack`）。
+使用 OSTrack-256（template=128, search=256），权重从 OSTrack-384 模型通过 position embedding 插值获得。
+GTX 1660 上单对象 ~15 FPS（65ms），双对象 ~15 FPS 总计。
 
 ## 前置条件
 

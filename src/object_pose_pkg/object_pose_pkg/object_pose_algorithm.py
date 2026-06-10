@@ -142,10 +142,12 @@ def get_robust_3d_centroid(
     if len(fg_depths) == 0:
         return None
 
-    # 6. 批量反投影至相机坐标系
-    X = (fg_u - cx_cam) * fg_depths / fx
-    Y = (fg_v - cy_cam) * fg_depths / fy
-    Z = fg_depths
+    # 6. 仅对提取出的稳定前景深度求中位数
+    median_z = float(np.median(fg_depths))
 
-    # 7. 空间中位数滤波，输出最终 3D 质心
-    return float(np.median(X)), float(np.median(Y)), float(np.median(Z))
+    # 7. 锚定 Ostrack 提供的精准 2D 中心进行反投影
+    # 彻底切断由于点云边缘闪烁导致的 X/Y 轴滑动抖动
+    x_center = (cx_box - cx_cam) * median_z / fx
+    y_center = (cy_box - cy_cam) * median_z / fy
+
+    return x_center, y_center, median_z
