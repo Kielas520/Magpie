@@ -24,6 +24,7 @@ import tf_transformations
 from geometry_msgs.msg import Quaternion
 
 from magpie_interfaces.msg import ArmCmd
+from magpie_interfaces.srv import StopTracking
 
 from .task_parser import parse_task_json, validate_act
 from .pose_manager import PoseManager
@@ -162,6 +163,9 @@ class GlobalPlannerNode(Node):
         self._state_pub = self.create_publisher(
             String, self.p('state_topic'), 10)
 
+        self._tracking_stop_client = self.create_client(
+            StopTracking, '/tracking/stop')
+
         self._task_sub = self.create_subscription(
             String, self.p('task_json_topic'), self._on_task, 10,
             callback_group=cb,
@@ -197,6 +201,8 @@ class GlobalPlannerNode(Node):
         with self._state_lock:
             old = self._state
             self._state = new
+        if new == State.GOHOME:
+            self._stop_tracking()
         if new == State.GRIPPING:
             self._grip_phase = 0
         self._publish_state(new.name)
@@ -204,6 +210,25 @@ class GlobalPlannerNode(Node):
 
     def _publish_state(self, s: str):
         self._state_pub.publish(String(data=s))
+
+    def _stop_tracking(self):
+        if not self._tracking_stop_client.service_is_ready():
+            self.get_logger().debug('Tracking stop service not available, skip')
+            return
+        req = StopTracking.Request()
+        req.session_id = ''
+        future = self._tracking_stop_client.call_async(req)
+        future.add_done_callback(self._on_tracking_stopped)
+
+    def _on_tracking_stopped(self, future):
+        try:
+            resp = future.result()
+            if resp.success:
+                self.get_logger().info(f'Tracking stopped: {resp.message}')
+            else:
+                self.get_logger().warning(f'Tracking stop failed: {resp.message}')
+        except Exception as e:
+            self.get_logger().warning(f'Tracking stop error: {e}')
 
     # ── GOHOME ──────────────────────────────────────────
 
