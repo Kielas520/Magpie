@@ -111,6 +111,7 @@ class URRTDEControllerNode(Node):
         self._servo_target = None
         self._servo_target_lock = threading.Lock()
         self._servo_running = False
+        self._last_cmd_pose = None
 
         self._servo_thread_stop = threading.Event()
         self._servo_thread_obj = threading.Thread(
@@ -190,6 +191,7 @@ class URRTDEControllerNode(Node):
             if tcp is not None and len(tcp) >= 6:
                 self._ruckig.set_initial(list(tcp[:6]))
                 self._debug_last_interp = None
+                self._last_cmd_pose = None
                 self.get_logger().info(
                     f"Ruckig initialized at "
                     f"pos=({tcp[0]:.3f},{tcp[1]:.3f},{tcp[2]:.3f})")
@@ -309,6 +311,7 @@ class URRTDEControllerNode(Node):
                 self._debug_last_target = list(target_vec)
         elif msg.mode == "stop":
             self._servo_running = False
+            self._last_cmd_pose = None
             with self._ruckig_lock:
                 self._ruckig._init = False
             with self._ctrl_lock:
@@ -353,20 +356,25 @@ class URRTDEControllerNode(Node):
                 continue
 
             try:
-                # ── 拦截 180 度轴角突跳保护 ──
-                tcp_now = recv.getActualTCPPose()  # 修改点：改为从 recv 获取当前位姿
-                if tcp_now is not None and interp_pose is not None:
-                    rx, ry, rz = interp_pose[3], interp_pose[4], interp_pose[5]
-                    crx, cry, crz = tcp_now[3], tcp_now[4], tcp_now[5]
-                    # 如果目标指令和当前真实手臂的旋转向量方向完全相反
-                    if (rx * crx + ry * cry + rz * crz) < 0:
-                        len_v = math.sqrt(rx*rx + ry*ry + rz*rz)
-                        len_c = math.sqrt(crx*crx + cry*cry + crz*crz) # 修改点：修正了 cry*cry 的拼写
-                        # 且两者都在 180 度 (约 3.14) 边缘，强制翻转指令符号
-                        if len_v > 3.0 and len_c > 3.0:
-                            interp_pose[3] = -rx
-                            interp_pose[4] = -ry
-                            interp_pose[5] = -rz
+                # ── 180度轴角连续性保护（使用历史指令，杜绝传感器/反馈带来的跳变和 chattering） ──
+                if interp_pose is not None:
+                    if self._last_cmd_pose is None:
+                        self._last_cmd_pose = list(interp_pose)
+                    else:
+                        rx, ry, rz = interp_pose[3], interp_pose[4], interp_pose[5]
+                        prx, pry, prz = self._last_cmd_pose[3], self._last_cmd_pose[4], self._last_cmd_pose[5]
+                        
+                        # 如果本次规划的目标和上一次实际下发的指令方向相反
+                        if (rx * prx + ry * pry + rz * prz) < 0:
+                            len_v = math.sqrt(rx*rx + ry*ry + rz*rz)
+                            len_p = math.sqrt(prx*prx + pry*pry + prz*prz)
+                            # 且两者均在 180 度边缘 (约 3.14)
+                            if len_v > 3.0 and len_p > 3.0:
+                                interp_pose[3] = -rx
+                                interp_pose[4] = -ry
+                                interp_pose[5] = -rz
+                        
+                        self._last_cmd_pose = list(interp_pose)
                 # ───────────────────────────
 
                 t_start = ctrl.initPeriod()

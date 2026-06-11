@@ -50,6 +50,7 @@ class GlobalPlannerNode(Node):
         self._state_lock = threading.RLock()
         self._acts_lock = threading.RLock()
         self._acts: list[list] = []
+        self._pending_acts: list[list] | None = None
         self._act_index = 0
         self._current_target_name: str = ''
 
@@ -67,6 +68,7 @@ class GlobalPlannerNode(Node):
         self._last_pose_time = 0.0
         self._last_obj_pt: Point | None = None
         self._stable_since = 0.0
+        self._out_of_workspace_since = 0.0
 
         self._gohome_pub_count = 0
 
@@ -245,13 +247,28 @@ class GlobalPlannerNode(Node):
             self._send_gripper(False)
             self._gohome_pub_count = 3
 
-        if self._gripper_is_open:
-            self.get_logger().info('GOHOME done')
+        if not self._gripper_is_open:
+            return
+
+        self.get_logger().info('GOHOME done')
         self._gohome_pub_count = 0
 
         self._track_count = 0
         self._track_last_log = 0.0
-        self._set_state(State.IDLE)
+
+        # Check if there is a preemptive pending task from VLM
+        with self._acts_lock:
+            pending = self._pending_acts
+            self._pending_acts = None
+
+        if pending is not None:
+            self.get_logger().info(f'Transitioning from GOHOME to execute preempted task: {pending}')
+            with self._acts_lock:
+                self._acts = pending
+                self._act_index = 0
+            self._execute_current_act()
+        else:
+            self._set_state(State.IDLE)
 
     def _publish_gohome(self):
         msg = ArmCmd()
@@ -316,6 +333,27 @@ class GlobalPlannerNode(Node):
             self._stable_since = time.monotonic()
 
         target = self._build_track_pose(obj_pose)
+
+        # Check if the target is out of the workspace (cyan bounding box)
+        if not self._constraint.check_workspace(target):
+            if self._out_of_workspace_since == 0.0:
+                self._out_of_workspace_since = time.monotonic()
+            else:
+                elapsed_out = time.monotonic() - self._out_of_workspace_since
+                if elapsed_out > 3.0:
+                    self.get_logger().warning(
+                        f'Target {self._current_target_name} is OUTSIDE the workspace limit. '
+                        f'Tracking for {elapsed_out:.1f}s (>3.0s). Aborting task and returning home to wait for new VLM commands.'
+                    )
+                    with self._acts_lock:
+                        self._acts = []
+                        self._act_index = 0
+                        self._pending_acts = None
+                    self._set_state(State.GOHOME)
+                    return
+        else:
+            self._out_of_workspace_since = 0.0
+
         self._publish_arm_cmd('track', target)
 
         self._track_count += 1
@@ -579,11 +617,19 @@ class GlobalPlannerNode(Node):
             # 持续下发同一静态目标，Ruckig 内部会自动平滑靠拢
             self._publish_arm_cmd_goto(self._grip_target)
             
-            # 判定下探结束：实际高度到位 + 姿态稳定
+            # 判定下探结束：实际高度到位 + 姿态稳定，或者已经到达/低于最低安全限位阈值
             dz = ee.pose.position.z - self._final_grip_z
             stable = self._check_ee_stable(ee, timeout=0.5)
             
-            if abs(dz) <= 0.03 and stable:
+            reached_target = (abs(dz) <= 0.03 and stable)
+            hit_safety_clamp = (ee.pose.position.z <= self.p('grip_z_clamp') + 0.005)
+            
+            if reached_target or hit_safety_clamp:
+                if hit_safety_clamp:
+                    self.get_logger().warning(
+                        f'Grip descend hit safety clamp! Current Z: {ee.pose.position.z:.3f}m <= clamp: {self.p("grip_z_clamp"):.3f}m. '
+                        f'Entering gripper closure phase immediately to prevent table collision.'
+                    )
                 self._gripper_cmd_pending = ''
                 self._send_gripper(True)
                 self.get_logger().info('Grip: target reached & stable, closing gripper')
@@ -702,6 +748,7 @@ class GlobalPlannerNode(Node):
             self._stable_since = 0.0
             self._track_count = 0
             self._track_last_log = 0.0
+            self._out_of_workspace_since = 0.0
             self._set_state(State.MOVING)
         elif action_type == 'grip':
             self._set_state(State.GRIPPING)
@@ -722,11 +769,17 @@ class GlobalPlannerNode(Node):
             self.get_logger().warning('Empty acts, ignored')
             return
 
-        self.get_logger().info(f'Received task (preempt): acts={acts}')
+        self.get_logger().info(f'Received new task from VLM (preempt): acts={acts}')
+        
+        # 1. Store the new task acts in _pending_acts
         with self._acts_lock:
-            self._acts = acts
-            self._act_index = 0
-        self._execute_current_act()
+            self._pending_acts = acts
+        
+        # 2. Reset the gohome publish count so we re-publish the gohome target
+        self._gohome_pub_count = 0
+        
+        # 3. Immediately transition to GOHOME state to stop current movement and go home
+        self._set_state(State.GOHOME)
 
     def _on_gripper_status(self, msg: String):
         m = re.search(r'位置=(\d+)', msg.data)
