@@ -13,6 +13,7 @@ from rclpy.qos import QoSProfile, HistoryPolicy, ReliabilityPolicy
 from rcl_interfaces.msg import SetParametersResult
 from rclpy.parameter import Parameter
 from visualization_msgs.msg import Marker, MarkerArray
+from magpie_interfaces.srv import StopTracking
 from magpie_interfaces.msg import ObjectPoseArray, ObjectPose
 from kalman_predictor.kalman6D import Kalman6D
 
@@ -90,6 +91,9 @@ class KalmanPredictorNode(Node):
         )
         self._timer = self.create_timer(1.0 / self._publish_rate, self._timer_cb)
 
+        # ── 5. 新增服务：停止滤波 / 清空历史 ──────────────────────────────────
+        self._stop_srv = self.create_service(StopTracking, "/kalman/stop", self._stop_callback)
+
         self.get_logger().info(
             f"Kalman Predictor Node initialized with 6D setup.\n"
             f"Mode: {self._predict_mode} | Manual Time: {self._manual_time}s | Rate: {self._publish_rate}Hz"
@@ -99,6 +103,19 @@ class KalmanPredictorNode(Node):
         self._marker_pub = self.create_publisher(
             MarkerArray, "/object_pose/predicted_markers", qos,
         )
+
+    def _stop_callback(self, request, response):
+        """服务回调：清空所有卡尔曼滤波器实例和历史状态"""
+        count = len(self._trackers)
+        self._trackers.clear()
+        self._last_obs_time.clear()
+        self._last_predict_time.clear()
+        self._observed.clear()
+        
+        response.success = True
+        response.message = f"Cleared {count} kalman trackers."
+        self.get_logger().info(f"Kalman stop requested. {response.message}")
+        return response
 
     def _param_callback(self, params: list[Parameter]):
         """处理外部动态参数变更，实时广播至所有存活的卡尔曼状态机中"""

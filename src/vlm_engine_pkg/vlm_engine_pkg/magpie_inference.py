@@ -49,6 +49,8 @@ class VlmRobotNode(Node):
             StartTracking, '/tracking/start', callback_group=self.srv_callback_group)
         self.tracking_stop_client = self.create_client(
             StopTracking, '/tracking/stop', callback_group=self.srv_callback_group)
+        self.kalman_stop_client = self.create_client(
+            StopTracking, '/kalman/stop', callback_group=self.srv_callback_group)
 
         self.current_frame = None
         self.current_frame_msg = None  # 保存原始 ROS Image 消息，用于传递给 tracking
@@ -209,6 +211,16 @@ class VlmRobotNode(Node):
             except Exception as e:
                 self.get_logger().warning(f"停止跟踪时出错 [{sid}]: {e}")
                 all_ok = False
+                
+            try:
+                response_k = self.kalman_stop_client.call(request)
+                if response_k.success:
+                    self.get_logger().info(f"已停止卡尔曼滤波: session_id={sid}")
+                else:
+                    self.get_logger().warning(f"停止卡尔曼滤波失败 [{sid}]: {response_k.message}")
+            except Exception as e:
+                self.get_logger().warning(f"停止卡尔曼滤波时出错 [{sid}]: {e}")
+                
             if sid in self.current_tracking_session_ids:
                 self.current_tracking_session_ids.remove(sid)
         return all_ok

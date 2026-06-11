@@ -167,6 +167,8 @@ class GlobalPlannerNode(Node):
 
         self._tracking_stop_client = self.create_client(
             StopTracking, '/tracking/stop')
+        self._kalman_stop_client = self.create_client(
+            StopTracking, '/kalman/stop')
 
         self._task_sub = self.create_subscription(
             String, self.p('task_json_topic'), self._on_task, 10,
@@ -216,11 +218,19 @@ class GlobalPlannerNode(Node):
     def _stop_tracking(self):
         if not self._tracking_stop_client.service_is_ready():
             self.get_logger().debug('Tracking stop service not available, skip')
-            return
-        req = StopTracking.Request()
-        req.session_id = ''
-        future = self._tracking_stop_client.call_async(req)
-        future.add_done_callback(self._on_tracking_stopped)
+        else:
+            req = StopTracking.Request()
+            req.session_id = ''
+            future = self._tracking_stop_client.call_async(req)
+            future.add_done_callback(self._on_tracking_stopped)
+            
+        if not self._kalman_stop_client.service_is_ready():
+            self.get_logger().debug('Kalman stop service not available, skip')
+        else:
+            req_k = StopTracking.Request()
+            req_k.session_id = ''
+            future_k = self._kalman_stop_client.call_async(req_k)
+            future_k.add_done_callback(self._on_kalman_stopped)
 
     def _on_tracking_stopped(self, future):
         try:
@@ -231,6 +241,16 @@ class GlobalPlannerNode(Node):
                 self.get_logger().warning(f'Tracking stop failed: {resp.message}')
         except Exception as e:
             self.get_logger().warning(f'Tracking stop error: {e}')
+
+    def _on_kalman_stopped(self, future):
+        try:
+            resp = future.result()
+            if resp.success:
+                self.get_logger().info(f'Kalman stopped: {resp.message}')
+            else:
+                self.get_logger().warning(f'Kalman stop failed: {resp.message}')
+        except Exception as e:
+            self.get_logger().warning(f'Kalman stop error: {e}')
 
     # ── GOHOME ──────────────────────────────────────────
 
