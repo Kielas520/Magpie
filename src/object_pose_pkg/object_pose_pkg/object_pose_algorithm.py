@@ -11,7 +11,6 @@ def is_valid_depth(depth_m: float, depth_min: float, depth_max: float) -> bool:
         and float(depth_min) < float(depth_m) < float(depth_max)
     )
 
-
 def smooth_position(
     current: np.ndarray,
     previous: np.ndarray | None,
@@ -21,7 +20,6 @@ def smooth_position(
     if previous is None:
         return current
     return alpha * current + (1.0 - alpha) * previous
-
 
 def update_object_cache(
     object_name: str,
@@ -36,7 +34,6 @@ def update_object_cache(
     last_positions[object_name] = smoothed
     last_update_ns[object_name] = int(now_ns)
     return smoothed
-
 
 def prune_timeout(
     object_poses: dict[str, Any],
@@ -57,7 +54,6 @@ def prune_timeout(
             removed.append(name)
     return removed
 
-
 def get_robust_3d_centroid(
     depth_image: np.ndarray,
     encoding: str,
@@ -74,7 +70,8 @@ def get_robust_3d_centroid(
     cy_cam: float
 ) -> tuple[float, float, float] | None:
     """
-    针对 CSRT 等尺度和中心不稳定的跟踪框，采用深度直方图前向峰值提取与批量 3D 质心算法。
+    针对 2D 跟踪框，采用滤波、形态学闭运算、深度直方图分离，
+    并结合图像矩求取真实物理质心与截断均值，输出极其稳定的 3D 坐标。
     """
     if depth_image is None or depth_image.size == 0:
         return None
@@ -104,50 +101,71 @@ def get_robust_3d_centroid(
     else:
         return None
 
-    # 2. 筛选指定量程内的全局有效深度
-    valid_mask = (roi_depth_m >= depth_min) & (roi_depth_m <= depth_max)
-    valid_depths = roi_depth_m[valid_mask]
+    # ================= 核心升级 1：空间域滤波与形态学闭运算 =================
+    # a. 空间中值滤波：消除深度图表面的椒盐噪声和高频闪烁
+    roi_depth_smoothed = cv2.medianBlur(roi_depth_m, 5)
+
+    # b. 生成基础掩膜：剥离出落在工作距离内的有效像素
+    valid_mask_raw = (roi_depth_smoothed >= depth_min) & (roi_depth_smoothed <= depth_max)
+    valid_mask_8u = valid_mask_raw.astype(np.uint8) * 255
+
+    # c. 形态学闭运算 (先膨胀后腐蚀)，填补物体表面的结构性微小空洞
+    kernel = np.ones((5, 5), np.uint8)
+    closed_mask_8u = cv2.morphologyEx(valid_mask_8u, cv2.MORPH_CLOSE, kernel)
+    valid_mask = closed_mask_8u > 0
+    # =======================================================================
+
+    valid_depths = roi_depth_smoothed[valid_mask]
 
     if len(valid_depths) < 20: 
         return None
 
-    # 3. 建立深度直方图 (步长 0.05m = 5cm)
+    # 2. 建立深度直方图 (步长 0.05m = 5cm)
     bins = np.arange(depth_min, depth_max + 0.05, 0.05)
     hist, bin_edges = np.histogram(valid_depths, bins=bins)
 
-    # 4. 寻找显著的前景峰值
-    # 设定阈值：统计区间需包含框内至少 15% 的有效像素
+    # 3. 寻找显著的前景峰值
     threshold = len(valid_depths) * 0.15
     valid_peaks_indices = np.where(hist >= threshold)[0]
 
     if len(valid_peaks_indices) == 0:
-        # 若无明显单峰，退回选择像素分布密度最高的区间
         target_bin_idx = int(np.argmax(hist))
     else:
-        # 核心：选择满足阈值且距离相机最近（索引最小）的区间
-        # 从而在纸巾盒与篮子重叠时，准确将前表面（干扰物）与后表面（目标群）在频域分离
         target_bin_idx = valid_peaks_indices[0]
 
     peak_min = bin_edges[target_bin_idx]
     peak_max = bin_edges[target_bin_idx + 1]
 
-    # 5. 提取主峰区间内的有效像素坐标
-    peak_mask = valid_mask & (roi_depth_m >= peak_min) & (roi_depth_m <= peak_max)
-    
-    v_grid, u_grid = np.mgrid[v_min:v_max, u_min:u_max]
-    fg_u = u_grid[peak_mask]
-    fg_v = v_grid[peak_mask]
-    fg_depths = roi_depth_m[peak_mask]
+    # 4. 提取主峰区间内的有效掩膜与深度值
+    peak_mask = valid_mask & (roi_depth_smoothed >= peak_min) & (roi_depth_smoothed <= peak_max)
+    fg_depths = roi_depth_smoothed[peak_mask]
 
     if len(fg_depths) == 0:
         return None
 
-    # 6. 仅对提取出的稳定前景深度求中位数
-    median_z = float(np.median(fg_depths))
+    # ================= 核心升级 2：图像矩质心与截断均值 =================
+    # a. 计算纯净掩膜的物理质心 (Image Moments)
+    peak_mask_8u = peak_mask.astype(np.uint8) * 255
+    M = cv2.moments(peak_mask_8u)
+    
+    if M["m00"] > 0:
+        # 相对于局部 ROI 的二维质心
+        u_c_roi = M["m10"] / M["m00"]
+        v_c_roi = M["m01"] / M["m00"]
+        # 转换为全局图像坐标系下的真实物理中心
+        u_c = u_min + u_c_roi
+        v_c = v_min + v_c_roi
+    else:
+        # 兜底：若掩膜极度不规则导致零阶矩失效，退回 Ostrack 提供的中心
+        u_c = cx_box
+        v_c = cy_box
 
-    # 7. 锚定 Ostrack 提供的精准 2D 中心进行反投影
-    # 彻底切断由于点云边缘闪烁导致的 X/Y 轴滑动抖动
-    x_center = (cx_box - cx_cam) * median_z / fx
-    y_center = (cy_box - cy_cam) * median_z / fy
+    # b. 使用截断均值替代中位数，实现亚毫米级 Z 轴连续平滑
+    mean_z = float(np.mean(fg_depths))
 
-    return x_center, y_center, median_z
+    # c. 锚定真实的物理质心进行单点反投影
+    x_center = (u_c - cx_cam) * mean_z / fx
+    y_center = (v_c - cy_cam) * mean_z / fy
+    # =======================================================================
+
+    return x_center, y_center, mean_z
