@@ -463,12 +463,24 @@ class GlobalPlannerNode(Node):
         return target
 
     def _publish_arm_cmd(self, mode: str, pose: PoseStamped):
-        # 只要不是停止指令，发给底层的目标点必须经过安全空间过滤
         if mode != 'stop':
-            pose = self._constraint.clamp_to_workspace(pose)
+            # 传入当前的真实末端位姿，算出射线交点
+            with self._ee_lock:
+                current_ee = self._ee_pose
+            pose = self._constraint.clamp_to_workspace(pose, current_ee)
             
         msg = ArmCmd()
         msg.mode = mode
+        msg.target_pose = pose
+        self._arm_cmd_pub.publish(msg)
+
+    def _publish_arm_cmd_goto(self, pose: PoseStamped):
+        with self._ee_lock:
+            current_ee = self._ee_pose
+        pose = self._constraint.clamp_to_workspace(pose, current_ee)
+        
+        msg = ArmCmd()
+        msg.mode = 'goto'
         msg.target_pose = pose
         self._arm_cmd_pub.publish(msg)
 
@@ -594,15 +606,6 @@ class GlobalPlannerNode(Node):
                 self._grip_target = None
                 self._advance_act()
             return
-
-    def _publish_arm_cmd_goto(self, pose: PoseStamped):
-        # 抓取和抬升的绝对坐标移动，同样强制进行空间过滤
-        pose = self._constraint.clamp_to_workspace(pose)
-        
-        msg = ArmCmd()
-        msg.mode = 'goto'
-        msg.target_pose = pose
-        self._arm_cmd_pub.publish(msg)
 
     def _step_releasing(self):
         if self._grip_phase == 0:

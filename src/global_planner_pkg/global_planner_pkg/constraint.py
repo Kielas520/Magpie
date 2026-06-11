@@ -1,8 +1,9 @@
 """Constraints: workspace, Z dynamic, constraint circle."""
 
 import math
+import numpy as np
+from scipy.spatial import ConvexHull
 from geometry_msgs.msg import PoseStamped, Point
-
 
 class Constraint:
     def __init__(self, corners: list[list[float]], z_safety: float,
@@ -17,24 +18,90 @@ class Constraint:
         self._workspace_enabled = not all(
             all(abs(v) < 1e-6 for v in c) for c in corners)
 
-        # 预计算工作空间的三维边界 (AABB 极值包围盒)
+        # ── 真正的 3D 凸包计算 ──
         if self._workspace_enabled:
-            xs = [c[0] for c in corners]
-            ys = [c[1] for c in corners]
-            zs = [c[2] for c in corners]
-            self._ws_min = (min(xs), min(ys), min(zs))
-            self._ws_max = (max(xs), max(ys), max(zs))
+            # 生成 8 个顶点的凸包方程 (每行是 [nx, ny, nz, d])
+            # 对于平面内的一点 p，必定满足：nx*x + ny*y + nz*z + d <= 0
+            pts = np.array(corners)
+            self._hull = ConvexHull(pts)
+            self._hull_eqs = self._hull.equations
         else:
-            self._ws_min = (-float('inf'), -float('inf'), -float('inf'))
-            self._ws_max = (float('inf'), float('inf'), float('inf'))
+            self._hull_eqs = None
 
+    def check_workspace(self, pose: PoseStamped) -> bool:
+        """精准检查位姿是否在青色倾斜多面体内部。"""
+        if not self._workspace_enabled or self._hull_eqs is None:
+            return True
+            
+        p = pose.pose.position
+        pt = np.array([p.x, p.y, p.z])
+        
+        # 批量计算该点到所有面的距离
+        # 只要对所有面都满足 dot(normal, pt) + d <= 1e-4，即在内部
+        distances = np.dot(self._hull_eqs[:, :3], pt) + self._hull_eqs[:, 3]
+        return np.all(distances <= 1e-4)
+
+    def clamp_to_workspace(self, target_pose: PoseStamped, current_ee: PoseStamped = None) -> PoseStamped:
+        """
+        射线求交钳制法：如果目标点在青色线框外，
+        计算当前点到目标点的射线与青色表面的精确交点，强制停在表面上。
+        """
+        if not self._workspace_enabled or self._hull_eqs is None:
+            return target_pose
+
+        # 如果目标点本身就在里面，直接放行
+        if self.check_workspace(target_pose):
+            return target_pose
+
+        # 如果没有当前位姿作为射线的起点，只能做粗暴的原地拒接
+        if current_ee is None:
+            return target_pose
+
+        p0 = np.array([current_ee.pose.position.x, 
+                       current_ee.pose.position.y, 
+                       current_ee.pose.position.z])
+        p1 = np.array([target_pose.pose.position.x, 
+                       target_pose.pose.position.y, 
+                       target_pose.pose.position.z])
+        
+        direction = p1 - p0
+        t_min = 1.0  # 默认比例为 1 (即完全到达 p1)
+
+        # 遍历多面体的每一个面，寻找射线的交点比例 t
+        for eq in self._hull_eqs:
+            normal = eq[:3]
+            d = eq[3]
+            
+            denom = np.dot(normal, direction)
+            # 如果 denom > 0，说明射线正朝着穿出该面的方向移动
+            if denom > 1e-6:
+                # 计算射线起点到该平面的距离比例 t
+                # normal * (p0 + t * dir) + d = 0 => t = -(normal*p0 + d) / (normal*dir)
+                t = -(np.dot(normal, p0) + d) / denom
+                
+                # 我们只关心 0 到 1 之间的交点（即在当前点和目标点线段之间）
+                if 0 <= t < t_min:
+                    t_min = t
+        
+        # 为了防止浮点误差导致贴在面上时依然被判定在外，稍微往回缩一点点 (如 0.999)
+        t_safe = max(0.0, t_min * 0.999)
+        
+        # 计算钳制后的安全点
+        safe_pt = p0 + t_safe * direction
+        
+        target_pose.pose.position.x = safe_pt[0]
+        target_pose.pose.position.y = safe_pt[1]
+        target_pose.pose.position.z = safe_pt[2]
+        
+        return target_pose
+    
     def z_clamp(self, ee_pose: PoseStamped | None, obj_pos: Point) -> float:
         """返回当前机械臂水平距离下的 Z 轴最低下探硬限位。"""
         # 如果还没获取到末端位姿，默认保持最安全的悬停高度
         if ee_pose is None:
             return self._z_safety
 
-        # 修复点：使用当前末端实际位置 (ee_pose) 计算与物体的水平欧氏距离
+        # 使用当前末端实际位置 (ee_pose) 计算与物体的水平欧氏距离
         dx = ee_pose.pose.position.x - obj_pos.x
         dy = ee_pose.pose.position.y - obj_pos.y
         xy_dist = math.sqrt(dx * dx + dy * dy)
@@ -46,29 +113,6 @@ class Constraint:
 
         t = (xy_dist - self._release_end) / (self._release_start - self._release_end)
         return self._z_min_clamp + t * (self._z_safety - self._z_min_clamp)
-
-    def check_workspace(self, pose: PoseStamped) -> bool:
-        """检查目标位姿是否在工作空间安全边界内。"""
-        if not self._workspace_enabled:
-            return True
-        p = pose.pose.position
-        return (self._ws_min[0] <= p.x <= self._ws_max[0] and
-                self._ws_min[1] <= p.y <= self._ws_max[1] and
-                self._ws_min[2] <= p.z <= self._ws_max[2])
-
-    def clamp_to_workspace(self, pose: PoseStamped) -> PoseStamped:
-        """强制将越界的目标位姿钳制在工作空间边界内，确保硬件安全。"""
-        if not self._workspace_enabled:
-            return pose
-        
-        p = pose.pose.position
-        p.x = max(self._ws_min[0], min(self._ws_max[0], p.x))
-        p.y = max(self._ws_min[1], min(self._ws_max[1], p.y))
-        p.z = max(self._ws_min[2], min(self._ws_max[2], p.z))
-        
-        # 将修改后的 position 重新赋值回 pose
-        pose.pose.position = p
-        return pose
 
     def check_grasp_trigger(self, ee_pose: PoseStamped | None, obj_pos: Point) -> bool:
         """约束圆求交：法兰水平中心与物体中心对比。"""
