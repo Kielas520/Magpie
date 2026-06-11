@@ -219,6 +219,9 @@ class GlobalPlannerNode(Node):
         self._state_pub.publish(String(data=s))
 
     def _stop_tracking(self):
+        # 清空本地位姿缓存，防止话题残留和历史位姿误触发新任务
+        self._pose_manager.clear()
+
         if not self._tracking_stop_client.service_is_ready():
             self.get_logger().debug('Tracking stop service not available, skip')
         else:
@@ -376,6 +379,14 @@ class GlobalPlannerNode(Node):
         if self._stable_since == 0.0:
             self._stable_since = time.monotonic()
 
+        # 检查机械臂水平中心是否对准并进入了 track_circle_radius，且姿态对齐
+        in_circle = self._constraint.check_track_trigger(self._ee_pose, obj_pt)
+        aligned = self._check_axis_aligned()
+
+        # 如果机械臂还未进入判定圈或姿态不合规，则不断重置稳定计时，必须两者皆符合且保持稳定才累加时间
+        if not (in_circle and aligned):
+            self._stable_since = time.monotonic()
+
         target = self._build_track_pose(obj_pose)
 
         # Check if the target is out of the workspace (cyan bounding box)
@@ -426,8 +437,6 @@ class GlobalPlannerNode(Node):
             self._track_last_log = now
 
         if stable_dur > self.p('move_to_stable_timeout'):
-            in_circle = self._constraint.check_track_trigger(self._ee_pose, obj_pt)
-            aligned = self._check_axis_aligned()
             if debug:
                 self.get_logger().info(
                     f'[track] stable check: circle={in_circle} aligned={aligned}')
@@ -840,6 +849,9 @@ class GlobalPlannerNode(Node):
 
         self.get_logger().info(f'Received new task from VLM (preempt): acts={acts}')
         
+        # 清空本地位姿缓存，防止前一任务的历史位姿对新任务产生干扰
+        self._pose_manager.clear()
+
         # 1. Store the new task acts in _pending_acts
         with self._acts_lock:
             self._pending_acts = acts

@@ -71,3 +71,8 @@ class PoseManager:
                 return pose
             time.sleep(poll_sec)
         return None
+
+    def clear(self):
+        with self._lock:
+            self._cache.clear()
+            self._last_primary_time = 0.0
