@@ -238,6 +238,20 @@ class VlmRobotNode(Node):
                 y2 = int(y2_raw * h / 1000.0)
             else:
                 x1, y1, x2, y2 = [int(v) for v in bbox_vlm]
+                
+            # 确保对小物体(或者 VLM 输出的单点坐标)有最小 bounding box 限制，否则 OSTrack 提取不到模板特征会瞬间跟丢
+            bw = x2 - x1
+            bh = y2 - y1
+            min_size = 48
+            if bw < min_size:
+                cx = x1 + bw // 2
+                x1 = max(0, cx - min_size // 2)
+                x2 = min(w, cx + min_size // 2)
+            if bh < min_size:
+                cy = y1 + bh // 2
+                y1 = max(0, cy - min_size // 2)
+                y2 = min(h, cy + min_size // 2)
+                
             object_names.append(obj_name)
             bboxes_flat.extend([float(x1), float(y1), float(x2 - x1), float(y2 - y1)])
             self.get_logger().info(f"[{obj_name}] 跟踪 bbox [x,y,w,h]: [{x1},{y1},{x2-x1},{y2-y1}]")

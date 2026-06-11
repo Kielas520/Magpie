@@ -199,11 +199,11 @@ class GlobalPlannerNode(Node):
         except Exception:
             self.get_logger().error(traceback.format_exc())
 
-    def _set_state(self, new: State):
+    def _set_state(self, new: State, stop_tracking=True):
         with self._state_lock:
             old = self._state
             self._state = new
-        if new == State.GOHOME:
+        if new == State.GOHOME and stop_tracking:
             self._stop_tracking()
         if new == State.GRIPPING:
             self._grip_phase = 0
@@ -779,7 +779,8 @@ class GlobalPlannerNode(Node):
         self._gohome_pub_count = 0
         
         # 3. Immediately transition to GOHOME state to stop current movement and go home
-        self._set_state(State.GOHOME)
+        # Do not stop tracking here because VLM node has just started tracking the new objects!
+        self._set_state(State.GOHOME, stop_tracking=False)
 
     def _on_gripper_status(self, msg: String):
         m = re.search(r'位置=(\d+)', msg.data)
