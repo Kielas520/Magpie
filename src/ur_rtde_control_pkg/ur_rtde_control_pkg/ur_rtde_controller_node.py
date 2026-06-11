@@ -333,7 +333,9 @@ class URRTDEControllerNode(Node):
 
             with self._ctrl_lock:
                 ctrl = self._ctrl
-            if ctrl is None:
+                recv = self._recv  # 新增：获取 receive 接口
+                
+            if ctrl is None or recv is None: # 加上 recv 的判空
                 time.sleep(0.1)
                 continue
 
@@ -351,6 +353,22 @@ class URRTDEControllerNode(Node):
                 continue
 
             try:
+                # ── 拦截 180 度轴角突跳保护 ──
+                tcp_now = recv.getActualTCPPose()  # 修改点：改为从 recv 获取当前位姿
+                if tcp_now is not None and interp_pose is not None:
+                    rx, ry, rz = interp_pose[3], interp_pose[4], interp_pose[5]
+                    crx, cry, crz = tcp_now[3], tcp_now[4], tcp_now[5]
+                    # 如果目标指令和当前真实手臂的旋转向量方向完全相反
+                    if (rx * crx + ry * cry + rz * crz) < 0:
+                        len_v = math.sqrt(rx*rx + ry*ry + rz*rz)
+                        len_c = math.sqrt(crx*crx + cry*cry + crz*crz) # 修改点：修正了 cry*cry 的拼写
+                        # 且两者都在 180 度 (约 3.14) 边缘，强制翻转指令符号
+                        if len_v > 3.0 and len_c > 3.0:
+                            interp_pose[3] = -rx
+                            interp_pose[4] = -ry
+                            interp_pose[5] = -rz
+                # ───────────────────────────
+
                 t_start = ctrl.initPeriod()
                 ok = ctrl.servoL(interp_pose, self._servo_speed, self._accel, self._servo_time,
                                  self._servol_lookahead, self._servol_gain)

@@ -5,7 +5,7 @@
     servo_speed: 0.0
     servo_time: 0.008
     servo_control_rate: 125.0
-    servol_lookahead_time: 0.10
+    servol_lookahead_time: 0.15
     servol_gain: 300.0
     acceleration: 1.2
     timeout_sec: 30.0
@@ -13,6 +13,6 @@
     reconnect_attempts: 5
     reconnect_delay_sec: 3.0
     home_joint_positions: [0.8012, -2.4541, 2.0399, -1.1393, -1.5782, 0.0230]
-
+    ruckig_max_jerk: [500.0, 500.0, 500.0, 500.0, 500.0, 500.0]
     # ── 调试 ──
     debug_replan: true

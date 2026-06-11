@@ -573,24 +573,17 @@ class GlobalPlannerNode(Node):
             if ee is None or self._grip_target is None:
                 return
                 
-            # 计算插值进度 t (0.0 -> 1.0)
-            elapsed = time.monotonic() - self._grip_descend_start_time
-            t = min(elapsed / self._grip_descend_duration, 1.0)
+            # 【修改点】：删除 S 曲线计算，直接将目标设为最低点，交由 Ruckig 生成平滑轨迹
+            self._grip_target.pose.position.z = self._final_grip_z
             
-            # 余弦平滑 (S 曲线，起步和停止时的加速度为 0，防止机械臂冲击)
-            smooth_t = (1.0 - math.cos(t * math.pi)) / 2.0
-            
-            current_target_z = self._grip_start_z + smooth_t * (self._final_grip_z - self._grip_start_z)
-            self._grip_target.pose.position.z = current_target_z
-            
-            # 持续发布平滑下探点 (高频发送，驱动器跟随)
+            # 持续下发同一静态目标，Ruckig 内部会自动平滑靠拢
             self._publish_arm_cmd_goto(self._grip_target)
             
-            # 判定下探结束：时间走完 + 实际高度到位 + 姿态稳定
+            # 判定下探结束：实际高度到位 + 姿态稳定
             dz = ee.pose.position.z - self._final_grip_z
             stable = self._check_ee_stable(ee, timeout=0.5)
             
-            if t >= 1.0 and abs(dz) <= 0.03 and stable:
+            if abs(dz) <= 0.03 and stable:
                 self._gripper_cmd_pending = ''
                 self._send_gripper(True)
                 self.get_logger().info('Grip: target reached & stable, closing gripper')

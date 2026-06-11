@@ -138,11 +138,13 @@ class RuckigInterpolator:
         result = self._ruckig_mod.Result
         if res == result.Error:
             return None
-        if res == result.Finished:
-            return None
+        
+        # Whether Working or Finished, we update current state to the output of Ruckig
+        # so that we maintain the exact continuous position.
         new_pos = list(self._out.new_position)
         self._inp.current_position = new_pos
         self._inp.current_velocity = list(self._out.new_velocity)
         self._inp.current_acceleration = list(self._out.new_acceleration)
+
         aa = rpy_to_axis_angle(new_pos[3:])
         return new_pos[:3] + aa
