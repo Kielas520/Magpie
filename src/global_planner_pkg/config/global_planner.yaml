@@ -24,7 +24,8 @@
     use_dynamic_orientation: true  # 是否启用基于 6D 预测的动态姿态对齐
     orientation_change_threshold: 0.1 # 四元数变化率阈值，防止执行器突变
     # ── 抓取触发 ──
-    grasp_circle_radius: 0.10      # 约束圆半径 (m)，法兰 XY 距物体 < 此值 + 轴对齐 → 触发
+    grasp_circle_radius: 0.13      # 约束圆半径 (m)，法兰 XY 距物体 < 此值 + 轴对齐 → 触发
+    track_circle_radius: 0.06      # 跟踪对齐判定圆半径 (m)，水平误差小于此值才允许下探
 
     # ── 超时 ──
     pose_timeout_sec: 3.0          # 位姿过期时间 (s)

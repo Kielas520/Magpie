@@ -85,7 +85,7 @@ class GlobalPlannerNode(Node):
             self._reshape_corners(self.p('workspace_corners')),
             self.p('z_safety_height'), self.p('move_to_z_min_clamp'),
             self.p('z_release_start_dist'), self.p('z_release_end_dist'),
-            self.p('grasp_circle_radius'),
+            self.p('grasp_circle_radius'), self.p('track_circle_radius'),
         )
 
         self._gohome = self.p('ur5_gohome_pose')
@@ -129,6 +129,7 @@ class GlobalPlannerNode(Node):
         self.declare_parameter('z_release_start_dist', 0.20)
         self.declare_parameter('z_release_end_dist', 0.05)
         self.declare_parameter('grasp_circle_radius', 0.15)
+        self.declare_parameter('track_circle_radius', 0.06)
         self.declare_parameter('pose_timeout_sec', 2.0)
         self.declare_parameter('pose_wait_timeout_sec', 3.0)
         self.declare_parameter('pose_wait_poll_sec', 0.1)
@@ -169,6 +170,8 @@ class GlobalPlannerNode(Node):
             StopTracking, '/tracking/stop')
         self._kalman_stop_client = self.create_client(
             StopTracking, '/kalman/stop')
+        self._object_pose_stop_client = self.create_client(
+            StopTracking, '/object_pose/stop')
 
         self._task_sub = self.create_subscription(
             String, self.p('task_json_topic'), self._on_task, 10,
@@ -232,6 +235,14 @@ class GlobalPlannerNode(Node):
             future_k = self._kalman_stop_client.call_async(req_k)
             future_k.add_done_callback(self._on_kalman_stopped)
 
+        if not self._object_pose_stop_client.service_is_ready():
+            self.get_logger().debug('Object Pose stop service not available, skip')
+        else:
+            req_o = StopTracking.Request()
+            req_o.session_id = ''
+            future_o = self._object_pose_stop_client.call_async(req_o)
+            future_o.add_done_callback(self._on_object_pose_stopped)
+
     def _on_tracking_stopped(self, future):
         try:
             resp = future.result()
@@ -252,6 +263,16 @@ class GlobalPlannerNode(Node):
         except Exception as e:
             self.get_logger().warning(f'Kalman stop error: {e}')
 
+    def _on_object_pose_stopped(self, future):
+        try:
+            resp = future.result()
+            if resp.success:
+                self.get_logger().info(f'Object Pose history cleared: {resp.message}')
+            else:
+                self.get_logger().warning(f'Object Pose clear failed: {resp.message}')
+        except Exception as e:
+            self.get_logger().warning(f'Object Pose clear error: {e}')
+
     # ── GOHOME ──────────────────────────────────────────
 
     def _step_gohome(self):
@@ -268,7 +289,10 @@ class GlobalPlannerNode(Node):
             self._gohome_pub_count = 3
 
         if not self._gripper_is_open:
-            return
+            if time.monotonic() - self._gripper_cmd_sent_at > self.p('gripper_release_check_timeout'):
+                self.get_logger().warning('GOHOME: Gripper release timeout. Proceeding anyway.')
+            else:
+                return
 
         self.get_logger().info('GOHOME done')
         self._gohome_pub_count = 0
@@ -402,7 +426,7 @@ class GlobalPlannerNode(Node):
             self._track_last_log = now
 
         if stable_dur > self.p('move_to_stable_timeout'):
-            in_circle = self._constraint.check_grasp_trigger(self._ee_pose, obj_pt)
+            in_circle = self._constraint.check_track_trigger(self._ee_pose, obj_pt)
             aligned = self._check_axis_aligned()
             if debug:
                 self.get_logger().info(
@@ -610,9 +634,8 @@ class GlobalPlannerNode(Node):
                 self._grip_target.pose.orientation.z = self.p('ee_down_orientation_z')
                 self._grip_target.pose.orientation.w = self.p('ee_down_orientation_w')
 
-            # 2. 计算下探起止高度
-            final_grip_z = obj_pose.pose.position.z + self.p('grip_z_offset')
-            self._final_grip_z = max(final_grip_z, self.p('grip_z_clamp'))
+            # 2. 目标直接设为桌面安全硬限位（自主下探）
+            self._final_grip_z = self.p('grip_z_clamp')
 
             with self._ee_lock:
                 self._grip_start_z = self._ee_pose.pose.position.z if self._ee_pose else self._final_grip_z
@@ -621,7 +644,7 @@ class GlobalPlannerNode(Node):
             self._grip_descend_duration = 1.0 
             self._grip_descend_start_time = time.monotonic()
             
-            self.get_logger().info(f'Grip descend smooth start: {self._grip_start_z:.3f}m -> {self._final_grip_z:.3f}m')
+            self.get_logger().info(f'Grip descend autonomous start: {self._grip_start_z:.3f}m -> {self._final_grip_z:.3f}m')
             self._grip_phase = 1
             return
 
@@ -637,22 +660,42 @@ class GlobalPlannerNode(Node):
             # 持续下发同一静态目标，Ruckig 内部会自动平滑靠拢
             self._publish_arm_cmd_goto(self._grip_target)
             
-            # 判定下探结束：实际高度到位 + 姿态稳定，或者已经到达/低于最低安全限位阈值
-            dz = ee.pose.position.z - self._final_grip_z
-            stable = self._check_ee_stable(ee, timeout=0.5)
+            # 获取最新物体位姿以计算距离
+            obj_pose = self._pose_manager.get_pose(
+                self._current_target_name, self.p('pose_timeout_sec'))
             
-            reached_target = (abs(dz) <= 0.03 and stable)
+            hit_sphere = False
+            dist_3d = 0.0
+            if obj_pose is not None:
+                dx = ee.pose.position.x - obj_pose.pose.position.x
+                dy = ee.pose.position.y - obj_pose.pose.position.y
+                # 完全废弃 grip_z_offset，直接计算法兰末端（EE）与物体中心在 3D 空间的欧氏距离
+                dz = ee.pose.position.z - obj_pose.pose.position.z
+                
+                dist_3d = math.sqrt(dx*dx + dy*dy + dz*dz)
+                
+                # 如果法兰中心构成的真实物理约束球触碰到了物体（距离缩小到球半径内）
+                if dist_3d <= self.p('grasp_circle_radius'):
+                    hit_sphere = True
+
+            # 判定下探结束：法兰触碰到了物体（进入约束球），或者已经到达/低于防撞桌面的安全硬限位
             hit_safety_clamp = (ee.pose.position.z <= self.p('grip_z_clamp') + 0.005)
             
-            if reached_target or hit_safety_clamp:
-                if hit_safety_clamp:
+            if hit_sphere or hit_safety_clamp:
+                # 立即向机械臂发送 stop 指令，刹停 Ruckig 的下探插值！防止闭合时压坏桌子
+                self._publish_arm_cmd('stop', PoseStamped())
+                
+                if hit_safety_clamp and not hit_sphere:
                     self.get_logger().warning(
                         f'Grip descend hit safety clamp! Current Z: {ee.pose.position.z:.3f}m <= clamp: {self.p("grip_z_clamp"):.3f}m. '
-                        f'Entering gripper closure phase immediately to prevent table collision.'
+                        f'Arm stopped immediately. Entering gripper closure phase to prevent table collision.'
                     )
+                elif hit_sphere:
+                    self.get_logger().info(f'Grip descend hit constraint sphere (dist_3d={dist_3d:.3f}m <= radius={self.p("grasp_circle_radius"):.3f}m)! Autonomous grip triggered.')
+                
                 self._gripper_cmd_pending = ''
                 self._send_gripper(True)
-                self.get_logger().info('Grip: target reached & stable, closing gripper')
+                self.get_logger().info('Grip: target reached, closing gripper')
                 if hasattr(self, '_ee_last_pos'):
                     del self._ee_last_pos
                 self._grip_phase = 2
@@ -660,7 +703,10 @@ class GlobalPlannerNode(Node):
 
         if self._grip_phase == 2:
             if not self._gripper_is_closed:
-                return
+                if time.monotonic() - self._gripper_cmd_sent_at > self.p('gripper_grip_check_timeout'):
+                    self.get_logger().warning('Grip timeout (likely holding a large object). Proceeding to lift.')
+                else:
+                    return
             # 抬升阶段也可以套用平滑逻辑，目前先保留原始绝对点跳转以求快速脱离干涉区
             lift_target_z = max(self._grip_target.pose.position.z + self.p('lift_z_margin'), self.p('z_safety_height'))
             lift = PoseStamped()
@@ -695,7 +741,10 @@ class GlobalPlannerNode(Node):
         if self._grip_phase == 0:
             if not self._gripper_is_open:
                 self._send_gripper(False)
-                return
+                if time.monotonic() - self._gripper_cmd_sent_at > self.p('gripper_release_check_timeout'):
+                    self.get_logger().warning('Release timeout. Proceeding to lift.')
+                else:
+                    return
             self._grip_phase = 1
             return
             

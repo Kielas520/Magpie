@@ -8,13 +8,14 @@ from geometry_msgs.msg import PoseStamped, Point
 class Constraint:
     def __init__(self, corners: list[list[float]], z_safety: float,
                  z_min_clamp: float, release_start: float, release_end: float,
-                 circle_radius: float):
+                 circle_radius: float, track_circle_radius: float):
         self._corners = corners
         self._z_safety = z_safety
         self._z_min_clamp = z_min_clamp
         self._release_start = release_start
         self._release_end = release_end
         self._circle_radius = circle_radius
+        self._track_circle_radius = track_circle_radius
         self._workspace_enabled = not all(
             all(abs(v) < 1e-6 for v in c) for c in corners)
 
@@ -79,7 +80,7 @@ class Constraint:
                 # normal * (p0 + t * dir) + d = 0 => t = -(normal*p0 + d) / (normal*dir)
                 t = -(np.dot(normal, p0) + d) / denom
                 
-                # 我们只关心 0 到 1 之间的交点（即在当前点和目标点线段之间）
+                # 我们只关心 0 到 1 之间的交点（即在当前点 and 目标点线段之间）
                 if 0 <= t < t_min:
                     t_min = t
         
@@ -89,11 +90,15 @@ class Constraint:
         # 计算钳制后的安全点
         safe_pt = p0 + t_safe * direction
         
-        target_pose.pose.position.x = safe_pt[0]
-        target_pose.pose.position.y = safe_pt[1]
-        target_pose.pose.position.z = safe_pt[2]
+        # ── 关键修复：绝对不原地篡改传入的 target_pose 对象，防止 50Hz 循环内由于引用传递引发 target 反复漂移和 chattering ──
+        res_pose = PoseStamped()
+        res_pose.header = target_pose.header
+        res_pose.pose.position.x = safe_pt[0]
+        res_pose.pose.position.y = safe_pt[1]
+        res_pose.pose.position.z = safe_pt[2]
+        res_pose.pose.orientation = target_pose.pose.orientation
         
-        return target_pose
+        return res_pose
     
     def z_clamp(self, ee_pose: PoseStamped | None, obj_pos: Point) -> float:
         """返回当前机械臂水平距离下的 Z 轴最低下探硬限位。"""
@@ -115,12 +120,20 @@ class Constraint:
         return self._z_min_clamp + t * (self._z_safety - self._z_min_clamp)
 
     def check_grasp_trigger(self, ee_pose: PoseStamped | None, obj_pos: Point) -> bool:
-        """约束圆求交：法兰水平中心与物体中心对比。"""
+        """约束圆求交：法兰水平中心与物体中心对比 (纯 2D XY 平面距离)。"""
         if ee_pose is None:
             return False
         dx = ee_pose.pose.position.x - obj_pos.x
         dy = ee_pose.pose.position.y - obj_pos.y
         return (dx * dx + dy * dy) < (self._circle_radius * self._circle_radius)
+
+    def check_track_trigger(self, ee_pose: PoseStamped | None, obj_pos: Point) -> bool:
+        """跟踪对准判定：法兰水平中心与物体中心对比 (纯 2D XY 平面距离)。"""
+        if ee_pose is None:
+            return False
+        dx = ee_pose.pose.position.x - obj_pos.x
+        dy = ee_pose.pose.position.y - obj_pos.y
+        return (dx * dx + dy * dy) < (self._track_circle_radius * self._track_circle_radius)
 
     def check_gohome_arrived(self, ee_pose: PoseStamped | None,
                               gohome: list[float], threshold: float = 0.01) -> bool:

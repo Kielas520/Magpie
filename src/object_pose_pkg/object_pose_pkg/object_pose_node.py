@@ -12,6 +12,7 @@ import message_filters
 from sensor_msgs.msg import Image, CameraInfo
 from geometry_msgs.msg import PointStamped
 from magpie_interfaces.msg import TrackingResult, ObjectPose, ObjectPoseArray
+from magpie_interfaces.srv import StopTracking
 
 import tf2_ros
 import tf2_geometry_msgs   # 关键：必须导入，哪怕看起来“没用”
@@ -158,9 +159,23 @@ class ObjectPoseNode(Node):
             self._tf_timer = self.create_timer(period_sec, self._timer_publish_object_tfs)
         else:
             self._tf_timer = None
+            
+        # 增加清空历史记录的 StopTracking 服务
+        self._stop_srv = self.create_service(StopTracking, "/object_pose/stop", self._stop_callback)
 
         self.get_logger().info("object_pose_node started.")
 
+    def _stop_callback(self, request, response):
+        """服务回调：清空所有目标的三维位姿平滑缓存记录"""
+        count = len(self._last_positions)
+        self._last_positions.clear()
+        self._object_poses.clear()
+        self._object_last_stamp.clear()
+        
+        response.success = True
+        response.message = f"Cleared {count} object pose histories."
+        self.get_logger().info(f"Object pose stop requested. {response.message}")
+        return response
 
     def _init_intrinsics(self) -> None:
         self._camera_frame_from_depth = None
