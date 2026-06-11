@@ -19,6 +19,10 @@ from geometry_msgs.msg import PoseStamped, Point
 from std_msgs.msg import Bool, String
 import tf2_ros
 
+import numpy as np
+import tf_transformations
+from geometry_msgs.msg import Quaternion
+
 from magpie_interfaces.msg import ArmCmd
 
 from .task_parser import parse_task_json, validate_act
@@ -117,6 +121,8 @@ class GlobalPlannerNode(Node):
         self.declare_parameter('grip_z_clamp', 0.14)
         self.declare_parameter('approach_x_offset', -0.05)
         self.declare_parameter('approach_y_offset', 0.02)
+        self.declare_parameter('use_dynamic_orientation', False)
+        self.declare_parameter('orientation_change_threshold', 0.1)
         self.declare_parameter('z_release_start_dist', 0.20)
         self.declare_parameter('z_release_end_dist', 0.05)
         self.declare_parameter('grasp_circle_radius', 0.15)
@@ -351,6 +357,73 @@ class GlobalPlannerNode(Node):
         dz = ee.pose.position.z - obj_pt.z
         return dz < 0.2
 
+    def _calculate_dynamic_orientation(self, obj_quat: Quaternion, best_axis_idx: int) -> Quaternion:
+        """
+        计算动态抓取姿态：将机械臂的 Z-down 轴对齐到目标最佳抓取轴，并执行四元数突变保护。
+        """
+        # 1. 提取当前硬编码的 Z-down 基础姿态
+        base_q_list = [self.p('ee_down_orientation_x'), 
+                       self.p('ee_down_orientation_y'),
+                       self.p('ee_down_orientation_z'), 
+                       self.p('ee_down_orientation_w')]
+        
+        # 2. 提取物体姿态，转换为偏航角 (Yaw)
+        # 抓取时我们通常只关心物体在水平面上的旋转，忽略 Roll 和 Pitch 以防止姿态倾斜
+        obj_q_list = [obj_quat.x, obj_quat.y, obj_quat.z, obj_quat.w]
+        euler = tf_transformations.euler_from_quaternion(obj_q_list)
+        obj_yaw = euler[2] # 提取 Yaw
+
+        # 3. 根据 best_axis_idx 补偿旋转角度
+        # 假设：
+        # best_axis_idx == 0 (X轴对齐)
+        # best_axis_idx == 1 (Y轴对齐)
+        # best_axis_idx == 2 (Z轴对齐，如果是圆柱体，可能不需要额外旋转)
+        
+        # 这里需要根据你夹爪的实际安装方向和物体的定义来调整补偿角度。
+        # 以下为一个常见的补偿范例：如果最佳抓取轴是 Y 轴，则需要额外旋转 90 度
+        yaw_offset = 0.0
+        if best_axis_idx == 0:
+            yaw_offset = 0.0
+        elif best_axis_idx == 1:
+            yaw_offset = math.pi / 2.0
+            
+        final_yaw = obj_yaw + yaw_offset
+        
+        # 4. 生成修正后的目标四元数：基于基础 Z-down 姿态，额外叠加 Yaw 旋转
+        # 注意：四元数相乘代表连续旋转。q_result = q_base * q_yaw
+        q_yaw_rot = tf_transformations.quaternion_from_euler(0, 0, final_yaw)
+        target_q_list = tf_transformations.quaternion_multiply(base_q_list, q_yaw_rot)
+
+        target_q = Quaternion()
+        target_q.x = target_q_list[0]
+        target_q.y = target_q_list[1]
+        target_q.z = target_q_list[2]
+        target_q.w = target_q_list[3]
+
+        # ── 以下为四元数跳变保护拦截逻辑 (保持不变) ──
+        if hasattr(self, '_last_target_orientation'):
+            last_q = self._last_target_orientation
+            dot = (target_q.x * last_q.x + target_q.y * last_q.y + 
+                   target_q.z * last_q.z + target_q.w * last_q.w)
+            
+            if dot < 0.0:
+                target_q.x = -target_q.x
+                target_q.y = -target_q.y
+                target_q.z = -target_q.z
+                target_q.w = -target_q.w
+                dot = -dot
+                
+            threshold = 1.0 - self.p('orientation_change_threshold')
+            
+            if dot < threshold:
+                if self.p('debug_tracking'):
+                    self.get_logger().warning(
+                        f'姿态跳变拦截 (dot={dot:.3f} < {threshold:.3f})'
+                    )
+                target_q = last_q
+                
+        self._last_target_orientation = target_q
+        return target_q
     def _build_track_pose(self, obj_pose: PoseStamped) -> PoseStamped:
         target = PoseStamped()
         target.header.frame_id = 'base_link'
@@ -363,21 +436,37 @@ class GlobalPlannerNode(Node):
         target.pose.position.x = obj_x + self.p('approach_x_offset')
         target.pose.position.y = obj_y + self.p('approach_y_offset')
         target.pose.position.z = obj_z + self.p('track_z_offset')
+        
+        # 获取当前锁保护下的末端位姿
         with self._ee_lock:
-            ee_z = self._ee_pose.pose.position.z if self._ee_pose else None
-        z_min = self._constraint.z_clamp(target, obj_pose.pose.position, ee_z)
+            ee_pose = self._ee_pose
+            
+        # 传入当前的真实法兰位置，让漏斗生效
+        z_min = self._constraint.z_clamp(ee_pose, obj_pose.pose.position)
+        
         if target.pose.position.z < z_min:
             target.pose.position.z = z_min
 
         best_axis = best_alignment_axis(obj_pose.pose.orientation)
-        # Using best alignment axis instead of hardcoded orientation
-        target.pose.orientation.x = self.p('ee_down_orientation_x')
-        target.pose.orientation.y = self.p('ee_down_orientation_y')
-        target.pose.orientation.z = self.p('ee_down_orientation_z')
-        target.pose.orientation.w = self.p('ee_down_orientation_w')
+        # 姿态控制分支
+        if self.p('use_dynamic_orientation'):
+            # 使用动态姿态，结合 best_alignment_axis 和物体偏转角进行解算
+            best_axis_idx = best_alignment_axis(obj_pose.pose.orientation)
+            target.pose.orientation = self._calculate_dynamic_orientation(obj_pose.pose.orientation, best_axis_idx)
+        else:
+            # 使用静态硬编码姿态
+            target.pose.orientation.x = self.p('ee_down_orientation_x')
+            target.pose.orientation.y = self.p('ee_down_orientation_y')
+            target.pose.orientation.z = self.p('ee_down_orientation_z')
+            target.pose.orientation.w = self.p('ee_down_orientation_w')
+
         return target
 
     def _publish_arm_cmd(self, mode: str, pose: PoseStamped):
+        # 只要不是停止指令，发给底层的目标点必须经过安全空间过滤
+        if mode != 'stop':
+            pose = self._constraint.clamp_to_workspace(pose)
+            
         msg = ArmCmd()
         msg.mode = mode
         msg.target_pose = pose
@@ -408,21 +497,36 @@ class GlobalPlannerNode(Node):
                 self.get_logger().warning('Grip: no pose for descend')
                 self._set_state(State.GOHOME)
                 return
+            
+            # 1. 组装水平目标与姿态
             self._grip_target = PoseStamped()
             self._grip_target.header.frame_id = 'base_link'
             self._grip_target.header.stamp = self.get_clock().now().to_msg()
             self._grip_target.pose.position.x = obj_pose.pose.position.x + self.p('approach_x_offset')
             self._grip_target.pose.position.y = obj_pose.pose.position.y + self.p('approach_y_offset')
-            self._grip_target.pose.position.z = obj_pose.pose.position.z + self.p('grip_z_offset')
-            z_min = self.p('grip_z_clamp')
-            if self._grip_target.pose.position.z < z_min:
-                self._grip_target.pose.position.z = z_min
-            self._grip_target.pose.orientation.x = self.p('ee_down_orientation_x')
-            self._grip_target.pose.orientation.y = self.p('ee_down_orientation_y')
-            self._grip_target.pose.orientation.z = self.p('ee_down_orientation_z')
-            self._grip_target.pose.orientation.w = self.p('ee_down_orientation_w')
-            self._publish_arm_cmd_goto(self._grip_target)
-            self.get_logger().info(f'Grip descend: Z={self._grip_target.pose.position.z:.3f}')
+            
+            # 复用阶段二的自适应姿态逻辑
+            if self.p('use_dynamic_orientation'):
+                best_axis = best_alignment_axis(obj_pose.pose.orientation)
+                self._grip_target.pose.orientation = self._calculate_dynamic_orientation(obj_pose.pose.orientation, best_axis)
+            else:
+                self._grip_target.pose.orientation.x = self.p('ee_down_orientation_x')
+                self._grip_target.pose.orientation.y = self.p('ee_down_orientation_y')
+                self._grip_target.pose.orientation.z = self.p('ee_down_orientation_z')
+                self._grip_target.pose.orientation.w = self.p('ee_down_orientation_w')
+
+            # 2. 计算下探起止高度
+            final_grip_z = obj_pose.pose.position.z + self.p('grip_z_offset')
+            self._final_grip_z = max(final_grip_z, self.p('grip_z_clamp'))
+
+            with self._ee_lock:
+                self._grip_start_z = self._ee_pose.pose.position.z if self._ee_pose else self._final_grip_z
+            
+            # 3. 配置插值时间参数 (下探耗时 1.0 秒，可调)
+            self._grip_descend_duration = 1.0 
+            self._grip_descend_start_time = time.monotonic()
+            
+            self.get_logger().info(f'Grip descend smooth start: {self._grip_start_z:.3f}m -> {self._final_grip_z:.3f}m')
             self._grip_phase = 1
             return
 
@@ -431,12 +535,28 @@ class GlobalPlannerNode(Node):
                 ee = self._ee_pose
             if ee is None or self._grip_target is None:
                 return
-            dz = ee.pose.position.z - self._grip_target.pose.position.z
+                
+            # 计算插值进度 t (0.0 -> 1.0)
+            elapsed = time.monotonic() - self._grip_descend_start_time
+            t = min(elapsed / self._grip_descend_duration, 1.0)
+            
+            # 余弦平滑 (S 曲线，起步和停止时的加速度为 0，防止机械臂冲击)
+            smooth_t = (1.0 - math.cos(t * math.pi)) / 2.0
+            
+            current_target_z = self._grip_start_z + smooth_t * (self._final_grip_z - self._grip_start_z)
+            self._grip_target.pose.position.z = current_target_z
+            
+            # 持续发布平滑下探点 (高频发送，驱动器跟随)
+            self._publish_arm_cmd_goto(self._grip_target)
+            
+            # 判定下探结束：时间走完 + 实际高度到位 + 姿态稳定
+            dz = ee.pose.position.z - self._final_grip_z
             stable = self._check_ee_stable(ee, timeout=0.5)
-            if abs(dz) <= 0.03 and stable:
+            
+            if t >= 1.0 and abs(dz) <= 0.03 and stable:
                 self._gripper_cmd_pending = ''
                 self._send_gripper(True)
-                self.get_logger().info('Grip: closing')
+                self.get_logger().info('Grip: target reached & stable, closing gripper')
                 if hasattr(self, '_ee_last_pos'):
                     del self._ee_last_pos
                 self._grip_phase = 2
@@ -445,6 +565,7 @@ class GlobalPlannerNode(Node):
         if self._grip_phase == 2:
             if not self._gripper_is_closed:
                 return
+            # 抬升阶段也可以套用平滑逻辑，目前先保留原始绝对点跳转以求快速脱离干涉区
             lift_target_z = max(self._grip_target.pose.position.z + self.p('lift_z_margin'), self.p('z_safety_height'))
             lift = PoseStamped()
             lift.header.frame_id = 'base_link'
@@ -475,6 +596,9 @@ class GlobalPlannerNode(Node):
             return
 
     def _publish_arm_cmd_goto(self, pose: PoseStamped):
+        # 抓取和抬升的绝对坐标移动，同样强制进行空间过滤
+        pose = self._constraint.clamp_to_workspace(pose)
+        
         msg = ArmCmd()
         msg.mode = 'goto'
         msg.target_pose = pose
