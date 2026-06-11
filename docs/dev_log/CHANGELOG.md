@@ -1,10 +1,75 @@
 # 开发变更日志
 
-> 最近更新：2026-06-08
+> 最近更新：2026-06-11
 
 ---
 
-## 2026-06-08 — 包重命名: global_executer → global_planner
+## 2026-06-11 — global_planner 安全约束与抓取修复
+
+### 阶段一：工作空间安全
+
+- **3D 凸包约束**：基于 `scipy.spatial.ConvexHull` 面方程系统，替代简易 AABB
+- **射线求交钳制**：越界目标点通过射线与凸包表面精确求交，强制钳制在边界内
+- **跟踪对齐判定圆**：新增 `track_circle_radius`（0.06m），与 `grasp_circle_radius`（0.13m）分离实现双圆级联触发
+
+### 阶段二：动态姿态与跟踪控制
+
+- **动态姿态对齐开关**：`use_dynamic_orientation` 参数控制是否基于 6D 预测计算朝向
+- **跟踪停止功能**：状态机退出 MOVING 时停止 servoL，防止指令残留
+- **简化抓取轨迹**：移除冗余阶段细分，线性下探替代多阶段计算
+- **VLM 任务抢占**：新 JSON 随时中断当前 acts 队列
+
+### 阶段三：卡尔曼停止服务
+
+- 新增 `/kalman_predictor/stop` 服务，状态转换时冻结滤波输出
+- `global_planner` 集成 `KalmanStopClient`，MOVING→IDLE/GRIPPING 时调用
+
+### 受影响文件
+
+详见 `docs/dev_log/2026-06-11.md`
+
+---
+
+## 2026-06-10 — OSTrack + 3D 质心算法
+
+### 跟踪算法替换：CSRT → OSTrack-256
+
+- 基于 ONNX Runtime 推理，256×256 输入
+- 光照、遮挡、旋转场景下显著提升跟踪鲁棒性
+
+### 3D 质心优化
+
+- 底部 ROI 加权质心替代 bbox 中心单点深度
+- 深度直方图统计剔除离群值
+- 近距离冻结功能（`freeze_distance_threshold`）
+
+### 受影响文件
+
+- 新增：`ostrack_tracker.py`、`ostrack_migration.md`、`csrt_tracking_issues.md`
+- 修改：`object_pose_algorithm.py`、`object_pose_node.py`、`object_pose.yaml`
+
+详见 `docs/dev_log/2026-06-10.md`
+
+---
+
+## 2026-06-09 — 工作空间可视化 + 跟踪测试
+
+### 新增
+
+- `workspace_visualizer.py`：RViz 中绘制青色凸包线框
+- `tracking_test_node.py`：独立跟踪测试调试节点
+- `tracking_test_ur5.launch.py`：跟踪测试专用启动文件
+
+### 修改
+
+- `pose_manager.py`：`use_dynamic_orientation` 开关 + 完整 Pose 返回
+- Kalman 预测器参数微调
+
+详见 `docs/dev_log/2026-06-09.md`
+
+---
+
+## 2026-06-08 — 决策层重构 & 包重命名: global_executer → global_planner
 
 ### 变更
 
@@ -13,6 +78,8 @@
 - 节点名 `global_executer_node` → `global_planner_node`
 - 所有相关文件（launch、config、setup.py、package.xml）同步更新
 - 更新所有文档引用和工具脚本
+
+详见 `docs/dev_log/2026-06-08.md`
 
 ---
 
@@ -60,6 +127,8 @@
 ### 参数
 
 新增 `depth_percentile`（默认 10.0）：越小越靠物体前表面，越大越抗噪偏后
+
+详见 `docs/dev_log/2026-06-04.md`
 
 ---
 
