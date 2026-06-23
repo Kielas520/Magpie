@@ -37,7 +37,7 @@
     move_to_stable_timeout: 3.0    # 物体稳定此时间 (s) 后退出跟踪
 
     # ── 伺服 ──
-    arm_cmd_rate: 50.0             # arm_cmd 发布频率 (Hz)
+    arm_cmd_rate: 100.0            # arm_cmd 发布频率 (Hz)
     servol_lookahead_time: 0.08    # UR5 servoL lookahead (s)
     servol_gain: 300.0             # UR5 servoL gain
 
@@ -67,3 +67,4 @@
 
     # ── 调试 ──
     debug_tracking: true
+    debug_timing: true    # 打印每帧时延: 感知→规划→伺服
