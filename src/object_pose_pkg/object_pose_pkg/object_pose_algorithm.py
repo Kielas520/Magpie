@@ -54,6 +54,25 @@ def prune_timeout(
             removed.append(name)
     return removed
 
+# Pre-allocated buffers reused across get_robust_3d_centroid calls to avoid
+# per-frame allocation of small arrays.  Keyed by (h, w) to handle varying ROI
+# sizes; in practice the ROI is stable once tracking converges.
+_buffer_roi_float: dict[tuple, np.ndarray] = {}
+_buffer_smoothed: dict[tuple, np.ndarray] = {}
+_buffer_closed: dict[tuple, np.ndarray] = {}
+_KERNEL_5x5 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+
+
+def _get_buf(cache: dict, shape: tuple, dtype: type) -> np.ndarray:
+    """Return a pre-allocated buffer, re-allocating only when shape changes."""
+    key = (shape[0], shape[1])
+    buf = cache.get(key)
+    if buf is None or buf.shape[:2] != shape[:2]:
+        buf = np.empty(shape, dtype=dtype)
+        cache[key] = buf
+    return buf
+
+
 def get_robust_3d_centroid(
     depth_image: np.ndarray,
     encoding: str,
@@ -72,6 +91,8 @@ def get_robust_3d_centroid(
     """
     针对 2D 跟踪框，采用滤波、形态学闭运算、深度直方图分离，
     并结合图像矩求取真实物理质心与截断均值，输出极其稳定的 3D 坐标。
+
+    所有中间缓冲区预分配并复用，消除每帧的 small-array alloc 抖动。
     """
     if depth_image is None or depth_image.size == 0:
         return None
@@ -91,33 +112,45 @@ def get_robust_3d_centroid(
     if u_max <= u_min or v_max <= v_min:
         return None
 
-    roi_depth = depth_image[v_min:v_max, u_min:u_max]
+    roi_depth = depth_image[v_min:v_max, u_min:u_max]       # view, no copy
+    rh, rw = roi_depth.shape[:2]
 
-    # 统一转换数据类型至米 (m)
+    # 统一转换数据类型至米 (m) — 使用预分配缓冲区
+    roi_float_shape = (rh, rw)
     if encoding == '16UC1':
-        roi_depth_m = roi_depth.astype(np.float32) / 1000.0
+        roi_depth_m = _get_buf(_buffer_roi_float, roi_float_shape, np.float32)
+        np.multiply(roi_depth, 1.0 / 1000.0, out=roi_depth_m, dtype=np.float32)
     elif encoding == '32FC1':
         roi_depth_m = roi_depth.astype(np.float32)
     else:
         return None
 
-    # ================= 核心升级 1：空间域滤波与形态学闭运算 =================
-    # a. 空间中值滤波：消除深度图表面的椒盐噪声和高频闪烁
-    roi_depth_smoothed = cv2.medianBlur(roi_depth_m, 5)
+    # ===== 空间域滤波 =====
+    roi_depth_smoothed = _get_buf(_buffer_smoothed, roi_float_shape, np.float32)
+    cv2.medianBlur(roi_depth_m, 5, dst=roi_depth_smoothed)
 
-    # b. 生成基础掩膜：剥离出落在工作距离内的有效像素
+    # 基础掩膜：剥离出落在工作距离内的有效像素
     valid_mask_raw = (roi_depth_smoothed >= depth_min) & (roi_depth_smoothed <= depth_max)
-    valid_mask_8u = valid_mask_raw.astype(np.uint8) * 255
 
-    # c. 形态学闭运算 (先膨胀后腐蚀)，填补物体表面的结构性微小空洞
-    kernel = np.ones((5, 5), np.uint8)
-    closed_mask_8u = cv2.morphologyEx(valid_mask_8u, cv2.MORPH_CLOSE, kernel)
-    valid_mask = closed_mask_8u > 0
-    # =======================================================================
+    # 统计有效像素，少于阈值直接放弃
+    valid_count = int(np.count_nonzero(valid_mask_raw))
+    if valid_count < 20:
+        return None
+
+    # 形态学闭运算 — 仅当有效像素占比 < 70%（存在大量空洞）时才执行
+    fill_ratio = valid_count / (rh * rw)
+    if fill_ratio < 0.70:
+        valid_mask_8u = valid_mask_raw.view(np.uint8)  # zero-copy bool→uint8
+        closed_mask_8u = _get_buf(_buffer_closed, roi_float_shape, np.uint8)
+        cv2.morphologyEx(valid_mask_8u, cv2.MORPH_CLOSE, _KERNEL_5x5,
+                         dst=closed_mask_8u)
+        valid_mask = closed_mask_8u.view(bool)
+    else:
+        valid_mask = valid_mask_raw
 
     valid_depths = roi_depth_smoothed[valid_mask]
 
-    if len(valid_depths) < 20: 
+    if len(valid_depths) < 20:
         return None
 
     # 2. 建立深度直方图 (步长 0.05m = 5cm)
@@ -143,29 +176,20 @@ def get_robust_3d_centroid(
     if len(fg_depths) == 0:
         return None
 
-    # ================= 核心升级 2：图像矩质心与截断均值 =================
-    # a. 计算纯净掩膜的物理质心 (Image Moments)
-    peak_mask_8u = peak_mask.astype(np.uint8) * 255
-    M = cv2.moments(peak_mask_8u)
-    
+    # ===== 图像矩质心与截断均值 =====
+    # 直接用 bool mask 计算 moments（OpenCV 接受 bool 输入，内部按 0/1 处理）
+    M = cv2.moments(peak_mask.view(np.uint8))
+
     if M["m00"] > 0:
-        # 相对于局部 ROI 的二维质心
-        u_c_roi = M["m10"] / M["m00"]
-        v_c_roi = M["m01"] / M["m00"]
-        # 转换为全局图像坐标系下的真实物理中心
-        u_c = u_min + u_c_roi
-        v_c = v_min + v_c_roi
+        u_c = u_min + M["m10"] / M["m00"]
+        v_c = v_min + M["m01"] / M["m00"]
     else:
-        # 兜底：若掩膜极度不规则导致零阶矩失效，退回 Ostrack 提供的中心
         u_c = cx_box
         v_c = cy_box
 
-    # b. 使用截断均值替代中位数，实现亚毫米级 Z 轴连续平滑
     mean_z = float(np.mean(fg_depths))
 
-    # c. 锚定真实的物理质心进行单点反投影
     x_center = (u_c - cx_cam) * mean_z / fx
     y_center = (v_c - cy_cam) * mean_z / fy
-    # =======================================================================
 
     return x_center, y_center, mean_z

@@ -126,11 +126,11 @@ class ObjectPoseNode(Node):
         self.tracking_sub = message_filters.Subscriber(self, TrackingResult, "/tracking/result")
         self.depth_sub = message_filters.Subscriber(self, Image, "/camera/depth/image_raw", qos_profile=depth_qos)
 
-        # 使用近似时间同步器（如果两个节点的时间戳不能做到完全一样，slop 是容忍的秒数误差）
+        # 使用近似时间同步器（queue_size=3 降低缓冲延迟，slop=0.05 更紧匹配）
         self.ts = message_filters.ApproximateTimeSynchronizer(
-            [self.tracking_sub, self.depth_sub], 
-            queue_size=10, 
-            slop=0.1
+            [self.tracking_sub, self.depth_sub],
+            queue_size=3,
+            slop=0.05
         )
         self.ts.registerCallback(self._on_sync_data)
         # 使用深度图对应的内参
@@ -162,6 +162,12 @@ class ObjectPoseNode(Node):
             
         # 增加清空历史记录的 StopTracking 服务
         self._stop_srv = self.create_service(StopTracking, "/object_pose/stop", self._stop_callback)
+
+        # Publish throttle: only publish ObjectPoseArray at most once every
+        # _pub_interval_ms.  Prevents N redundant publishes per frame when
+        # tracking N objects (each sync callback was publishing the full array).
+        self._pub_interval_ns = 15_000_000  # 15 ms → max ~66 Hz
+        self._last_pub_ns = 0
 
         self.get_logger().info("object_pose_node started.")
 
@@ -296,14 +302,16 @@ class ObjectPoseNode(Node):
             timeout_ns=timeout_ns,
         )
 
-        # 发布当前所有已跟踪物体的 ObjectPoseArray（一份消息包含多个物体）
-        arr = ObjectPoseArray()
-        arr.header.stamp = stamp
-        arr.header.frame_id = self.base_frame
-        for pose in self._object_poses.values():
-            pose.header.stamp = stamp
-            arr.objects.append(pose)
-        self.pose_pub.publish(arr)
+        # 发布当前所有已跟踪物体的 ObjectPoseArray（每个同步周期限发一次）
+        if now_ns - self._last_pub_ns >= self._pub_interval_ns:
+            arr = ObjectPoseArray()
+            arr.header.stamp = stamp
+            arr.header.frame_id = self.base_frame
+            for pose in self._object_poses.values():
+                pose.header.stamp = stamp
+                arr.objects.append(pose)
+            self.pose_pub.publish(arr)
+            self._last_pub_ns = now_ns
 
         if not hasattr(self, "_first_publish_logged"):
             self.get_logger().info(

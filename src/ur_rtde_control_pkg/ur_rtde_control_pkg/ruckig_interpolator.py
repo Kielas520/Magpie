@@ -4,6 +4,8 @@ Ruckig internally uses RPY (roll/pitch/yaw) for rotation to avoid axis-angle
 discontinuities.  External interface is axis-angle (UR5 native format).
 """
 
+import math
+
 import numpy as np
 
 
@@ -81,6 +83,12 @@ def rpy_to_axis_angle(rpy):
 
 
 class RuckigInterpolator:
+    """Cartesian-space Ruckig interpolator (UR5 native axis-angle format).
+
+    Internally works in RPY to avoid axis-angle discontinuities.
+    External interface uses axis-angle (UR5 native).
+    """
+
     def __init__(self, control_period=0.008,
                  max_velocity=None, max_acceleration=None, max_jerk=None):
         import ruckig
@@ -138,7 +146,7 @@ class RuckigInterpolator:
         result = self._ruckig_mod.Result
         if res == result.Error:
             return None
-        
+
         # Whether Working or Finished, we update current state to the output of Ruckig
         # so that we maintain the exact continuous position.
         new_pos = list(self._out.new_position)
@@ -148,3 +156,104 @@ class RuckigInterpolator:
 
         aa = rpy_to_axis_angle(new_pos[3:])
         return new_pos[:3] + aa
+
+
+class JointRuckigInterpolator:
+    """Joint-space Ruckig interpolator for UR5 servoJ control.
+
+    Works directly on joint angles [q1..q6] in radians — no axis-angle/RPY
+    conversion needed.  Each joint dimension is independent so the shortest
+    angular path is naturally taken via unwrap in set_target().
+
+    Usage::
+
+        jri = JointRuckigInterpolator(control_period=0.008,
+            max_velocity=[3.14]*6, max_acceleration=[15.0]*6,
+            max_jerk=[50.0]*6)
+        jri.set_initial([0.0, -1.57, 1.57, 0.0, 1.57, 0.0])
+        jri.set_target([1.0, -1.0, 1.0, 0.5, 1.0, 0.5])
+        while True:
+            q = jri.step()   # [q1..q6] in rad
+            if q is None:
+                break
+            # send to servoJ…
+    """
+
+    def __init__(self, control_period=0.008,
+                 max_velocity=None, max_acceleration=None, max_jerk=None):
+        import ruckig
+        self._ruckig_mod = ruckig
+        self.dof = 6
+        self.dt = float(control_period)
+        self._otg = ruckig.Ruckig(self.dof, self.dt)
+        self._inp = ruckig.InputParameter(self.dof)
+        self._out = ruckig.OutputParameter(self.dof)
+
+        if max_velocity is None:
+            max_velocity = [3.14]*6
+        if max_acceleration is None:
+            max_acceleration = [15.0]*6
+        if max_jerk is None:
+            max_jerk = [50.0]*6
+        self._inp.max_velocity = [float(v) for v in max_velocity]
+        self._inp.max_acceleration = [float(v) for v in max_acceleration]
+        self._inp.max_jerk = [float(v) for v in max_jerk]
+
+        self._inp.current_position = [0.0]*6
+        self._inp.current_velocity = [0.0]*6
+        self._inp.current_acceleration = [0.0]*6
+        self._inp.target_position = [0.0]*6
+        self._inp.target_velocity = [0.0]*6
+        self._inp.target_acceleration = [0.0]*6
+
+        self._init = False
+        self._last_servo = None
+
+    @property
+    def initialized(self):
+        return self._init
+
+    def set_initial(self, q):
+        """Seed Ruckig with the current joint positions.
+
+        Args:
+            q: ``[q1..q6]`` in rad.
+        """
+        self._inp.current_position = [float(v) for v in q]
+        self._inp.target_position = [float(v) for v in q]
+        self._init = True
+
+    def set_target(self, q):
+        """Set the desired joint target, unwrapping through ±π.
+
+        Args:
+            q: ``[q1..q6]`` in rad.
+        """
+        target = [float(v) for v in q]
+        for i in range(self.dof):
+            diff = target[i] - self._inp.current_position[i]
+            if diff > math.pi:
+                target[i] -= 2.0 * math.pi
+            elif diff < -math.pi:
+                target[i] += 2.0 * math.pi
+        self._inp.target_position = target
+
+    def step(self):
+        """Advance the OTG by one control period.
+
+        Returns:
+            ``[q1..q6]`` in rad, or None if the OTG errored.
+        """
+        if not self._init:
+            return None
+        res = self._otg.update(self._inp, self._out)
+        result = self._ruckig_mod.Result
+        if res == result.Error:
+            return None
+
+        q = list(self._out.new_position)
+        self._inp.current_position = q
+        self._inp.current_velocity = list(self._out.new_velocity)
+        self._inp.current_acceleration = list(self._out.new_acceleration)
+        self._last_servo = q
+        return q
