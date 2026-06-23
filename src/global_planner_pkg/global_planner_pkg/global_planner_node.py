@@ -68,6 +68,7 @@ class GlobalPlannerNode(Node):
         self._last_pose_time = 0.0
         self._last_obj_pt: Point | None = None
         self._stable_since = 0.0
+        self._stable_start_obj_pt: Point | None = None  # 稳定窗口起始的物体位置
         self._out_of_workspace_since = 0.0
 
         self._gohome_pub_count = 0
@@ -138,6 +139,7 @@ class GlobalPlannerNode(Node):
         self.declare_parameter('move_to_stable_thresh', 0.02)
         self.declare_parameter('move_to_stable_timeout', 3.0)
         self.declare_parameter('debug_tracking', False)
+        self.declare_parameter('debug_timing', False)
         self.declare_parameter('servol_lookahead_time', 0.08)
         self.declare_parameter('servol_gain', 300.0)
         self.declare_parameter('ur5_gohome_pose',
@@ -188,6 +190,9 @@ class GlobalPlannerNode(Node):
     # ── State machine loop ──────────────────────────────
 
     def _state_machine_loop(self):
+        # 消费位姿通知队列: 确保 MOVING 状态立即感知到新数据
+        while self._pose_manager.pop_notify() is not None:
+            pass
         try:
             self._update_ee_pose()
             state = self._state
@@ -342,6 +347,7 @@ class GlobalPlannerNode(Node):
 
     def _step_moving(self):
         debug = self.p('debug_tracking')
+        debug_timing = self.p('debug_timing')
         if time.monotonic() > self._deadline:
             self.get_logger().warning('moveTo timeout')
             self._set_state(State.GOHOME)
@@ -357,7 +363,13 @@ class GlobalPlannerNode(Node):
                 self._set_state(State.GOHOME)
             return
 
-        self._last_pose_time = time.monotonic()
+        t_recv = time.monotonic()
+        ros_now = self.get_clock().now()
+        pose_age_ms = (ros_now.nanoseconds * 1e-9
+                       - (obj_pose.header.stamp.sec
+                          + obj_pose.header.stamp.nanosec * 1e-9)) * 1000.0
+
+        self._last_pose_time = t_recv
 
         obj_pt = Point()
         obj_pt.x = obj_pose.pose.position.x
@@ -372,7 +384,7 @@ class GlobalPlannerNode(Node):
             obj_dist = math.sqrt(dx * dx + dy * dy + dz * dz)
             if obj_dist > self.p('move_to_stable_thresh'):
                 self._stable_since = time.monotonic()
-                # Extend the deadline if the object is still moving
+                self._stable_start_obj_pt = None
                 self._deadline = max(self._deadline, time.monotonic() + self.p('move_to_timeout_sec'))
 
         self._last_obj_pt = obj_pt
@@ -383,9 +395,22 @@ class GlobalPlannerNode(Node):
         in_circle = self._constraint.check_track_trigger(self._ee_pose, obj_pt)
         aligned = self._check_axis_aligned()
 
-        # 如果机械臂还未进入判定圈或姿态不合规，则不断重置稳定计时，必须两者皆符合且保持稳定才累加时间
+        # 如果机械臂还未进入判定圈或姿态不合规，则不断重置稳定计时
         if not (in_circle and aligned):
             self._stable_since = time.monotonic()
+            self._stable_start_obj_pt = None
+        else:
+            # 累积位移检查: 防止 Kalman 平滑输出导致帧间差 < 2cm 但物体实际在缓慢移动
+            if self._stable_start_obj_pt is None:
+                self._stable_start_obj_pt = obj_pt
+            else:
+                accum_dx = obj_pt.x - self._stable_start_obj_pt.x
+                accum_dy = obj_pt.y - self._stable_start_obj_pt.y
+                accum_dz = obj_pt.z - self._stable_start_obj_pt.z
+                accum_dist = math.sqrt(accum_dx*accum_dx + accum_dy*accum_dy + accum_dz*accum_dz)
+                if accum_dist > 0.03:   # 3cm 累积位移 → 物体还在动, 重置计时
+                    self._stable_since = time.monotonic()
+                    self._stable_start_obj_pt = obj_pt
 
         target = self._build_track_pose(obj_pose)
 
@@ -421,19 +446,23 @@ class GlobalPlannerNode(Node):
             ee_str = ''
             if ee:
                 ee_str = f'ee=({ee.pose.position.x:.3f},{ee.pose.position.y:.3f},{ee.pose.position.z:.3f})'
+            timing_str = ''
+            if debug_timing:
+                timing_str = f'  pose_age={pose_age_ms:.0f}ms'
             self.get_logger().info(
                 f'[track] #{self._track_count}  '
                 f'obj=({obj_pt.x:.3f},{obj_pt.y:.3f},{obj_pt.z:.3f})  '
                 f'obj_delta={obj_dist*1000:.0f}mm  '
                 f'stable={stable_dur:.1f}s  '
                 f'target=({target.pose.position.x:.3f},{target.pose.position.y:.3f},{target.pose.position.z:.3f})  '
-                f'{ee_str}')
+                f'{ee_str}{timing_str}')
 
         if now - self._track_last_log > 1.0:
+            timing_str = f' pose_age={pose_age_ms:.0f}ms' if debug_timing else ''
             self.get_logger().info(
                 f'track #{self._track_count}: '
                 f'pos=({target.pose.position.x:.3f},{target.pose.position.y:.3f},{target.pose.position.z:.3f}) '
-                f'stable={stable_dur:.1f}s')
+                f'stable={stable_dur:.1f}s{timing_str}')
             self._track_last_log = now
 
         if stable_dur > self.p('move_to_stable_timeout'):
@@ -824,6 +853,7 @@ class GlobalPlannerNode(Node):
             self._last_pose_time = 0.0
             self._last_obj_pt = None
             self._stable_since = 0.0
+            self._stable_start_obj_pt = None
             self._track_count = 0
             self._track_last_log = 0.0
             self._out_of_workspace_since = 0.0
