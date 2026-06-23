@@ -1,5 +1,6 @@
 """Object pose manager — subscribes /object_pose/predicted + fallback, Lock-protected cache."""
 
+import collections
 import threading
 import time
 import rclpy
@@ -15,19 +16,19 @@ class PoseManager:
         self._lock = threading.Lock()
         self._use_predicted_pose = use_predicted_pose
         self._last_primary_time = 0.0
+        # 新位姿通知队列: ROS 回调写入, 外部消费 (同一线程或带锁)
+        self.pose_queue: collections.deque = collections.deque(maxlen=20)
+        self._queue_lock = threading.Lock()
 
         if use_predicted_pose:
-            # Subscribe to the predicted pose topic as primary
             self._sub = node.create_subscription(
                 ObjectPoseArray, topic, self._on_primary, 10)
-            # Subscribe to fallback as backup, but only use it if predicted is dead
             if fallback_topic and fallback_topic != topic:
                 self._fallback_sub = node.create_subscription(
                     ObjectPoseArray, fallback_topic, self._on_fallback, 10)
             else:
                 self._fallback_sub = None
         else:
-            # Subscribe ONLY to the fallback topic (the raw target topic)
             self._sub = node.create_subscription(
                 ObjectPoseArray, fallback_topic, self._on_primary, 10)
             self._fallback_sub = None
@@ -40,9 +41,13 @@ class PoseManager:
                 ps.header = msg.header
                 ps.pose = obj.pose
                 self._cache[obj.item] = ps
+        # 推入对象名到通知队列
+        with self._queue_lock:
+            for obj in msg.objects:
+                if obj.item not in self.pose_queue:
+                    self.pose_queue.append(obj.item)
 
     def _on_fallback(self, msg: ObjectPoseArray):
-        # Only use fallback if we haven't received a predicted message in the last 1.0 second
         if self._use_predicted_pose and (time.monotonic() - self._last_primary_time < 1.0):
             return
         with self._lock:
@@ -51,6 +56,15 @@ class PoseManager:
                 ps.header = msg.header
                 ps.pose = obj.pose
                 self._cache[obj.item] = ps
+        with self._queue_lock:
+            for obj in msg.objects:
+                if obj.item not in self.pose_queue:
+                    self.pose_queue.append(obj.item)
+
+    def pop_notify(self) -> str | None:
+        """消费一条位姿通知 (线程安全)。"""
+        with self._queue_lock:
+            return self.pose_queue.popleft() if self.pose_queue else None
 
     def get_pose(self, name: str, timeout_sec: float) -> PoseStamped | None:
         with self._lock:
