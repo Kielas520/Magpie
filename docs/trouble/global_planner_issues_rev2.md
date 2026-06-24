@@ -1,7 +1,7 @@
 # Global Planner 缺陷分析与优化方向 (v2)
 
 > 日期：2026-06-23
-> 基于真实运行日志 + 代码审计的复盘
+> 状态：缺陷分析 + 参数审计，优化方向待讨论
 
 ---
 
@@ -150,18 +150,10 @@ VLM ──Topic──→ /executor/task_json (acts[])
 
 ---
 
-## 6. 优化方向（讨论稿）
+## 6. 待办
 
-### 目标
+详见 `docs/design/global_planner_new_params.md`。
 
-废弃所有死掉的 Z 限位参数，让 workspace 做唯一物理限位，约束圆改为半径范围。
-
-### 具体
-
-1. **废弃参数**：删除 `grip_z_offset`、`grip_z_clamp`、`move_to_z_min_clamp`、`z_release_start_dist`、`z_release_end_dist`、`pose_wait_poll_sec`、`move_to_tracking_timeout_sec`、`gripper_cmd_delay_sec`、`servol_lookahead_time`、`servol_gain`
-2. **约束圆 → 半径范围**：拆为 `grasp_circle_radius_min`（最优触发半径）和 `grasp_circle_radius_max`（最大容忍半径）
-3. **GRIPPING phase 1 触发判定**：从 3D 球改回 2D XY 约束圆 + workspace 自然截停，废除手动 Z 目标
-   - `xy_dist < radius_min` → 立即触发夹紧
-   - `xy_dist < radius_max` AND EE 已稳定（被 workspace 挡住不再下探）→ 仍然触发
-4. **MOVING 阶段**：tracking 照旧，稳定后仍用 `track_circle_radius` + 姿态对齐判定是否 advance
-5. **剩下参数**：`track_z_offset` 仍用于定义跟踪高度；`lift_z_margin` 用于抓取后抬升
+- [ ] GRIPPING 触发从 3D 球改为沿轴分解（垂轴判定逼近 + 沿轴判定下探）
+- [ ] 参数清理：删除死参数，新增 `track_safe_dist_obj` / `ee_is_close_dist_tol` / `ee_obj_grip_dist_tol`
+- [ ] 低优：`best_alignment_axis` 改为以 TCP 朝向为参考
