@@ -10,10 +10,12 @@ ZHIPU_API_KEY = os.getenv("ZHIPU_API_KEY")
 
 # 检查必要环境变量是否存在
 if not TONGYI_API_KEY:
-    raise ValueError("请设置 TONGYI_API_KEY 环境变量")
+    print("WARNING: 未设置 TONGYI_API_KEY 环境变量，云端 Qwen 模型将不可用")
+    TONGYI_API_KEY = "EMPTY"
 
 if not ZHIPU_API_KEY:
-    raise ValueError("请设置 ZHIPU_API_KEY 环境变量")
+    print("WARNING: 未设置 ZHIPU_API_KEY 环境变量，云端 GLM 模型将不可用")
+    ZHIPU_API_KEY = "EMPTY"
 
 llm_configs = {
     "qwen3-vl-4b-instruct-4090": {

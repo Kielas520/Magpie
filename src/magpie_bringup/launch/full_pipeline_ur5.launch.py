@@ -19,7 +19,7 @@
 """
 
 import os
-from ament_index_python.packages import get_package_share_directory, get_package_share_path
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
@@ -27,8 +27,10 @@ from launch_ros.actions import Node
 
 
 def generate_launch_description():
-    calib_json = str(get_package_share_path('object_pose_pkg')
-                     / 'json/2026-06-03_22-33-07_calibration_cambase.json')
+    calib_json = os.path.join(
+        get_package_share_directory('object_pose_pkg'),
+        'json/2026-06-06_21-18-06_calibration_cambase.json'
+    )
 
     return LaunchDescription([
         DeclareLaunchArgument('robot_ip', default_value='192.168.10.174',
@@ -148,14 +150,14 @@ def generate_launch_description():
 
         # ── 7. 动作执行器 ────────────────────────────────────────────
         Node(
-            package='action_executor_pkg',
-            executable='action_executor_node',
-            name='action_executor_node',
+            package='global_planner_pkg',
+            executable='global_planner_node',
+            name='global_planner_node',
             output='screen',
             parameters=[
                 os.path.join(
-                    get_package_share_directory('action_executor_pkg'),
-                    'config', 'action_executor.yaml',
+                    get_package_share_directory('global_planner_pkg'),
+                    'config', 'global_planner.yaml',
                 ),
             ],
         ),
@@ -192,6 +194,22 @@ def generate_launch_description():
                     'config', 'robotiq_2f140.yaml',
                 ),
                 {'serial_port': LaunchConfiguration('gripper_port')},
+            ],
+        ),
+
+        # ── 10. 工作空间可视化 ──────────────────────────────────────
+        Node(
+            package='ur_rtde_control_pkg',
+            executable='workspace_visualizer',
+            name='workspace_visualizer',
+            output='screen',
+            parameters=[
+                {
+                    'global_planner_yaml': os.path.join(
+                        get_package_share_directory('global_planner_pkg'),
+                        'config', 'global_planner.yaml'
+                    )
+                }
             ],
         ),
 

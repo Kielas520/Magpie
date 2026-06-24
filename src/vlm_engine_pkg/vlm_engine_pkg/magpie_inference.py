@@ -2,12 +2,10 @@ import rclpy
 from rclpy.node import Node
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.callback_groups import ReentrantCallbackGroup
-from rclpy.action import ActionClient
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
 from cv_bridge import CvBridge
 from magpie_interfaces.srv import VlmCommand, StartTracking, StopTracking
-from magpie_interfaces.action import ExecuteTaskSequence
 import cv2
 import json
 import time
@@ -36,11 +34,11 @@ class VlmRobotNode(Node):
         self.command_srv = self.create_service(
             VlmCommand, '/vlm/task_command', self.command_callback,
             callback_group=self.srv_callback_group)
-        # 动作执行器 ActionClient（异步调用，不阻塞 /vlm/task_command 的响应）
-        # 对应 ActionExecutorNode 中的 ExecuteTaskSequence ActionServer
-        self.action_executor_client = ActionClient(
-            self, ExecuteTaskSequence, '/action_executor/execute'
-        )
+        # 动作执行器改为 Topic（fire-and-forget）
+        self.executor_task_pub = self.create_publisher(
+            String, '/executor/task_json', 10)
+        self.executor_state_sub = self.create_subscription(
+            String, '/executor/state', self._on_executor_state, 10)
 
         # 4. 发布处理后的图像（可视化）
         self.image_pub = self.create_publisher(Image, '/vlm/debug_image', 10)
@@ -51,6 +49,10 @@ class VlmRobotNode(Node):
             StartTracking, '/tracking/start', callback_group=self.srv_callback_group)
         self.tracking_stop_client = self.create_client(
             StopTracking, '/tracking/stop', callback_group=self.srv_callback_group)
+        self.kalman_stop_client = self.create_client(
+            StopTracking, '/kalman/stop', callback_group=self.srv_callback_group)
+        self.object_pose_stop_client = self.create_client(
+            StopTracking, '/object_pose/stop', callback_group=self.srv_callback_group)
 
         self.current_frame = None
         self.current_frame_msg = None  # 保存原始 ROS Image 消息，用于传递给 tracking
@@ -99,6 +101,11 @@ class VlmRobotNode(Node):
         self._display_running = False
         if self._display_thread.is_alive():
             self._display_thread.join(timeout=1.0)
+        if hasattr(self, 'bot') and self.bot is not None:
+            try:
+                self.bot.close()
+            except Exception:
+                pass
         return super().destroy_node(*args, **kwargs)
 
     def image_callback(self, msg):
@@ -109,7 +116,7 @@ class VlmRobotNode(Node):
     def command_callback(self, request, response):
         # 检查当前帧是否为空
         if self.current_frame is None:
-            self.get_logger().warn("尚未收到摄像头图像，无法处理指令")
+            self.get_logger().warning("尚未收到摄像头图像，无法处理指令")
             response.success = False
             response.result_json = ''
             response.message = '尚未收到摄像头图像'
@@ -137,7 +144,7 @@ class VlmRobotNode(Node):
         # 调用 LLM
         start = time.time()
         #将图像转换为base64编码，然后传递给LLM
-        result_text = self.bot.chat(prompt, img_base64)
+        result_text = self.bot.chat(prompt, img_base64, json_mode=True)
         elapsed = time.time() - start
         self.get_logger().info(f"LLM 指令生成用时: {elapsed:.2f} 秒")
 
@@ -145,7 +152,7 @@ class VlmRobotNode(Node):
         result_dict = self.bot.json_loads(result_text)
 
         if result_dict is None:
-            self.get_logger().warn("LLM 返回结果解析失败")
+            self.get_logger().warning("LLM 返回结果解析失败")
             response.success = False
             response.result_json = ''
             response.message = 'LLM 返回结果解析失败'
@@ -177,8 +184,9 @@ class VlmRobotNode(Node):
         response.result_json = result_json_str
         response.message = ''
 
-        # 然后在后台异步触发 ActionExecutor 的执行，不阻塞当前 service 回调
-        self._call_action_executor_async(result_json_str)
+        # fire-and-forget 发布到 global_planner
+        self.executor_task_pub.publish(String(data=result_json_str))
+        self.get_logger().info("已发送任务到 /executor/task_json")
 
         return response
 
@@ -200,74 +208,44 @@ class VlmRobotNode(Node):
                 if response.success:
                     self.get_logger().info(f"已停止跟踪: session_id={sid}")
                 else:
-                    self.get_logger().warn(f"停止跟踪失败 [{sid}]: {response.message}")
+                    self.get_logger().warning(f"停止跟踪失败 [{sid}]: {response.message}")
                     all_ok = False
             except Exception as e:
-                self.get_logger().warn(f"停止跟踪时出错 [{sid}]: {e}")
+                self.get_logger().warning(f"停止跟踪时出错 [{sid}]: {e}")
                 all_ok = False
+                
+            try:
+                response_k = self.kalman_stop_client.call(request)
+                if response_k.success:
+                    self.get_logger().info(f"已停止卡尔曼滤波: session_id={sid}")
+                else:
+                    self.get_logger().warning(f"停止卡尔曼滤波失败 [{sid}]: {response_k.message}")
+            except Exception as e:
+                self.get_logger().warning(f"停止卡尔曼滤波时出错 [{sid}]: {e}")
+
+            try:
+                response_o = self.object_pose_stop_client.call(request)
+                if response_o.success:
+                    self.get_logger().info(f"已停止3D位姿历史清理: session_id={sid}")
+                else:
+                    self.get_logger().warning(f"3D位姿历史清理失败 [{sid}]: {response_o.message}")
+            except Exception as e:
+                self.get_logger().warning(f"3D位姿历史清理时出错 [{sid}]: {e}")
+                
             if sid in self.current_tracking_session_ids:
                 self.current_tracking_session_ids.remove(sid)
         return all_ok
 
-    def _call_action_executor_async(self, result_json_str: str):
-        """异步调用 ActionExecutor Task Action，不阻塞 /vlm/task_command 的响应"""
-        # 快速检查 ActionServer 是否就绪，避免长时间阻塞
-        if not self.action_executor_client.server_is_ready():
-            self.get_logger().warn("ActionExecutor ActionServer 当前不可用，跳过动作执行")
-            return
-
-        goal = ExecuteTaskSequence.Goal()
-        goal.task_json = result_json_str
-
-        self.get_logger().info("向 ActionExecutor 发送任务序列 Action goal...")
-
-        send_goal_future = self.action_executor_client.send_goal_async(
-            goal,
-            feedback_callback=self._action_executor_feedback_callback,
-        )
-
-        def _goal_response_callback(fut):
-            try:
-                goal_handle = fut.result()
-                if not goal_handle.accepted:
-                    self.get_logger().warn("ActionExecutor 拒绝了任务执行请求")
-                    return
-
-                self.get_logger().info("ActionExecutor 接受了任务执行请求，等待结果...")
-                result_future = goal_handle.get_result_async()
-
-                def _result_callback(rfut):
-                    try:
-                        result = rfut.result().result
-                        self.get_logger().info(
-                            f"ActionExecutor 最终结果: success={result.success}, "
-                            f"actions_executed={result.actions_executed}, "
-                            f"error_message={result.error_message}"
-                        )
-                    except Exception as e:
-                        self.get_logger().error(f"获取 ActionExecutor 结果时出错: {e}")
-
-                result_future.add_done_callback(_result_callback)
-            except Exception as e:
-                self.get_logger().error(f"发送 ActionExecutor goal 时出错: {e}")
-
-        send_goal_future.add_done_callback(_goal_response_callback)
-
-    def _action_executor_feedback_callback(self, feedback_msg):
-        """接收来自 ActionExecutor 的进度反馈"""
-        fb = feedback_msg.feedback
-        self.get_logger().info(
-            f"[ActionExecutor 进度] {fb.current_index}/{fb.total} "
-            f"action={fb.current_action_type} msg={fb.message}"
-        )
+    def _on_executor_state(self, msg: String):
+        self.get_logger().info(f'[Executor 状态] {msg.data}')
 
     def _start_tracking_batch(self, objs):
         """单次调用 tracking 服务，传入本批全部对象；服务端会先关闭上次全部追踪器再创建本次的。"""
         if not self.tracking_start_client.wait_for_service(timeout_sec=2.0):
-            self.get_logger().warn("Tracking 服务不可用，跳过自动启动跟踪")
+            self.get_logger().warning("Tracking 服务不可用，跳过自动启动跟踪")
             return
         if self.current_frame_msg is None:
-            self.get_logger().warn("没有可用的帧，跳过启动跟踪")
+            self.get_logger().warning("没有可用的帧，跳过启动跟踪")
             return
 
         h, w = self.current_frame.shape[:2]
@@ -283,6 +261,20 @@ class VlmRobotNode(Node):
                 y2 = int(y2_raw * h / 1000.0)
             else:
                 x1, y1, x2, y2 = [int(v) for v in bbox_vlm]
+                
+            # 确保对小物体(或者 VLM 输出的单点坐标)有最小 bounding box 限制，否则 OSTrack 提取不到模板特征会瞬间跟丢
+            bw = x2 - x1
+            bh = y2 - y1
+            min_size = 48
+            if bw < min_size:
+                cx = x1 + bw // 2
+                x1 = max(0, cx - min_size // 2)
+                x2 = min(w, cx + min_size // 2)
+            if bh < min_size:
+                cy = y1 + bh // 2
+                y1 = max(0, cy - min_size // 2)
+                y2 = min(h, cy + min_size // 2)
+                
             object_names.append(obj_name)
             bboxes_flat.extend([float(x1), float(y1), float(x2 - x1), float(y2 - y1)])
             self.get_logger().info(f"[{obj_name}] 跟踪 bbox [x,y,w,h]: [{x1},{y1},{x2-x1},{y2-y1}]")
@@ -305,7 +297,7 @@ class VlmRobotNode(Node):
                         f"session_ids={self.current_tracking_session_ids}"
                     )
                 else:
-                    self.get_logger().warn(f"跟踪启动失败或部分失败: {resp.message}")
+                    self.get_logger().warning(f"跟踪启动失败或部分失败: {resp.message}")
             except Exception as e:
                 self.get_logger().error(f"调用跟踪服务时出错: {e}")
                 self.current_tracking_session_ids = []

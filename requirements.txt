@@ -13,6 +13,10 @@ looptick                   # 异步循环定时器
 
 # === 视觉追踪 (tracking_pkg) ===
 pyzmq                      # ZMQ 远程追踪 (可选)
+torch                      # OSTrack PyTorch 推理
+timm                       # OSTrack ViT backbone
+easydict                   # OSTrack 配置系统
+tensorboardX               # OSTrack 兼容性依赖
 
 # === 位姿估计 (object_pose_pkg) ===
 numpy<2                    # 数值计算 (低通滤波、TF 变换)

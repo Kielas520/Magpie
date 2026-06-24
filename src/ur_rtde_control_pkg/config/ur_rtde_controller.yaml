@@ -1,9 +1,45 @@
 /ur_rtde_controller_node:
   ros__parameters:
     robot_ip: "192.168.10.174"
-    speed: 0.50
+    speed: 1.0
+    servo_speed: 0.0
+    servo_time: 0.008
+    servo_control_rate: 125.0
+    servol_lookahead_time: 0.15
+    servol_gain: 300.0
     acceleration: 1.2
     timeout_sec: 30.0
     frame_id: "base_link"
     reconnect_attempts: 5
     reconnect_delay_sec: 3.0
+    home_joint_positions: [0.8012, -2.4541, 2.0399, -1.1393, -1.5782, 0.0230]
+    ruckig_max_jerk: [500.0, 500.0, 500.0, 500.0, 500.0, 500.0]
+    # ── 调试 ──
+    debug_replan: true
+    debug_timing: true    # 打印收包→IK→servoJ 每段耗时
+
+    # ── 控制模式 ─────────────────────────────────────────────────
+    # "cartesian": servoL (默认, Cartesian 空间)
+    # "joint":     servoJ (关节空间, 本地 IK + JointRuckig 插值)
+    control_mode: "joint"
+
+    # ── Joint 模式 (servoJ) 参数 ─────────────────────────────────
+    # 仅在 control_mode = "joint" 时生效
+    # UR5 关节最大速度约 180°/s = 3.14 rad/s
+    # 原 jerk=50 使 1° 微调需 ~130ms；提高 jerk 可大幅改善"跟手"响应
+    joint_ruckig_max_velocity: [3.14, 3.14, 3.14, 3.14, 3.14, 3.14]
+    joint_ruckig_max_acceleration: [25.0, 25.0, 25.0, 25.0, 25.0, 25.0]
+    joint_ruckig_max_jerk: [300.0, 300.0, 300.0, 300.0, 300.0, 300.0]
+
+    # IK 参数
+    # ik_max_error: 最大 IK 位置/朝向误差 (0 = 使用 UR 默认值 1e-10)
+    ik_max_error: 0.0
+    # ik_jump_reject_rad: 两次连续 IK 解之间的最大允许差异 (rad)
+    # 超过此阈值视为构型跳变，拒绝本次解
+    ik_jump_reject_rad: 1.0
+
+    # ── IK 求解器选择 ─────────────────────────────────────────────────
+    # "local" : Python 本地数值求解器 (Newton-Raphson, 零依赖, 推荐)
+    # "ur_rtde": UR5 内置 IK (getInverseKinematics, 需要主控脚本通道)
+    # "trac_ik": TRAC-IK 求解器 (需要先编译安装 trac_ik)
+    ik_solver_type: "local"

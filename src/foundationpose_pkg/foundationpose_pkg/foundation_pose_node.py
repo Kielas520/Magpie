@@ -13,8 +13,7 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 
-from foundationpose_pkg.remote_foundation_pose_client import RemoteFoundationPoseClient
-
+from foundationpose_pkg.foundation_pose_bridge import FoundationPoseBridge
 
 def rotmat_to_quaternion(R: np.ndarray) -> tuple[float, float, float, float]:
     """Rotation matrix (3x3) to quaternion x,y,z,w (geometry_msgs)."""
@@ -97,7 +96,8 @@ class FoundationPoseNode(Node):
     def __init__(self) -> None:
         super().__init__("foundation_pose_node")
 
-        self.declare_parameter("zmq_server", "tcp://127.0.0.1:5555")
+        self.declare_parameter("zmq_push_addr", "tcp://127.0.0.1:5555")
+        self.declare_parameter("zmq_sub_addr", "tcp://127.0.0.1:5556")
         self.declare_parameter("zmq_timeout_ms", 5000)
         self.declare_parameter("text_prompt", "")
         self.declare_parameter("mesh_path", "")
@@ -120,7 +120,8 @@ class FoundationPoseNode(Node):
 
         self.declare_parameter("max_update_rate_hz", 0.0)
 
-        self._zmq_server = self.get_parameter("zmq_server").get_parameter_value().string_value
+        self._zmq_push_addr = self.get_parameter("zmq_push_addr").get_parameter_value().string_value
+        self._zmq_sub_addr = self.get_parameter("zmq_sub_addr").get_parameter_value().string_value
         self._zmq_timeout_ms = int(self.get_parameter("zmq_timeout_ms").get_parameter_value().integer_value)
         if self._zmq_timeout_ms <= 0:
             self._zmq_timeout_ms = 5000
@@ -151,12 +152,13 @@ class FoundationPoseNode(Node):
         self._last_error_msg = ""
         self._error_log_counter = 0
 
-        self._client = RemoteFoundationPoseClient(
-            address=self._zmq_server,
-            timeout_ms=self._zmq_timeout_ms,
+        self._client = FoundationPoseBridge(
+            self._zmq_push_addr,
+            self._zmq_sub_addr
         )
+        self._client.start()
         self.get_logger().info(
-            f"ZMQ FoundationPose client: {self._zmq_server}, session={self._client.session_id}"
+            f"ZMQ FoundationPose client: push={self._zmq_push_addr}, sub={self._zmq_sub_addr}"
         )
 
         try:
@@ -197,7 +199,7 @@ class FoundationPoseNode(Node):
             self._tf_broadcaster = TransformBroadcaster(self)
 
         if not self._text_prompt:
-            self.get_logger().warn("参数 text_prompt 为空，init 将失败直到你设置有效提示词。")
+            self.get_logger().warning("参数 text_prompt 为空，init 将失败直到你设置有效提示词。")
 
     def destroy_node(self) -> bool:
         self._cleanup_client()
@@ -205,14 +207,9 @@ class FoundationPoseNode(Node):
 
     def _cleanup_client(self) -> None:
         try:
-            if self._client.initialized:
-                ok, reply = self._client.release()
-                if ok:
-                    self.get_logger().info("FoundationPose 远程会话已释放")
-                else:
-                    self.get_logger().warn(f"释放会话失败: {reply}")
+            self._client.send_reset("shutdown", "object", self._cam_k)
         except Exception as exc:
-            self.get_logger().warn(f"释放会话异常: {exc}")
+            self.get_logger().warning(f"释放会话异常: {exc}")
         try:
             self._client.close()
         except Exception:
@@ -291,28 +288,29 @@ class FoundationPoseNode(Node):
             )
             return
 
+        jpeg_bytes = cv2.imencode('.jpg', color_cv, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()
+        depth_raw = depth_u16.tobytes()
+        frame_id = str(color_msg.header.stamp.sec) + "_" + str(color_msg.header.stamp.nanosec)
+
         if not self._init_done:
-            ok, reply = self._client.init(
-                text_prompt=self._text_prompt,
-                cam_k=self._cam_k,
-                mesh_file=self._mesh_resolved,
-                color_frame=color_cv,
-                depth_frame=depth_u16,
-            )
-            if ok:
+            self._client.send_register(frame_id, "object", self._cam_k, jpeg_bytes, depth_raw, bbox=None)
+            res = self._client.receive(timeout_ms=self._zmq_timeout_ms)
+            if res and res.get("status") == "ok":
                 self._init_done = True
                 self.get_logger().info("FoundationPose init 成功")
                 self._last_error_msg = ""
             else:
-                msg = reply.get("msg", str(reply)) if isinstance(reply, dict) else str(reply)
+                msg = res.get("msg", str(res)) if isinstance(res, dict) else str(res)
                 self._log_throttled_error(f"FoundationPose init 失败: {msg}")
             return
 
-        ok, pose16, reply = self._client.update(color_cv, depth_u16)
-        if not ok or pose16 is None:
-            msg = reply.get("msg", str(reply)) if isinstance(reply, dict) else str(reply)
+        self._client.send_track(frame_id, "object", self._cam_k, jpeg_bytes, depth_raw)
+        res = self._client.receive(timeout_ms=self._zmq_timeout_ms)
+        if not res or res.get("status") != "ok" or "pose" not in res:
+            msg = res.get("msg", str(res)) if isinstance(res, dict) else str(res)
             self._log_throttled_error(f"FoundationPose update 失败: {msg}")
             return
+        pose16 = res["pose"]
 
         pose = pose16_to_msg(pose16)
         stamp = self.get_clock().now().to_msg()

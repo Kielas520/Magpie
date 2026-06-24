@@ -1,6 +1,175 @@
 # 开发变更日志
 
-> 最近更新：2026-06-04
+> 最近更新：2026-06-22
+
+---
+
+## 2026-06-22 — servoJ 关节空间控制 + IK 求解器 + Batch OSTrack
+
+### 新增 joint-space 控制通道
+
+- **双控制模式**：`control_mode` 参数切换 `cartesian`（servoL，默认）/ `joint`（servoJ）
+- **`rtde_session.py`**：RTDE 线程安全会话封装（重连、IK 分发、servo 周期管理）
+- **`ur5_ik_solver.py`**：Python Newton-Raphson 数值 IK（本地 / ur_rtde / trac_ik 三引擎）
+- **`JointRuckigInterpolator`**：关节空间 Ruckig OTG（[q1..q6] 弧度域，±π unwrap）
+
+### Cartesian → Joint 完整链路
+
+```
+arm_cmd → IK solve → JointRuckig.set_target()
+  → JointRuckig.step() → servoJ(q, ...) → UR5
+```
+
+IK 去重（0.5mm 死区）+ 跳变抑制（`ik_jump_reject_rad`）+ 连续失败保护（10 次→停）。
+
+### Global Planner 增强
+
+- 稳定检测：累积位移检查（3cm 阈值），防止 Kalman 平滑导致误触发
+- `debug_timing`：日志打印管道延迟（感知→规划，ms）
+- 位姿通知队列 `pop_notify()`
+
+### Object Pose 零分配重构
+
+- 预分配缓冲区消除每帧 small-array alloc
+- 按需形态学闭运算（有效像素 ≥ 70% 跳过）
+- 发布限流 15ms 间隔
+
+### OSTrack Batch + torch.compile
+
+- `track_batch()`：一次 forward 推理所有 session（B=3 ~62ms on GTX 1660）
+- GPU 能力检测（GTX 1660 无 Tensor Cores → 禁用 FP16）
+- `torch.compile` 预热（CE mask 必须为 bool tensor）
+- 时序统计每 100 帧输出
+
+### 参数变更
+
+| 参数 | 改前 | 改后 |
+|------|------|------|
+| `manual_predict_time` | 0.5 s | 0.15 s（匹配实测~80ms 延迟） |
+| `arm_cmd_rate` | 50 Hz | 100 Hz |
+| `use_fp16` | (none) | `false` |
+| `use_compile` | (none) | `false` |
+
+### 受影响文件
+
+详见 `docs/dev_log/2026-06-22.md`
+
+---
+
+## 2026-06-07 — 参考实现 RobotController
+
+### 新增
+
+- `others/RobotController/InstructionExecutor.py`（1485 行）：纯 Python 指令执行器参考实现
+- `others/RobotController/realTimeRuckig.py`（560 行）：Cartesian Ruckig 实时插值
+- `others/RobotController/realTimeRuckig_Quaternion.py`（541 行）：四元数 Ruckig 变体
+- 决策层与控制层架构中文文档
+- 更新包审计报告 `package_audit_all.md`
+
+详见 `docs/dev_log/2026-06-07.md`
+
+---
+
+## 2026-06-11 — global_planner 安全约束与抓取修复
+
+### 阶段一：工作空间安全
+
+- **3D 凸包约束**：基于 `scipy.spatial.ConvexHull` 面方程系统，替代简易 AABB
+- **射线求交钳制**：越界目标点通过射线与凸包表面精确求交，强制钳制在边界内
+- **跟踪对齐判定圆**：新增 `track_circle_radius`（0.06m），与 `grasp_circle_radius`（0.13m）分离实现双圆级联触发
+
+### 阶段二：动态姿态与跟踪控制
+
+- **动态姿态对齐开关**：`use_dynamic_orientation` 参数控制是否基于 6D 预测计算朝向
+- **跟踪停止功能**：状态机退出 MOVING 时停止 servoL，防止指令残留
+- **简化抓取轨迹**：移除冗余阶段细分，线性下探替代多阶段计算
+- **VLM 任务抢占**：新 JSON 随时中断当前 acts 队列
+
+### 阶段三：卡尔曼停止服务
+
+- 新增 `/kalman_predictor/stop` 服务，状态转换时冻结滤波输出
+- `global_planner` 集成 `KalmanStopClient`，MOVING→IDLE/GRIPPING 时调用
+
+### 受影响文件
+
+详见 `docs/dev_log/2026-06-11.md`
+
+---
+
+## 2026-06-10 — OSTrack + 3D 质心算法
+
+### 跟踪算法替换：CSRT → OSTrack-256
+
+- 基于 ONNX Runtime 推理，256×256 输入
+- 光照、遮挡、旋转场景下显著提升跟踪鲁棒性
+
+### 3D 质心优化
+
+- 底部 ROI 加权质心替代 bbox 中心单点深度
+- 深度直方图统计剔除离群值
+- 近距离冻结功能（`freeze_distance_threshold`）
+
+### 受影响文件
+
+- 新增：`ostrack_tracker.py`、`ostrack_migration.md`、`csrt_tracking_issues.md`
+- 修改：`object_pose_algorithm.py`、`object_pose_node.py`、`object_pose.yaml`
+
+详见 `docs/dev_log/2026-06-10.md`
+
+---
+
+## 2026-06-09 — 工作空间可视化 + 跟踪测试
+
+### 新增
+
+- `workspace_visualizer.py`：RViz 中绘制青色凸包线框
+- `tracking_test_node.py`：独立跟踪测试调试节点
+- `tracking_test_ur5.launch.py`：跟踪测试专用启动文件
+
+### 修改
+
+- `pose_manager.py`：`use_dynamic_orientation` 开关 + 完整 Pose 返回
+- Kalman 预测器参数微调
+
+详见 `docs/dev_log/2026-06-09.md`
+
+---
+
+## 2026-06-08 — 决策层重构 & 包重命名: global_executer → global_planner
+
+### 变更
+
+- `src/global_executer_pkg/` → `src/global_planner_pkg/`
+- `GlobalExecutorNode` → `GlobalPlannerNode`
+- 节点名 `global_executer_node` → `global_planner_node`
+- 所有相关文件（launch、config、setup.py、package.xml）同步更新
+- 更新所有文档引用和工具脚本
+
+详见 `docs/dev_log/2026-06-08.md`
+
+---
+
+## 2026-06-08 — 决策层重构设计定稿
+
+### 背景
+
+当前 Action 嵌套架构（`/action_executor/execute` → `/execute_pose`）同步阻塞导致实时性差，详见 `docs/architecture/trouble/tracking_defect_analysis.md`。
+
+### 设计内容
+
+- 新建 `global_planner_pkg` 替代 `action_executor_pkg`，完全放弃 ROS Action
+- VLM fire-and-forget（Topic），executor 抢占总线
+- moveTo 统领下探/抬升：Z 轴动态约束 + 约束圆触发抓取 + 轴对齐算法
+- ur_rtde_control 加 Topic 订阅，支持 servoL（跟踪）+ moveL（gohome）
+- vlm_engine ActionClient → Topic
+- gripper_pkg init 自动 release
+
+详见 `docs/architecture/design/decision_layer_refactor.md`
+
+### 受影响文件
+
+- 新增：`docs/architecture/design/decision_layer_refactor.md`
+- 更新：`docs/architecture/trouble/tracking_defect_analysis.md`（新增"架构根源：层级 Action 嵌套"一节）
 
 ---
 
@@ -24,6 +193,8 @@
 ### 参数
 
 新增 `depth_percentile`（默认 10.0）：越小越靠物体前表面，越大越抗噪偏后
+
+详见 `docs/dev_log/2026-06-04.md`
 
 ---
 

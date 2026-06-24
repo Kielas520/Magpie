@@ -69,12 +69,22 @@ class Kalman3D:
                       [0, 0, 0, 0,  0,  1]], dtype=np.float64)
 
         # 分离 XY 和 Z 轴的过程噪声
-        qp_xy = (pos_noise_xy * dt) ** 2
-        qp_z = (pos_noise_z * dt) ** 2
-        qv_xy = (vel_noise_xy * dt) ** 2
-        qv_z = (vel_noise_z * dt) ** 2
+        qp_xy = (pos_noise_xy**2) * (dt**3) / 3.0
+        q_cov_xy = (pos_noise_xy**2) * (dt**2) / 2.0
+        qv_xy = (vel_noise_xy**2) * dt
+
+        qp_z = (pos_noise_z**2) * (dt**3) / 3.0
+        q_cov_z = (pos_noise_z**2) * (dt**2) / 2.0
+        qv_z = (vel_noise_z**2) * dt
         
-        Q = np.diag([qp_xy, qp_xy, qp_z, qv_xy, qv_xy, qv_z])  
+        Q = np.array([
+            [qp_xy, 0, 0, q_cov_xy, 0, 0],
+            [0, qp_xy, 0, 0, q_cov_xy, 0],
+            [0, 0, qp_z, 0, 0, q_cov_z],
+            [q_cov_xy, 0, 0, qv_xy, 0, 0],
+            [0, q_cov_xy, 0, 0, qv_xy, 0],
+            [0, 0, q_cov_z, 0, 0, qv_z]
+        ], dtype=np.float64)  
 
         self.x = F @ self.x
         self.P = F @ self.P @ F.T + Q

@@ -1,0 +1,70 @@
+/global_planner_node:
+  ros__parameters:
+    # ── 位姿数据源 ──
+    pose_topic: "/object_pose/predicted"    # 主位姿源 (kalman)
+    pose_topic_fallback: "/object_pose/target"  # 备用 (object_pose 原始)
+    use_predicted_pose: true
+
+    # ── 悬停与安全高度 ──
+    z_safety_height: 0.40          # 远场 (>z_release_start) 最低 Z (m)
+    move_to_z_min_clamp: 0.25      # 下探硬限位 (m)，末端绝不低于此值
+    track_z_offset: 0.28           # moveTo 悬停时在物体上方的 Z 偏移 (m)
+    z_release_start_dist: 0.20     # XY 距目标小于此值开始释放 Z (m) [已弃用，grip 阶段接管]
+    z_release_end_dist: 0.05       # XY 距目标小于此值完全释放 Z (m) [已弃用]
+
+    # ── 抓取: 下探 → 夹紧 → 抬升 ──
+    grip_z_offset: 0.18           # 下探量 (m)，grip 时 Z = 物体Z + 此值
+    grip_z_clamp: 0.20             # grip 下探最低 Z 硬限位 (m)，防撞桌面
+    lift_z_margin: 0.20            # grip 完成后抬升量 (m)，加在 grip 目标 Z 上
+
+    # ── 末端接近偏移 ──
+    approach_x_offset: -0.0       # 从物体前表面向中心补偿的 X 偏移 (m)
+    approach_y_offset: 0.0        # Y 偏移 (m)
+    # ── 姿态控制 ──
+    use_dynamic_orientation: true  # 是否启用基于 6D 预测的动态姿态对齐
+    orientation_change_threshold: 0.1 # 四元数变化率阈值，防止执行器突变
+    # ── 抓取触发 ──
+    grasp_circle_radius: 0.13      # 约束圆半径 (m)，法兰 XY 距物体 < 此值 + 轴对齐 → 触发
+    track_circle_radius: 0.06      # 跟踪对齐判定圆半径 (m)，水平误差小于此值才允许下探
+
+    # ── 超时 ──
+    pose_timeout_sec: 3.0          # 位姿过期时间 (s)
+    pose_wait_timeout_sec: 5.0     # 等位姿超时 (s)，超时判定物体丢失
+    pose_wait_poll_sec: 0.1        # 等位姿轮询间隔 (s)
+    move_to_tracking_timeout_sec: 20.0  # moveTo 总超时 (s)
+    move_to_timeout_sec: 20.0      # 单次 moveTo 超时 (s)
+    move_to_stable_thresh: 0.02    # 物体移动超过此距离 (m) 重置稳定计时
+    move_to_stable_timeout: 3.0    # 物体稳定此时间 (s) 后退出跟踪
+
+    # ── 伺服 ──
+    arm_cmd_rate: 100.0            # arm_cmd 发布频率 (Hz)
+    servol_lookahead_time: 0.08    # UR5 servoL lookahead (s)
+    servol_gain: 300.0             # UR5 servoL gain
+
+    # ── gohome ──
+    ur5_gohome_pose: [-0.0078, -0.1653, 0.4332, -0.3864, -0.9223, -0.0093, 0.0005]  # [x,y,z,qx,qy,qz,qw]
+
+    # ── 末端朝下姿态 (UR5 四元数) ──
+    ee_down_orientation_x: 0.0
+    ee_down_orientation_y: -1.0
+    ee_down_orientation_z: 0.0
+    ee_down_orientation_w: 0.0
+
+    # ── 工作空间 (底面4点+顶面4点, 逆时针, 展平24元素) ──
+    workspace_corners: [-0.0100, -0.1674, 0.2467, -0.6147, -0.1237, 0.2364, -0.4842, -0.5672, 0.2412, -0.0572, -0.7436, 0.2412, 0.0757, -0.0902, 0.5873, -0.5530, -0.1506, 0.5888, -0.4190, -0.5833, 0.5066, -0.0754, -0.7141, 0.5067]
+
+    # ── 夹爪 ──
+    gripper_topic: "/gripper"
+    gripper_status_topic: "/gripper_status"
+    gripper_cmd_delay_sec: 1.0
+    gripper_grip_check_timeout: 3.0     # 闭合超时 (s)
+    gripper_release_check_timeout: 3.0   # 打开超时 (s)
+
+    # ── Topic 名 ──
+    task_json_topic: "/executor/task_json"
+    state_topic: "/executor/state"
+    arm_cmd_topic: "/arm_cmd"
+
+    # ── 调试 ──
+    debug_tracking: true
+    debug_timing: true    # 打印每帧时延: 感知→规划→伺服

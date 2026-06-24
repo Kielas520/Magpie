@@ -15,13 +15,12 @@ setup(
         (os.path.join('share', package_name, 'config'), glob('config/*.yaml')),
         (os.path.join('share', package_name, 'launch'), glob('launch/*.launch.py')),
     ],
-    install_requires=['setuptools', 'pyzmq'],
+    install_requires=['setuptools', 'pyzmq', 'torch', 'timm', 'easydict', 'tensorboardX'],
     zip_safe=True,
     maintainer='oscar',
     maintainer_email='happydrones123@gmail.com',
     description='Tracking ROS2 node with ZMQ remote tracker',
     license='Apache-2.0',
-    tests_require=['pytest'],
     entry_points={
         'console_scripts': [
             'local_tracking_node = tracking_pkg.local_tracking_node:main',

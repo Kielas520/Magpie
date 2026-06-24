@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 from typing import Any
-
 import numpy as np
-
+import cv2
 
 def is_valid_depth(depth_m: float, depth_min: float, depth_max: float) -> bool:
     return (
@@ -12,100 +11,15 @@ def is_valid_depth(depth_m: float, depth_min: float, depth_max: float) -> bool:
         and float(depth_min) < float(depth_m) < float(depth_max)
     )
 
-
-def get_depth_in_bbox(
-    depth_image: np.ndarray,
-    encoding: str,
-    cx: float,
-    cy: float,
-    box_width: float,
-    box_height: float,
-    depth_min: float,
-    depth_max: float,
-    roi_shrink: float = 0.4,
-    depth_percentile: float = 10.0,
-) -> tuple[float, float, float]:
-    """在 bbox 底部 1/3 区域取指定分位深度（兼顾前表面与抗噪，适合斜视抓取）。
-
-    Returns:
-        (depth_m, u_deproj, v_deproj) — depth_m=0.0 表示提取失败。
-        u_deproj/v_deproj 为底部 ROI 中心，用于反投影。
-    """
-    if depth_image is None or depth_image.size == 0:
-        return 0.0, 0.0, 0.0
-
-    depth_img_h, depth_img_w = depth_image.shape[:2]
-
-    # 水平方向：bbox 中心区域的宽度
-    shrink = float(np.clip(roi_shrink, 0.05, 1.0))
-    roi_w = max(1.0, float(box_width) * shrink)
-    roi_h = max(1.0, float(box_height) / 3.0)
-
-    # x 范围：bbox 水平中心
-    x0 = float(cx) - roi_w * 0.5
-    x_i = max(0, int(round(x0)))
-    x_j = min(depth_img_w, int(round(x0 + roi_w)))
-
-    # y 范围：bbox 底部 1/3（图像 y 轴向下，底部 = 大 y）
-    half_h = float(box_height) * 0.5
-    y_bottom = float(cy) + half_h
-    y0 = y_bottom - roi_h
-    y_i = max(0, int(round(y0)))
-    y_j = min(depth_img_h, int(round(y_bottom)))
-
-    if x_j <= x_i or y_j <= y_i:
-        return 0.0, 0.0, 0.0
-
-    roi = depth_image[y_i:y_j, x_i:x_j]
-    valid = roi[roi > 0]
-    if valid.size == 0:
-        return 0.0, 0.0, 0.0
-
-    if encoding == "16UC1":
-        valid_m = valid.astype(np.float32) * 0.001
-    elif encoding == "32FC1":
-        valid_m = valid.astype(np.float32)
-    else:
-        return 0.0, 0.0, 0.0
-
-    depth_m = float(np.percentile(valid_m, float(np.clip(depth_percentile, 0.0, 100.0))))
-    if not is_valid_depth(depth_m, depth_min, depth_max):
-        return 0.0, 0.0, 0.0
-
-    # 反投影点：底部 ROI 中心
-    u_deproj = float(cx)
-    v_deproj = y_bottom - roi_h * 0.5
-    return depth_m, u_deproj, v_deproj
-
-
-def deproject_to_3d(
-    u: float,
-    v: float,
-    depth_m: float,
-    fx: float,
-    fy: float,
-    cx: float,
-    cy: float,
-) -> tuple[float, float, float] | None:
-    if depth_m <= 0.0 or fx == 0.0 or fy == 0.0:
-        return None
-
-    x = (float(u) - float(cx)) * float(depth_m) / float(fx)
-    y = (float(v) - float(cy)) * float(depth_m) / float(fy)
-    z = float(depth_m)
-    return x, y, z
-
-
 def smooth_position(
     current: np.ndarray,
     previous: np.ndarray | None,
     alpha: float,
 ) -> np.ndarray:
     alpha = float(np.clip(alpha, 0.0, 1.0))
-    if previous is None or not (0.0 < alpha < 1.0):
+    if previous is None:
         return current
     return alpha * current + (1.0 - alpha) * previous
-
 
 def update_object_cache(
     object_name: str,
@@ -120,7 +34,6 @@ def update_object_cache(
     last_positions[object_name] = smoothed
     last_update_ns[object_name] = int(now_ns)
     return smoothed
-
 
 def prune_timeout(
     object_poses: dict[str, Any],
@@ -140,3 +53,143 @@ def prune_timeout(
             last_positions.pop(name, None)
             removed.append(name)
     return removed
+
+# Pre-allocated buffers reused across get_robust_3d_centroid calls to avoid
+# per-frame allocation of small arrays.  Keyed by (h, w) to handle varying ROI
+# sizes; in practice the ROI is stable once tracking converges.
+_buffer_roi_float: dict[tuple, np.ndarray] = {}
+_buffer_smoothed: dict[tuple, np.ndarray] = {}
+_buffer_closed: dict[tuple, np.ndarray] = {}
+_KERNEL_5x5 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+
+
+def _get_buf(cache: dict, shape: tuple, dtype: type) -> np.ndarray:
+    """Return a pre-allocated buffer, re-allocating only when shape changes."""
+    key = (shape[0], shape[1])
+    buf = cache.get(key)
+    if buf is None or buf.shape[:2] != shape[:2]:
+        buf = np.empty(shape, dtype=dtype)
+        cache[key] = buf
+    return buf
+
+
+def get_robust_3d_centroid(
+    depth_image: np.ndarray,
+    encoding: str,
+    cx_box: float,
+    cy_box: float,
+    box_width: float,
+    box_height: float,
+    depth_min: float,
+    depth_max: float,
+    roi_shrink: float,
+    fx: float,
+    fy: float,
+    cx_cam: float,
+    cy_cam: float
+) -> tuple[float, float, float] | None:
+    """
+    针对 2D 跟踪框，采用滤波、形态学闭运算、深度直方图分离，
+    并结合图像矩求取真实物理质心与截断均值，输出极其稳定的 3D 坐标。
+
+    所有中间缓冲区预分配并复用，消除每帧的 small-array alloc 抖动。
+    """
+    if depth_image is None or depth_image.size == 0:
+        return None
+
+    img_h, img_w = depth_image.shape[:2]
+
+    # 1. 计算 ROI 范围，利用 roi_shrink 适度收拢不稳定的边界
+    shrink = float(np.clip(roi_shrink, 0.05, 1.0))
+    w_roi = int(box_width * shrink)
+    h_roi = int(box_height * shrink)
+
+    u_min = max(0, int(cx_box - w_roi / 2))
+    u_max = min(img_w - 1, int(cx_box + w_roi / 2))
+    v_min = max(0, int(cy_box - h_roi / 2))
+    v_max = min(img_h - 1, int(cy_box + h_roi / 2))
+
+    if u_max <= u_min or v_max <= v_min:
+        return None
+
+    roi_depth = depth_image[v_min:v_max, u_min:u_max]       # view, no copy
+    rh, rw = roi_depth.shape[:2]
+
+    # 统一转换数据类型至米 (m) — 使用预分配缓冲区
+    roi_float_shape = (rh, rw)
+    if encoding == '16UC1':
+        roi_depth_m = _get_buf(_buffer_roi_float, roi_float_shape, np.float32)
+        np.multiply(roi_depth, 1.0 / 1000.0, out=roi_depth_m, dtype=np.float32)
+    elif encoding == '32FC1':
+        roi_depth_m = roi_depth.astype(np.float32)
+    else:
+        return None
+
+    # ===== 空间域滤波 =====
+    roi_depth_smoothed = _get_buf(_buffer_smoothed, roi_float_shape, np.float32)
+    cv2.medianBlur(roi_depth_m, 5, dst=roi_depth_smoothed)
+
+    # 基础掩膜：剥离出落在工作距离内的有效像素
+    valid_mask_raw = (roi_depth_smoothed >= depth_min) & (roi_depth_smoothed <= depth_max)
+
+    # 统计有效像素，少于阈值直接放弃
+    valid_count = int(np.count_nonzero(valid_mask_raw))
+    if valid_count < 20:
+        return None
+
+    # 形态学闭运算 — 仅当有效像素占比 < 70%（存在大量空洞）时才执行
+    fill_ratio = valid_count / (rh * rw)
+    if fill_ratio < 0.70:
+        valid_mask_8u = valid_mask_raw.view(np.uint8)  # zero-copy bool→uint8
+        closed_mask_8u = _get_buf(_buffer_closed, roi_float_shape, np.uint8)
+        cv2.morphologyEx(valid_mask_8u, cv2.MORPH_CLOSE, _KERNEL_5x5,
+                         dst=closed_mask_8u)
+        valid_mask = closed_mask_8u.view(bool)
+    else:
+        valid_mask = valid_mask_raw
+
+    valid_depths = roi_depth_smoothed[valid_mask]
+
+    if len(valid_depths) < 20:
+        return None
+
+    # 2. 建立深度直方图 (步长 0.05m = 5cm)
+    bins = np.arange(depth_min, depth_max + 0.05, 0.05)
+    hist, bin_edges = np.histogram(valid_depths, bins=bins)
+
+    # 3. 寻找显著的前景峰值
+    threshold = len(valid_depths) * 0.15
+    valid_peaks_indices = np.where(hist >= threshold)[0]
+
+    if len(valid_peaks_indices) == 0:
+        target_bin_idx = int(np.argmax(hist))
+    else:
+        target_bin_idx = valid_peaks_indices[0]
+
+    peak_min = bin_edges[target_bin_idx]
+    peak_max = bin_edges[target_bin_idx + 1]
+
+    # 4. 提取主峰区间内的有效掩膜与深度值
+    peak_mask = valid_mask & (roi_depth_smoothed >= peak_min) & (roi_depth_smoothed <= peak_max)
+    fg_depths = roi_depth_smoothed[peak_mask]
+
+    if len(fg_depths) == 0:
+        return None
+
+    # ===== 图像矩质心与截断均值 =====
+    # 直接用 bool mask 计算 moments（OpenCV 接受 bool 输入，内部按 0/1 处理）
+    M = cv2.moments(peak_mask.view(np.uint8))
+
+    if M["m00"] > 0:
+        u_c = u_min + M["m10"] / M["m00"]
+        v_c = v_min + M["m01"] / M["m00"]
+    else:
+        u_c = cx_box
+        v_c = cy_box
+
+    mean_z = float(np.mean(fg_depths))
+
+    x_center = (u_c - cx_cam) * mean_z / fx
+    y_center = (v_c - cy_cam) * mean_z / fy
+
+    return x_center, y_center, mean_z

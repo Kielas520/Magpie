@@ -12,6 +12,7 @@ import message_filters
 from sensor_msgs.msg import Image, CameraInfo
 from geometry_msgs.msg import PointStamped
 from magpie_interfaces.msg import TrackingResult, ObjectPose, ObjectPoseArray
+from magpie_interfaces.srv import StopTracking
 
 import tf2_ros
 import tf2_geometry_msgs   # 关键：必须导入，哪怕看起来“没用”
@@ -21,8 +22,7 @@ from geometry_msgs.msg import TransformStamped
 from cv_bridge import CvBridge
 import numpy as np
 from object_pose_pkg.object_pose_algorithm import (
-    deproject_to_3d,
-    get_depth_in_bbox,
+    get_robust_3d_centroid,
     prune_timeout,
     update_object_cache,
 )
@@ -60,8 +60,10 @@ class ObjectPoseNode(Node):
         self.declare_parameter("depth_percentile", 10.0)
         # 物体 TF 定时发布频率（Hz），持续发布以保证 TF 树中始终有最新变换（避免动态 TF 被 buffer  prune）
         self.declare_parameter("object_tf_publish_rate", 10.0)
-
-
+        # --- 新增：临近距离冻结阈值（米） ---
+        self.declare_parameter("proximity_freeze_distance", 0.15)
+        
+        self.proximity_freeze_distance = (self.get_parameter("proximity_freeze_distance").get_parameter_value().double_value)
         self.depth_min = self.get_parameter("depth_min").get_parameter_value().double_value
         self.depth_max = self.get_parameter("depth_max").get_parameter_value().double_value
 
@@ -124,11 +126,11 @@ class ObjectPoseNode(Node):
         self.tracking_sub = message_filters.Subscriber(self, TrackingResult, "/tracking/result")
         self.depth_sub = message_filters.Subscriber(self, Image, "/camera/depth/image_raw", qos_profile=depth_qos)
 
-        # 使用近似时间同步器（如果两个节点的时间戳不能做到完全一样，slop 是容忍的秒数误差）
+        # 使用近似时间同步器（queue_size=3 降低缓冲延迟，slop=0.05 更紧匹配）
         self.ts = message_filters.ApproximateTimeSynchronizer(
-            [self.tracking_sub, self.depth_sub], 
-            queue_size=10, 
-            slop=0.1
+            [self.tracking_sub, self.depth_sub],
+            queue_size=3,
+            slop=0.05
         )
         self.ts.registerCallback(self._on_sync_data)
         # 使用深度图对应的内参
@@ -157,9 +159,29 @@ class ObjectPoseNode(Node):
             self._tf_timer = self.create_timer(period_sec, self._timer_publish_object_tfs)
         else:
             self._tf_timer = None
+            
+        # 增加清空历史记录的 StopTracking 服务
+        self._stop_srv = self.create_service(StopTracking, "/object_pose/stop", self._stop_callback)
+
+        # Publish throttle: only publish ObjectPoseArray at most once every
+        # _pub_interval_ms.  Prevents N redundant publishes per frame when
+        # tracking N objects (each sync callback was publishing the full array).
+        self._pub_interval_ns = 15_000_000  # 15 ms → max ~66 Hz
+        self._last_pub_ns = 0
 
         self.get_logger().info("object_pose_node started.")
 
+    def _stop_callback(self, request, response):
+        """服务回调：清空所有目标的三维位姿平滑缓存记录"""
+        count = len(self._last_positions)
+        self._last_positions.clear()
+        self._object_poses.clear()
+        self._object_last_stamp.clear()
+        
+        response.success = True
+        response.message = f"Cleared {count} object pose histories."
+        self.get_logger().info(f"Object pose stop requested. {response.message}")
+        return response
 
     def _init_intrinsics(self) -> None:
         self._camera_frame_from_depth = None
@@ -209,17 +231,50 @@ class ObjectPoseNode(Node):
         if pos_base is None:
             return
         
-        #
         now_ns = self.get_clock().now().nanoseconds
         pos_now = np.array(pos_base, dtype=np.float64)
-        pos_smooth = update_object_cache(
-            object_name=obj_name,
-            current_position=pos_now,
-            now_ns=now_ns,
-            alpha=self.position_smoothing_alpha,
-            last_positions=self._last_positions,
-            last_update_ns=self._object_last_stamp,
-        )
+
+        # ==========================================
+        # 临近距离冻结 (Proximity Freezing) 逻辑
+        # ==========================================
+        freeze_update = False
+        # 只有当该物体已经有历史稳定位置，且启用了冻结阈值时才进行判断
+        if obj_name in self._last_positions and self.proximity_freeze_distance > 0.0:
+            last_pos = self._last_positions[obj_name]
+            # 遍历缓存中其他的物体
+            for other_name, other_pos in self._last_positions.items():
+                if other_name != obj_name:
+                    dist = np.linalg.norm(last_pos - other_pos)
+                    if dist < self.proximity_freeze_distance:
+                        freeze_update = True
+                        break
+        
+        if freeze_update:
+            # 如果触发冻结：丢弃 pos_now，沿用上一次稳定坐标
+            pos_smooth = self._last_positions[obj_name]
+            # 手动更新时间戳，防止被 prune_timeout 剔除
+            self._object_last_stamp[obj_name] = now_ns
+            
+            # 调试日志限频，避免刷屏
+            if not hasattr(self, "_freeze_log_counter"):
+                self._freeze_log_counter = 0
+            self._freeze_log_counter += 1
+            if self._freeze_log_counter % 30 == 0:
+                self.get_logger().info(
+                    f"[{obj_name}] Proximity frozen! (Distance to another object < {self.proximity_freeze_distance}m)"
+                )
+        else:
+            # 如果安全：正常走卡尔曼/平滑滤波更新
+            pos_smooth = update_object_cache(
+                object_name=obj_name,
+                current_position=pos_now,
+                now_ns=now_ns,
+                alpha=self.position_smoothing_alpha,
+                last_positions=self._last_positions,
+                last_update_ns=self._object_last_stamp,
+            )
+        # ==========================================
+
         stamp = depth_msg.header.stamp 
         #TODO:这里后续会用foundation_pose_node.py进行替换
         obj_pose = ObjectPose()
@@ -247,14 +302,16 @@ class ObjectPoseNode(Node):
             timeout_ns=timeout_ns,
         )
 
-        # 发布当前所有已跟踪物体的 ObjectPoseArray（一份消息包含多个物体）
-        arr = ObjectPoseArray()
-        arr.header.stamp = stamp
-        arr.header.frame_id = self.base_frame
-        for pose in self._object_poses.values():
-            pose.header.stamp = stamp
-            arr.objects.append(pose)
-        self.pose_pub.publish(arr)
+        # 发布当前所有已跟踪物体的 ObjectPoseArray（每个同步周期限发一次）
+        if now_ns - self._last_pub_ns >= self._pub_interval_ns:
+            arr = ObjectPoseArray()
+            arr.header.stamp = stamp
+            arr.header.frame_id = self.base_frame
+            for pose in self._object_poses.values():
+                pose.header.stamp = stamp
+                arr.objects.append(pose)
+            self.pose_pub.publish(arr)
+            self._last_pub_ns = now_ns
 
         if not hasattr(self, "_first_publish_logged"):
             self.get_logger().info(
@@ -269,14 +326,16 @@ class ObjectPoseNode(Node):
 
     # --- Helpers ---
 
-    def _get_xyz_from_bbox(
-        self,
-        bbox,
-        depth_image: np.ndarray,
-        encoding: str,
+    def _get_xyz_from_bbox(self,
+                        bbox,
+                        depth_image: np.ndarray,
+                        encoding: str,
         ) -> tuple[float, float, float] | None:
-        """给定 bbox，使用底部区域最小深度返回相机坐标系下 (X,Y,Z)。"""
+        """给定 bbox，使用改进的 K-Means 前景分离和 3D 质心算法提取相机坐标系下 (X,Y,Z)。"""
         if depth_image is None:
+            return None
+
+        if None in (self._fx, self._fy, self._cx, self._cy) or self._fx == 0.0 or self._fy == 0.0:
             return None
 
         u = float(bbox.center.position.x)
@@ -284,42 +343,32 @@ class ObjectPoseNode(Node):
         w = float(bbox.size_x)
         h = float(bbox.size_y)
 
-        depth_m, u_proj, v_proj = get_depth_in_bbox(
+        # 调用新的 3D 质心计算算法
+        xyz_cam = get_robust_3d_centroid(
             depth_image=depth_image,
             encoding=encoding,
-            cx=u,
-            cy=v,
+            cx_box=u,
+            cy_box=v,
             box_width=w,
             box_height=h,
             depth_min=self.depth_min,
             depth_max=self.depth_max,
             roi_shrink=self.depth_roi_shrink,
-            depth_percentile=self.depth_percentile,
-        )
-        if depth_m <= 0.0:
-            return None
-
-        if None in (self._fx, self._fy, self._cx, self._cy):
-            return None
-
-        xyz = deproject_to_3d(
-            u=u_proj,
-            v=v_proj,
-            depth_m=depth_m,
             fx=float(self._fx),
             fy=float(self._fy),
-            cx=float(self._cx),
-            cy=float(self._cy),
+            cx_cam=float(self._cx),
+            cy_cam=float(self._cy)
         )
-        if xyz is None:
-            return None
-        X_cam, Y_cam, Z_cam = xyz
 
-        # 调试日志限频：每 50 帧打印一次
-        if hasattr(self, "_track_log_counter"):
-            self._track_log_counter += 1
-        else:
+        if xyz_cam is None:
+            return None
+
+        X_cam, Y_cam, Z_cam = xyz_cam
+
+        # 调试日志限频：每 30 帧打印一次
+        if not hasattr(self, "_track_log_counter"):
             self._track_log_counter = 0
+        self._track_log_counter += 1
 
         if self._track_log_counter % 30 == 0:
             self.get_logger().info(
@@ -375,7 +424,7 @@ class ObjectPoseNode(Node):
                 )
 
         # ── Fallback: 旧的硬编码 mic_link → camera_link ──────────────
-        self.get_logger().warn(
+        self.get_logger().warning(
             "No calibration JSON provided. "
             "Using hardcoded mic_link → camera_link (legacy)."
         )
@@ -420,7 +469,7 @@ class ObjectPoseNode(Node):
                 timeout=Duration(seconds=0.1),
             )
         except Exception as exc:  # noqa: BLE001
-            self.get_logger().warn(
+            self.get_logger().warning(
                 f"TF transform failed: {camera_frame} -> {self.base_frame}: {exc}"
             )
             return None
