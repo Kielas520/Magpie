@@ -1,7 +1,7 @@
 # Global Planner 缺陷分析与优化方向 (v2)
 
-> 日期：2026-06-23
-> 状态：缺陷分析 + 参数审计，已修复 (2026-06-24)
+> 日期：2026-06-23，更新 2026-06-24
+> 状态：持续跟踪
 
 ---
 
@@ -58,7 +58,20 @@ _step_gripping phase 1:
 
 所有 `goto`/`track` 指令必经 `clamp_to_workspace`，目标是 0.20 还是 0.00 没有区别 — workspace 凸包底面约 0.24，**下层限位完全由 geometry 决定**。
 
-### 问题三：move_to_z_min_clamp 被 track_z_offset 垫死
+### 问题三：perp_dist 参考点错误 — approach 偏移导致 stable 永不触发（已修复）
+
+**表现**：EE 精确跟踪到 target 位置（误差 ~1mm），但 `stable` 始终为 0.0s，永远无法从 MOVING 推进到 GRIPPING。
+
+**日志特征**：
+```
+[track] #1610 obj=(-0.268,-0.531,0.085) perp=0.070  target=(-0.318,-0.481,0.365)  ee=(-0.317,-0.482,0.365) stable=0.0s
+```
+
+**根因**：`_step_moving` 中 `perp_dist` 计算的是 **EE 到物体中心轴** 的距离（`global_planner_node.py:401-403`），但 target 本身叠加了 `approach_x_offset=-0.05` + `approach_y_offset=0.05`，导致 target 偏移物体中心 `√(0.05²+0.05²)≈0.071m`。EE 完美跟踪到 target 后，perp_dist ≈ 0.07 > `ee_is_close_dist_tol(0.06)`，`close_enough` 永远为 False，稳定计时器每帧被重置。
+
+**修复**：将 `perp_dist` 的参考点从 `obj_pt`（物体中心）改为 `target`（含 approach 偏移的目标位姿），使垂轴距离判定与发布的 track 目标一致。修改后 perp_dist ≈ 0.001 ≪ 0.06，稳定 3 秒后正常推进。
+
+### 问题四：move_to_z_min_clamp 被 track_z_offset 垫死
 
 **链路**：
 ```
@@ -156,4 +169,5 @@ VLM ──Topic──→ /executor/task_json (acts[])
 - [x] 参数清理：删除 14 个死参数，新增 3 个
 - [x] `hit_max` 误触发：`stalled(2s)` 替代 `_check_ee_stable(0.5s)`
 - [x] `_build_track_pose` 方向修正（`+axis` → `-axis`）
+- [x] perp_dist 参考点从物体中心改为 target 位置（解决 approach offset 导致 stable 永不触发）
 - [ ] 低优：`best_alignment_axis` 改为以 TCP 朝向为参考

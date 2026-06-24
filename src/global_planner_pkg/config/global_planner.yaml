@@ -10,12 +10,12 @@
     ee_is_close_dist_tol: 0.06      # 法平面内垂轴误差阈值，≤ 此值判定逼近到位 (m)
 
     # ── 抓取: 下探 → 夹紧 → 抬升 ──
-    ee_obj_grip_dist_tol: [0.14, 0.23]  # 沿轴 1D 距离范围 [min, max] (m)
+    ee_obj_grip_dist_tol: [0.19, 0.25]  # 沿轴 1D 距离范围 [min, max] (m)
     lift_z_margin: 0.0             # 抓取完成后抬升量 (m)，加在抓取记录的实际下探量上
 
     # ── 末端接近偏移 ──
-    approach_x_offset: -0.0       # 从物体前表面向中心补偿的 X 偏移 (m)
-    approach_y_offset: 0.0        # Y 偏移 (m)
+    approach_x_offset: -0.05       # 从物体前表面向中心补偿的 X 偏移 (m)
+    approach_y_offset: 0.05        # Y 偏移 (m)
 
     # ── 姿态控制 ──
     use_dynamic_orientation: true  # 是否启用基于 6D 预测的动态姿态对齐

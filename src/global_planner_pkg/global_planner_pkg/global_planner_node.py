@@ -392,15 +392,17 @@ class GlobalPlannerNode(Node):
         if self._stable_since == 0.0:
             self._stable_since = time.monotonic()
 
-        # 计算法平面内垂轴距离
+        target = self._build_track_pose(obj_pose)
+
+        # 计算法平面内垂轴距离（以目标位姿为参考，包含 approach 偏移）
         axis = self._compute_align_axis()
         with self._ee_lock:
             ee = self._ee_pose
         perp_dist = 0.0
         if ee is not None:
-            v = [ee.pose.position.x - obj_pt.x,
-                 ee.pose.position.y - obj_pt.y,
-                 ee.pose.position.z - obj_pt.z]
+            v = [ee.pose.position.x - target.pose.position.x,
+                 ee.pose.position.y - target.pose.position.y,
+                 ee.pose.position.z - target.pose.position.z]
             v_para = [axis[0] * (v[0]*axis[0] + v[1]*axis[1] + v[2]*axis[2]),
                       axis[1] * (v[0]*axis[0] + v[1]*axis[1] + v[2]*axis[2]),
                       axis[2] * (v[0]*axis[0] + v[1]*axis[1] + v[2]*axis[2])]
@@ -424,8 +426,6 @@ class GlobalPlannerNode(Node):
                 if accum_dist > 0.03:   # 3cm 累积位移 → 物体还在动, 重置计时
                     self._stable_since = time.monotonic()
                     self._stable_start_obj_pt = obj_pt
-
-        target = self._build_track_pose(obj_pose)
 
         # Check if the target is out of the workspace (cyan bounding box)
         if not self._constraint.check_workspace(target):

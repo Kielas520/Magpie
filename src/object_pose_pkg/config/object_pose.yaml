@@ -7,7 +7,7 @@
     camera_frame: "camera_base"
     pose_cache_timeout: 0.5
     depth_roi_shrink: 0.4
-    depth_percentile: 10.0
+    depth_percentile: 25.0
     object_tf_publish_rate: 10.0
     startup_warmup_sec: 2.0
     calibration_json: ""  # ← 必填！独立 launch 时需覆盖，否则回退到 legacy mic_link→camera_link  # ← 必填！独立 launch 时需覆盖，否则回退到 legacy mic_link→camera_link

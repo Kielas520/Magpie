@@ -8,6 +8,7 @@ from rclpy.qos import (
 )
 from rclpy.time import Time
 import message_filters
+import time as _time
 
 from sensor_msgs.msg import Image, CameraInfo
 from geometry_msgs.msg import PointStamped
@@ -160,6 +161,11 @@ class ObjectPoseNode(Node):
         else:
             self._tf_timer = None
             
+        # 停止标志：防止 stop 后新到消息重新填充缓存（恶性bug修复）
+        self._stopped = False
+        self._stop_time = 0.0
+        self._stop_resume_timeout = 3.0  # 3秒后若仍有新session数据到来则自动恢复
+
         # 增加清空历史记录的 StopTracking 服务
         self._stop_srv = self.create_service(StopTracking, "/object_pose/stop", self._stop_callback)
 
@@ -172,11 +178,14 @@ class ObjectPoseNode(Node):
         self.get_logger().info("object_pose_node started.")
 
     def _stop_callback(self, request, response):
-        """服务回调：清空所有目标的三维位姿平滑缓存记录"""
+        """服务回调：清空所有目标的三维位姿平滑缓存记录，并设置停止标志"""
         count = len(self._last_positions)
         self._last_positions.clear()
         self._object_poses.clear()
         self._object_last_stamp.clear()
+        
+        self._stopped = True
+        self._stop_time = _time.monotonic()
         
         response.success = True
         response.message = f"Cleared {count} object pose histories."
@@ -216,6 +225,15 @@ class ObjectPoseNode(Node):
     # --- 回调函数修改 ---
     def _on_sync_data(self, tracking_msg: TrackingResult, depth_msg: Image) -> None:
         # 此时进入回调的 tracking_msg 和 depth_msg 是时间戳严格对齐的一组数据！
+
+        # 停止保护：stop 后拒绝处理在途/残留消息，防止缓存被重新填充
+        if self._stopped:
+            if _time.monotonic() - self._stop_time > self._stop_resume_timeout:
+                self._stopped = False
+                self.get_logger().info("Object pose auto-resumed (stop timeout elapsed, expecting new session)")
+            else:
+                return
+
         if not tracking_msg.tracking_success:
             return
             

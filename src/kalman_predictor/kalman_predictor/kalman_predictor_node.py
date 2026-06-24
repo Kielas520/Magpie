@@ -8,6 +8,7 @@ kalman_predictor_node — 结合前馈预测与动态参数热更新的 6D 卡�
 
 import numpy as np
 import rclpy
+import time as _time
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, HistoryPolicy, ReliabilityPolicy
 from rcl_interfaces.msg import SetParametersResult
@@ -92,6 +93,10 @@ class KalmanPredictorNode(Node):
         self._timer = self.create_timer(1.0 / self._publish_rate, self._timer_cb)
 
         # ── 5. 新增服务：停止滤波 / 清空历史 ──────────────────────────────────
+        # 停止保护标志：防止 stop 后新到消息重新创建 tracker（恶性bug修复）
+        self._stopped = False
+        self._stop_time = 0.0
+        self._stop_resume_timeout = 3.0
         self._stop_srv = self.create_service(StopTracking, "/kalman/stop", self._stop_callback)
 
         self.get_logger().info(
@@ -105,12 +110,15 @@ class KalmanPredictorNode(Node):
         )
 
     def _stop_callback(self, request, response):
-        """服务回调：清空所有卡尔曼滤波器实例和历史状态"""
+        """服务回调：清空所有卡尔曼滤波器实例和历史状态，并设置停止标志"""
         count = len(self._trackers)
         self._trackers.clear()
         self._last_obs_time.clear()
         self._last_predict_time.clear()
         self._observed.clear()
+        
+        self._stopped = True
+        self._stop_time = _time.monotonic()
         
         response.success = True
         response.message = f"Cleared {count} kalman trackers."
@@ -159,6 +167,15 @@ class KalmanPredictorNode(Node):
 
     def _on_target(self, msg: ObjectPoseArray):
         """订阅回调：处理真实观测帧，推进物理模型并实施滤波校准"""
+
+        # 停止保护：stop 后拒绝处理在途/残留消息，防止 tracker 被重新创建
+        if self._stopped:
+            if _time.monotonic() - self._stop_time > self._stop_resume_timeout:
+                self._stopped = False
+                self.get_logger().info("Kalman predictor auto-resumed (stop timeout elapsed, expecting new session)")
+            else:
+                return
+
         now = self.get_clock().now().nanoseconds * 1e-9
 
         for obj in msg.objects:
