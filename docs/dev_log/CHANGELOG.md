@@ -1,6 +1,72 @@
 # 开发变更日志
 
-> 最近更新：2026-06-11
+> 最近更新：2026-06-22
+
+---
+
+## 2026-06-22 — servoJ 关节空间控制 + IK 求解器 + Batch OSTrack
+
+### 新增 joint-space 控制通道
+
+- **双控制模式**：`control_mode` 参数切换 `cartesian`（servoL，默认）/ `joint`（servoJ）
+- **`rtde_session.py`**：RTDE 线程安全会话封装（重连、IK 分发、servo 周期管理）
+- **`ur5_ik_solver.py`**：Python Newton-Raphson 数值 IK（本地 / ur_rtde / trac_ik 三引擎）
+- **`JointRuckigInterpolator`**：关节空间 Ruckig OTG（[q1..q6] 弧度域，±π unwrap）
+
+### Cartesian → Joint 完整链路
+
+```
+arm_cmd → IK solve → JointRuckig.set_target()
+  → JointRuckig.step() → servoJ(q, ...) → UR5
+```
+
+IK 去重（0.5mm 死区）+ 跳变抑制（`ik_jump_reject_rad`）+ 连续失败保护（10 次→停）。
+
+### Global Planner 增强
+
+- 稳定检测：累积位移检查（3cm 阈值），防止 Kalman 平滑导致误触发
+- `debug_timing`：日志打印管道延迟（感知→规划，ms）
+- 位姿通知队列 `pop_notify()`
+
+### Object Pose 零分配重构
+
+- 预分配缓冲区消除每帧 small-array alloc
+- 按需形态学闭运算（有效像素 ≥ 70% 跳过）
+- 发布限流 15ms 间隔
+
+### OSTrack Batch + torch.compile
+
+- `track_batch()`：一次 forward 推理所有 session（B=3 ~62ms on GTX 1660）
+- GPU 能力检测（GTX 1660 无 Tensor Cores → 禁用 FP16）
+- `torch.compile` 预热（CE mask 必须为 bool tensor）
+- 时序统计每 100 帧输出
+
+### 参数变更
+
+| 参数 | 改前 | 改后 |
+|------|------|------|
+| `manual_predict_time` | 0.5 s | 0.15 s（匹配实测~80ms 延迟） |
+| `arm_cmd_rate` | 50 Hz | 100 Hz |
+| `use_fp16` | (none) | `false` |
+| `use_compile` | (none) | `false` |
+
+### 受影响文件
+
+详见 `docs/dev_log/2026-06-22.md`
+
+---
+
+## 2026-06-07 — 参考实现 RobotController
+
+### 新增
+
+- `others/RobotController/InstructionExecutor.py`（1485 行）：纯 Python 指令执行器参考实现
+- `others/RobotController/realTimeRuckig.py`（560 行）：Cartesian Ruckig 实时插值
+- `others/RobotController/realTimeRuckig_Quaternion.py`（541 行）：四元数 Ruckig 变体
+- 决策层与控制层架构中文文档
+- 更新包审计报告 `package_audit_all.md`
+
+详见 `docs/dev_log/2026-06-07.md`
 
 ---
 
