@@ -6,7 +6,7 @@
 
 Magpie 是一个端到端的机器人操作系统。用户输入自然语言指令（如"把红色杯子放到蓝色篮子里"），系统通过 VLM 多模态大模型理解意图，CSRT 视觉跟踪锁定目标，深度投影恢复 3D 位姿，最终驱动 UR5 机械臂完成抓取任务。
 
-系统运行在单台 Ubuntu 22.04 工作站上。感知由 Azure Kinect DK 提供 30 FPS 同步 RGB-D，机械臂通过 RTDE（TCP 500Hz）直连控制，无需 MoveIt 和 `ur_robot_driver`。内置 12 态 EKF Kalman 预测器（Numba JIT）补偿感知到执行的延迟，z 轴电子围栏和实时急停保障安全。
+系统运行在单台 Ubuntu 22.04 工作站上。感知由 Azure Kinect DK 提供 30 FPS 同步 RGB-D，决策层由 `global_planner_pkg` 通过纯 Topic 驱动状态机（取代传统 ROS Action），机械臂通过 RTDE（TCP 500Hz + 50Hz servoL 实时位姿流）直连控制，无需 MoveIt 和 `ur_robot_driver`。内置 12 态 EKF Kalman 预测器（Numba JIT）补偿感知到执行的延迟，z 轴电子围栏和实时急停保障安全。
 
 支持多目标动态跟踪重规划、Robotiq 2F-140 夹爪控制、语音指令入口（开发中）、FoundationPose 6-DoF 位姿估计（实验性）。
 
@@ -58,7 +58,7 @@ source ~/magpie_ws/install/setup.bash
 ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
 ```
 
-预期：`k4a_ros_device_node` 发布 `/camera/color/image_raw` 和 `/camera/depth/image_raw`，`vlm_robot_node` 注册 `/vlm/task_command` 服务，`ur_rtde_controller_node` 连接成功并发布 TF，`action_executor_node` 就绪。用 `ros2 node list` 验证（应看到 7+ 个节点）。
+预期：`k4a_ros_device_node` 发布 `/camera/color/image_raw` 和 `/camera/depth/image_raw`，`vlm_robot_node` 注册 `/vlm/task_command` 服务，`ur_rtde_controller_node` 连接成功并发布 TF，`global_planner_node` 自动 gohome → IDLE。用 `ros2 node list` 验证（应看到 11+ 个节点）。
 
 发送测试指令：
 
@@ -79,7 +79,7 @@ VLM 返回 JSON 任务图，执行器开始跟踪目标、计算位姿、驱动�
 | [tracking_pkg](src/tracking_pkg/README.md) | CSRT 多目标视觉跟踪 |
 | [object_pose_pkg](src/object_pose_pkg/docs/README.md) | 2D bbox + 深度 → base_link 下 3D 位姿 |
 | [kalman_predictor](src/kalman_predictor/README.md) | 12 态 EKF 前馈预测（Numba JIT） |
-| [action_executor_pkg](src/action_executor_pkg/README.md) | 任务执行引擎（moveTo/grip/release） |
+| [global_planner_pkg](src/global_planner_pkg/README.md) | **核心** Topic 驱动状态机（取代 action_executor） |
 | [ur_rtde_control_pkg](src/ur_rtde_control_pkg/README.md) | UR5 RTDE 笛卡尔控制（moveL/stopL, 500Hz） |
 | [gripper_pkg](src/gripper_pkg/README.md) | Robotiq 2F-140 夹爪串口控制 |
 | [voice_command_pkg](src/voice_command_pkg/README.md) | 语音指令桥接（ASR → VLM） |
@@ -109,7 +109,7 @@ VLM 返回 JSON 任务图，执行器开始跟踪目标、计算位姿、驱动�
 
 | 文档 | 内容 |
 |------|------|
-| [启动指南](docs/startup/bringup.md) | 完整启动流程、参数、逐节点调试 |
+| [启动指南](docs/startup/bringup.md) | Topic 驱动架构启动流程、参数、逐节点调试 |
 | [UR5 操作指南](docs/startup/using_the_ur5.md) | RTDE 配置、控制参数、故障排查 |
 | [Piper 操作指南](docs/startup/using_the_piper.md) | Piper 机械臂实操与安全规范 |
 | [开发日志](docs/dev_log/) | 每日开发记录 |
@@ -129,7 +129,7 @@ echo $ROS_DOMAIN_ID   # 所有终端应统一为 211
 # VLM 返回 success=False — API Key 缺失或过期
 echo $TONGYI_API_KEY
 
-# UR5 无响应 — 检查网络和 ActionServer
+# UR5 无响应 — 检查网络和 Topic
 ping <robot_ip>
-ros2 action list | grep execute_pose
+ros2 topic list | grep arm_cmd
 ```

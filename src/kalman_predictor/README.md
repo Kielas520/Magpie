@@ -4,7 +4,7 @@
 
 ## Overview
 
-传送带场景下，从相机拍到物体到机械臂真正运动有 100-250ms 系统延迟，CSRT 追踪输出的是"上一帧位置"。本节点插入在 `object_pose_pkg` 和 `action_executor_pkg` 之间，对每个物体维护 6 维 CV Kalman 滤波器 (`[px, py, pz, vx, vy, vz]`)，先滤波平滑噪声，再根据预测模式叠加前馈提前量。同时检测追踪跳变 (CSRT 丢帧乱跟)，位姿跳变超阈值自动重启滤波器。
+传送带场景下，从相机拍到物体到机械臂真正运动有 100-250ms 系统延迟，追踪输出的是"上一帧位置"。本节点插入在 `object_pose_pkg` 和 `global_planner_pkg` 之间，对每个物体维护 6 维 CV Kalman 滤波器 (`[px, py, pz, vx, vy, vz]`)，先滤波平滑噪声，再根据预测模式叠加前馈提前量。同时检测追踪跳变 (丢帧乱跟)，位姿跳变超阈值自动重启滤波器。
 
 ## Dependencies
 
@@ -26,14 +26,7 @@ ros2 run kalman_predictor kalman_predictor_node \
   --ros-args -p predict_mode:=hybrid -p manual_predict_time:=0.1
 ```
 
-接入主链路:
-```bash
-# 原有链路不变, 插入预测节点, action_executor 指向 predicted
-ros2 launch kalman_predictor kalman_predictor.launch.py
-ros2 run action_executor_pkg action_executor_node \
-  --ros-args -p pose_topic:=/object_pose/predicted \
-              -p state_pose_topic:=/object_pose/target
-```
+接入主链路 (full_pipeline_ur5.launch.py 已自动包含):
 
 ## 预测模式
 

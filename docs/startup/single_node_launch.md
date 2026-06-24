@@ -33,8 +33,8 @@ Layer 2 (可视化)
   └─ RViz Marker (object_pose_pkg / marker_node) → /object_pose/predicted_markers
 
 Layer 3 (任务执行)
-  └─ 动作执行器 (action_executor_pkg)   → /action_executor/execute (Action)
-                                           → /execute_pose (Action)
+  └─ 全局执行器 (global_planner_pkg)    → /executor/task_json (Topic)
+                                           → /arm_cmd (Topic, goto/track)
 
 Layer 4 (硬件控制)
   ├─ UR5 RTDE (ur_rtde_control_pkg)     → TF: base_link→right_arm_flange_link
@@ -179,26 +179,26 @@ ros2 run object_pose_pkg object_pose_marker_node --ros-args \
 
 ## Layer 3 — 任务执行
 
-### 动作执行器
+### 全局执行器 (global_planner)
 
 ```bash
-ros2 launch action_executor_pkg action_executor.launch.py
+ros2 launch global_planner_pkg global_planner.launch.py
 ```
 
 关键参数（默认从 YAML 读取，也可 `ros2 run` 覆盖）：
 
 ```bash
-ros2 run action_executor_pkg action_executor_node --ros-args \
-  -p ee_down_orientation:="[0.0, 1.0, 0.0, 0.0]" \
-  -p move_to_z_offset:=0.22 \
-  -p grip_z_clamp:=0.24 \
-  -p move_to_tracking_timeout_sec:=20.0
+ros2 run global_planner_pkg global_planner_node --ros-args \
+  -p grasp_circle_radius:=0.10 \
+  -p z_safety_height:=0.35 \
+  -p arm_cmd_rate:=50.0
 ```
 
 验证：
 
 ```bash
-ros2 action list | grep execute
+ros2 topic echo /executor/state     # 应显示: GOHOME → IDLE
+ros2 topic echo /arm_cmd            # GOHOME 期间持续下发，IDLE 后停止
 ```
 
 ---
@@ -234,7 +234,7 @@ ros2 run ur_rtde_control_pkg ur_rtde_controller_node --ros-args \
 验证：
 
 ```bash
-ros2 action list | grep execute_pose
+ros2 topic list | grep arm_cmd
 ros2 run tf2_tools view_frames  # 确认 base_link → right_arm_flange_link 链存在
 ```
 
@@ -301,7 +301,7 @@ ros2 launch foundationpose_pkg foundation_pose.launch.py \
 | `vlm_engine_pkg` | `vlm_engine.launch.py` | `config/vlm_engine.yaml` | 1 | 否（同上） |
 | `tracking_pkg` | `local_tracking.launch.py` | `config/tracking.yaml` | 1 | 否（同上） |
 | `kalman_predictor` | `kalman_predictor.launch.py` | `config/kalman_predictor.yaml` | 1 | 否（同上） |
-| `action_executor_pkg` | `action_executor.launch.py` | `config/action_executor.yaml` | 1 | 否（同上） |
+| `global_planner_pkg` | `global_planner.launch.py` | `config/global_planner.yaml` | 1 | 否（同上） |
 | `ur_rtde_control_pkg` | `ur_rtde_controller.launch.py` | `config/ur_rtde_controller.yaml` | 1 | 否（同上） |
 | `gripper_pkg` | `gripper.launch.py` | `config/robotiq_2f140.yaml` | 1 | 否（同上） |
 | `voice_command_pkg` | `voice_command.launch.py` | `config/voice_command.yaml` | 1 | 否（同上） |
@@ -348,7 +348,7 @@ sleep 3
 ros2 run object_pose_pkg object_pose_marker_node --ros-args -p topic:=/object_pose/predicted &
 
 # Layer 3
-ros2 launch action_executor_pkg action_executor.launch.py &
+ros2 launch global_planner_pkg global_planner.launch.py &
 sleep 2
 
 # Layer 4
@@ -363,7 +363,7 @@ wait
 
 ```bash
 # Layer 3
-ros2 launch action_executor_pkg action_executor.launch.py &
+ros2 launch global_planner_pkg global_planner.launch.py &
 sleep 2
 
 # Layer 4

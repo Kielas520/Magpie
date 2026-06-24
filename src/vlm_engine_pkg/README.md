@@ -21,7 +21,7 @@ VLM 推理引擎 — 系统的核心大脑，接收自然语言指令、拍摄�
 | `/vlm/task_command` | `VlmCommand` (srv) | Server | 接收文本指令，返回 JSON 结果 |
 | `/tracking/start` | `StartTracking` (srv) | Client | 启动目标追踪 |
 | `/tracking/stop` | `StopTracking` (srv) | Client | 停止追踪 |
-| `/action_executor/execute` | `ExecuteTaskSequence` (action) | Client | 触发动作执行 |
+| `/executor/task_json` | `std_msgs/String` | Pub | 触发 global_planner 任务 (Topic, 取代 V1 Action) |
 
 ## Usage
 

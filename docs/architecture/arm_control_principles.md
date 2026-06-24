@@ -52,7 +52,7 @@ motion_status、ctrl_mode、err_code 都由固件回报，你的代码只能**�
 
 ## 目标位姿如何生成
 
-`action_executor_pkg` 中的 `_build_move_to_hover_pose`:
+`global_planner_pkg` 中的位姿生成逻辑 (原 `action_executor_pkg` 演进而来):
 
 ```python
 target.pose.position.x = obj_pose.x + move_to_x_offset    # -0.05
@@ -107,7 +107,7 @@ while 未超时:
   → Tracking: 持续更新 bbox
   → Object Pose: 2D + 深度图 → 3D XYZ
   → Kalman: 平滑预测
-  → Action Executor: moveTo(视觉伺服) → grip(下探+夹取) → release(释放)
-    → /execute_pose → UR5 RTDE / Piper SDK
+  → Global Planner: 状态机 (GOHOME→IDLE→MOVING→GRIPPING→RELEASING)
+    → /arm_cmd (Topic, mode=goto/mode=track) → UR5 RTDE / Piper SDK
       → IK → 轨迹 → 电机 → 末端到达
 ```

@@ -1,6 +1,6 @@
 # magpie_interfaces
 
-Magpie 项目的公共 ROS 2 接口定义包，集中管理所有自定义 Action、Message 和 Service。
+Magpie 项目的公共 ROS 2 接口定义包，集中管理所有自定义 Message 和 Service。（V1 Action 已废弃删除，改用 Topic 通信）
 
 ## Overview
 
@@ -12,13 +12,6 @@ Magpie 项目的公共 ROS 2 接口定义包，集中管理所有自定义 Actio
 - Build: `rosidl_default_generators`, `rosidl_interface_packages`
 
 ## Interfaces
-
-### Actions
-
-| Action | Goal | Result | Feedback |
-|--------|------|--------|----------|
-| `ExecutePose` | `target_pose` (PoseStamped) | `success`, `error_message` | `current_pose`, `progress`, `time_remaining` |
-| `ExecuteTaskSequence` | `task_json` (string) | `success`, `actions_executed`, `error_message`, `result_json` | `current_index`, `total`, `current_action_type`, `message` |
 
 ### Messages
 
@@ -40,8 +33,7 @@ Magpie 项目的公共 ROS 2 接口定义包，集中管理所有自定义 Actio
 ## Usage
 
 ```python
-from magpie_interfaces.action import ExecutePose, ExecuteTaskSequence
-from magpie_interfaces.msg import TrackingResult, ObjectPose, ObjectPoseArray
+from magpie_interfaces.msg import TrackingResult, ObjectPose, ObjectPoseArray, ArmCmd
 from magpie_interfaces.srv import VlmCommand, StartTracking, StopTracking
 ```
 
@@ -49,8 +41,6 @@ from magpie_interfaces.srv import VlmCommand, StartTracking, StopTracking
 
 ```
 magpie_interfaces/
-├── action/ExecutePose.action
-├── action/ExecuteTaskSequence.action
 ├── msg/InferenceResult.msg
 ├── msg/TrackingResult.msg
 ├── msg/ObjectPose.msg

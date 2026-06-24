@@ -12,17 +12,18 @@
        │             → 反投影 → TF 变换 → base_link 下 3D 坐标
        │             → /object_pose/target
        │
-       └─→ action_executor_pkg: 解析 acts[]，按序执行
-              moveTo → 读物体位姿 → 算目标位姿 → /execute_pose
-              grip   → 下探 + 闭合夹爪 + 抬升
-              release → 张开 + 抬升
+        └─→ global_planner_pkg: 状态机解析 acts[]，按序执行
+               状态机: GOHOME → IDLE → MOVING → GRIPPING → RELEASING
+               moveTo → 50Hz servoL 跟踪 + 稳定检测 → 约束圆触发 grip
+               grip   → 四阶段闭环: 下探 → 夹紧 → 检测 → 抬升
+               release → 张开 + 抬升
 ```
 
 **注意:** VLM 输出的 JSON 只有 2D 像素 bbox (`[x1,y1,x2,y2]`)，不是 3D 位置。真实 3D 坐标由 object_pose_pkg 用深度图 + 追踪框反投影算出。
 
-## Q2: `/execute_pose` 由谁实现？
+## Q2: `/arm_cmd` Topic 由谁订阅？
 
-`ur_rtde_control_pkg` — UR5 RTDE 直连，通过 `moveL()` 调用 UR5 控制器内置 IK，TCP:30004 500Hz 反馈。
+`ur_rtde_control_pkg` — UR5 RTDE 直连。`mode=goto` 通过 `moveL()` 调用 UR5 控制器内置 IK，`mode=track` 通过 `servoL()` 实现 50Hz 实时位姿流。TCP:30004 500Hz 反馈。
 
 ## Q3: 谁在做 IK？
 
@@ -69,14 +70,14 @@ else:
 
 ## Q6: 夹爪如何控制？
 
-`action_executor_pkg` 通过 `robotiq_2f140_node` 控制 Robotiq 2F-140 夹爪（Modbus RTU 串口），已集成在 `full_pipeline_ur5.launch.py` 中。
+`global_planner_pkg` 通过 `/gripper` Topic 控制 `robotiq_2f140_node`（Modbus RTU 串口），已集成在 `full_pipeline_ur5.launch.py` 中。
 
 ## Q7: RTDE 连接失败怎么排查？
 
 1. `ping <robot_ip>` — 网络通不通
 2. UR5 Polyscope 中确认 External Control 已打开，端口 30004
 3. 固件版本 >= 5.9，RTDE 协议版本匹配
-4. 检查 `ros2 action list | grep execute_pose` 确认 ActionServer 已注册
+4. 检查 `ros2 topic list | grep arm_cmd` 确认 Topic 已注册
 
 ## Q9: 第一次上真机注意事项？
 
@@ -113,7 +114,7 @@ ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
 ## Q9: 第一次上真机注意事项？
 
 - 确认急停按钮释放
-- 确认 RTDE 连接正常 (`ros2 action list | grep execute_pose`)
+- 确认 RTDE 连接正常 (`ros2 topic list | grep arm_cmd`)
 - 确认夹爪串口已接 (`ls /dev/ttyUSB0`)
 - 先 `rtde_speed:=0.1` 低速测试再调高速度
 - 机械臂工作范围内无障碍物
@@ -124,8 +125,8 @@ RTDE 反馈通过 `rtde_receiver` 实时获取：关节角度、末端位姿、T
 
 ## Q11: `/preset_pose` 话题被谁消费？
 
-**无人消费**。`vlm_engine_pkg` 发布 `"grasp_pose"` 字符串后紧跟 `time.sleep(2)` — 硬编码等待，无确认机制。这是一个设计未完成的 topic。
+**无人消费**。`vlm_engine_pkg` 发布 `"grasp_pose"` 字符串后紧跟 `time.sleep(2)` — 硬编码等待，无确认机制。这是一个设计未完成的 topic，在 V2 架构中已被 `/executor/task_json` 取代。
 
 ## Q12: moveOut / clean / handOver 能用吗？
 
-**尚未实现**。VLM 可能输出这些动作类型，但 `action_executor` 只会 warn + skip。当前仅支持 `moveTo`、`grip`、`release`。
+**尚未实现**。VLM 可能输出这些动作类型，但 `global_planner` 只会 warn + skip。当前仅支持 `moveTo`、`grip`、`release`。

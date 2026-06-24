@@ -1,4 +1,8 @@
-# Action Executor 架构设计
+# Action Executor 架构设计（已归档）
+
+> **此架构已被 `global_planner_pkg` (Topic 驱动) 取代。**
+> 当前系统使用纯 Topic 通信，无 ROS Action。
+> 参考：[new_planner_design.md](new_planner_design.md) | [bringup.md](../startup/bringup.md)
 
 连接 VLM 模型输出(JSON)和机械臂控制的关键中间层，解析 VLM 生成的 JSON 指令，根据动作类型执行相应的机械臂操作，并通过订阅物体位姿 topic 获取目标物体的三维坐标。
 

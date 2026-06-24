@@ -12,7 +12,7 @@
 |---|-----|------|------|
 | 1 | **global_planner** | `global_planner_node.py` | **多线程数据竞争**：`_on_task` 回调非原子性地修改 `self._acts`、`self._act_index`，而定时器线程 `_state_machine_loop` 无锁读取这些变量，极易引发 `IndexError` 或状态机崩溃。 |
 | 2 | **ur_rtde_control** | `ur_rtde_controller_node.py:177-186` | **死锁**：`_ensure_connected()` 内部使用了 `with self._ctrl_lock:`，紧接着调用了同样试图获取 `_ctrl_lock` 的 `_connect_rtde()`，导致线程自锁。 |
-| 3 | **magpie_bringup** | `full_pipeline_ur5.launch.py:150-161` | **启动错误**：Launch 文件仍在启动已废弃的 `action_executor_pkg`，并未替换为新的 `global_planner_pkg`。 |
+| 3 | **magpie_bringup** | ~~`full_pipeline_ur5.launch.py:150-161`~~ | ~~启动错误：Launch 文件仍在启动废弃的 action_executor_pkg~~ → **已修复**：现使用 `global_planner_pkg`。 |
 | 4 | **magpie_bringup** | `full_pipeline_ur5.launch.py:22,30` | **启动崩溃**：导入并使用 `get_package_share_path`，ROS2 低版本中会引发异常（应改为 `get_package_share_directory`）。 |
 | 5 | **magpie_interfaces** | `CMakeLists.txt:12-20` | **编译崩溃**：硬编码了 Conda Python 3.10 的绝对路径。在非 Conda 环境或 Python 版本不匹配时，会导致编译失败。 |
 | 6 | **tracking_pkg** | `local_tracking_node.py:84` | **启动崩溃**：`cv2.TrackerCSRT.create()` 在 OpenCV ≥4.5.1 中已被移至 `cv2.legacy`，运行直接抛出 AttributeError 异常。 |
