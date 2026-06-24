@@ -1,6 +1,32 @@
 # 开发变更日志
 
-> 最近更新：2026-06-22
+> 最近更新：2026-06-24
+
+---
+
+## 2026-06-24 — Global Planner 核心重构：沿轴分解 + 参数清理
+
+### 架构变革
+
+- **从世界 Z 轴切到对齐轴（Alignment Axis）**：MOVING 跟踪位置、GRIPPING 下探方向、RELEASING 抬升方向全部以对齐轴（当前 Z-down）为基准
+- **约束圆 → 沿轴分解**：垂轴分量 = 法平面逼近判定，沿轴分量 = 下探深度判定
+- **唯一限位**：`clamp_to_workspace`（ConvexHull 射线求交）是所有位置指令的最终仲裁者，中间所有 Z 限位参数删除
+
+### 参数清理
+
+- 新增 3 参数：`track_safe_dist_obj`、`ee_is_close_dist_tol`、`ee_obj_grip_dist_tol`
+- 删除 14 参数：`track_z_offset`、`grasp_circle_radius`、`track_circle_radius`、`grip_z_offset`、`grip_z_clamp`、`move_to_z_min_clamp`、`z_release_start_dist`、`z_release_end_dist`、`z_safety_height`、`pose_wait_poll_sec`、`move_to_tracking_timeout_sec`、`gripper_cmd_delay_sec`、`servol_lookahead_time`、`servol_gain`
+
+### Bug 修复
+
+- GRIPPING 3D 球距离 → 沿轴 1D 距离（修复高物体高空截胡 + 矮物体永不触发）
+- GRIPPING 误触发：`hit_max + stalled(2s 无新低 d_para)` 替代 `hit_max + _check_ee_stable(0.5s)`
+- `_build_track_pose` 目标 Z 方向写反（`+axis` → `-axis`）
+
+### Constraint 精简
+
+- 移除 `z_clamp`、`check_grasp_trigger`、`check_track_trigger`（3 死方法）
+- 构造函数 7 参 → 1 参
 
 ---
 

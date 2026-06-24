@@ -1,7 +1,7 @@
 # Global Planner 缺陷分析与优化方向 (v2)
 
 > 日期：2026-06-23
-> 状态：缺陷分析 + 参数审计，优化方向待讨论
+> 状态：缺陷分析 + 参数审计，已修复 (2026-06-24)
 
 ---
 
@@ -150,10 +150,10 @@ VLM ──Topic──→ /executor/task_json (acts[])
 
 ---
 
-## 6. 待办
+## 6. 修复与待办
 
-详见 `docs/design/global_planner_new_params.md`。
-
-- [ ] GRIPPING 触发从 3D 球改为沿轴分解（垂轴判定逼近 + 沿轴判定下探）
-- [ ] 参数清理：删除死参数，新增 `track_safe_dist_obj` / `ee_is_close_dist_tol` / `ee_obj_grip_dist_tol`
+- [x] GRIPPING 触发从 3D 球改为沿轴分解（垂轴判定逼近 + 沿轴判定下探）  
+- [x] 参数清理：删除 14 个死参数，新增 3 个
+- [x] `hit_max` 误触发：`stalled(2s)` 替代 `_check_ee_stable(0.5s)`
+- [x] `_build_track_pose` 方向修正（`+axis` → `-axis`）
 - [ ] 低优：`best_alignment_axis` 改为以 TCP 朝向为参考
