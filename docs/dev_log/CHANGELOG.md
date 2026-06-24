@@ -4,7 +4,14 @@
 
 ---
 
-## 2026-06-24 — Global Planner 核心重构：沿轴分解 + 参数清理
+## 2026-06-24 — Global Planner 核心重构 + object_pose/kalman 停止后消息残留修复
+
+### 📌 关键 Bug 修复：stop 后消息残留
+
+- **object_pose_node**: `_stop_callback` 仅清空缓存但未阻止 `_on_sync_data` 重新填充 → 新增 `_stopped` 标志，stop 后 3 秒内拒绝处理所有在途/残留消息，超时自动恢复
+- **kalman_predictor_node**: 同机制，`_on_target` 入口检查防止 stop 后重新创建 tracker
+- 根因：异步 `/tracking/stop` + `ApproximateTimeSynchronizer` buffer + ROS2 队列残留消息在 stop 后仍流入回调
+- 连锁影响：object_pose 继续发 `/object_pose/target` → kalman 重建 tracker → marker 继续显示 → "消息残留且不更新"
 
 ### 架构变革
 
