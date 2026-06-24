@@ -30,7 +30,7 @@ git clone --recurse-submodules -b feature/q5-dual-arm \
 cd ~/magpie_ws
 pip install torch==2.5.1+cu121 torchvision==0.20.1+cu121 \
   --index-url https://download.pytorch.org/whl/cu121
-conda create -n kielas python=3.10 -y && conda activate kielas
+conda create -n magpie python=3.10 -y && conda activate magpie
 pip install catkin_pkg empy colcon-common-extensions
 pip install -r src/magpie/requirements.txt
 

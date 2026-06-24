@@ -1,12 +1,10 @@
 #!/bin/bash
-# Source script for magpie_ws_test workspace
-# This script sources the workspace so that ur5_description and ur_moveit_config are available
+# Magpie 工作空间 source 脚本
+# Usage: source source_workspace.sh
 
 source /opt/ros/humble/setup.bash
-source ~/magpie_ws_test/install/setup.bash
+source ~/Magpie/install/setup.bash
 
-echo "magpie_ws_test workspace sourced successfully!"
+echo "Magpie workspace sourced successfully!"
 echo "Available packages:"
-echo "  - ur5_description"
-
-echo "  - ur_moveit_config"
+ros2 pkg list | grep -E "magpie|gripper|kalman|tracking|object_pose|global_planner|ur_rtde|vlm_engine|voice_command|foundationpose" || echo "  (workspace not yet built — run colcon build first)"
