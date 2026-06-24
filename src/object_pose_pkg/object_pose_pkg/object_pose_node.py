@@ -234,6 +234,18 @@ class ObjectPoseNode(Node):
         now_ns = self.get_clock().now().nanoseconds
         pos_now = np.array(pos_base, dtype=np.float64)
 
+        if not hasattr(self, "_debug_log_counter"):
+            self._debug_log_counter = 0
+        self._debug_log_counter += 1
+        if self._debug_log_counter % 10 == 0:
+            prev = self._last_positions.get(obj_name)
+            prev_str = f"  prev=({prev[0]:.4f},{prev[1]:.4f},{prev[2]:.4f})" if prev is not None else "  prev=None"
+            self.get_logger().info(
+                f"[dbg] cam_frame={camera_frame}  "
+                f"cam=({X_cam:.4f},{Y_cam:.4f},{Z_cam:.4f})  "
+                f"-> base=({pos_now[0]:.4f},{pos_now[1]:.4f},{pos_now[2]:.4f}){prev_str}"
+            )
+
         # ==========================================
         # 临近距离冻结 (Proximity Freezing) 逻辑
         # ==========================================
@@ -274,6 +286,13 @@ class ObjectPoseNode(Node):
                 last_update_ns=self._object_last_stamp,
             )
         # ==========================================
+
+        if self._debug_log_counter % 10 == 0:
+            self.get_logger().info(
+                f"[dbg] smooth: raw=({pos_now[0]:.4f},{pos_now[1]:.4f},{pos_now[2]:.4f})  "
+                f"-> smooth=({pos_smooth[0]:.4f},{pos_smooth[1]:.4f},{pos_smooth[2]:.4f})  "
+                f"alpha={self.position_smoothing_alpha}"
+            )
 
         stamp = depth_msg.header.stamp 
         #TODO:这里后续会用foundation_pose_node.py进行替换
@@ -357,7 +376,9 @@ class ObjectPoseNode(Node):
             fx=float(self._fx),
             fy=float(self._fy),
             cx_cam=float(self._cx),
-            cy_cam=float(self._cy)
+            cy_cam=float(self._cy),
+            depth_percentile=self.depth_percentile,
+            debug=True,
         )
 
         if xyz_cam is None:

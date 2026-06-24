@@ -86,7 +86,9 @@ def get_robust_3d_centroid(
     fx: float,
     fy: float,
     cx_cam: float,
-    cy_cam: float
+    cy_cam: float,
+    depth_percentile: float = 10.0,
+    debug: bool = False,
 ) -> tuple[float, float, float] | None:
     """
     针对 2D 跟踪框，采用滤波、形态学闭运算、深度直方图分离，
@@ -188,8 +190,35 @@ def get_robust_3d_centroid(
         v_c = cy_box
 
     mean_z = float(np.mean(fg_depths))
+    median_z = float(np.median(fg_depths))
+    z_min = float(np.min(fg_depths))
+    z_max = float(np.max(fg_depths))
 
-    x_center = (u_c - cx_cam) * mean_z / fx
-    y_center = (v_c - cy_cam) * mean_z / fy
+    depth_percentile = float(np.clip(depth_percentile, 0.0, 100.0))
+    if depth_percentile > 0.0:
+        z_used = float(np.percentile(fg_depths, depth_percentile))
+    else:
+        z_used = mean_z
 
-    return x_center, y_center, mean_z
+    x_center = (u_c - cx_cam) * z_used / fx
+    y_center = (v_c - cy_cam) * z_used / fy
+
+    if debug:
+        import sys
+        peak_pct = len(fg_depths) / max(1, valid_count) * 100
+        peak_info = ", ".join(
+            [f"{bin_edges[i]:.3f}-{bin_edges[i+1]:.3f}:{int(hist[i])}" for i in range(len(hist)) if hist[i] >= threshold]
+        )
+        sys.stderr.write(
+            f"[depth-debug] bbox=({cx_box:.0f},{cy_box:.0f}) {box_width:.0f}x{box_height:.0f}  "
+            f"shrink={shrink:.2f}  ROI={rw}x{rh}  valid={valid_count}  fill={fill_ratio:.0%}\n"
+        )
+        sys.stderr.write(
+            f"[depth-debug] histogram peaks (>=15%): [{peak_info}]\n"
+            f"[depth-debug] target_bin={target_bin_idx}  "
+            f"depth_range=[{peak_min:.4f}, {peak_max:.4f}]  "
+            f"fg_pixels={len(fg_depths)}/{valid_count}({peak_pct:.0f}%)\n"
+            f"[depth-debug] fg_depth: min={z_min:.4f}  p{depth_percentile:.0f}={z_used:.4f}  median={median_z:.4f}  mean={mean_z:.4f}  max={z_max:.4f}\n"
+        )
+
+    return x_center, y_center, z_used

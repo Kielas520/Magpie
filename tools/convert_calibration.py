@@ -28,14 +28,15 @@ from scipy.spatial.transform import Rotation
 #  配置 — 改这里就好
 # ============================================================
 CFG = {
-    # 参考标定对 (首次推导校正矩阵用)
-    "ref_raw":     "/home/tsingtech/Magpie/src/object_pose_pkg/json/2026-05-07_16-07-04_calibration.json",
-    "ref_cambase": "/home/tsingtech/Magpie/src/object_pose_pkg/json/2026-05-07_16-07-04_calibration_cambase.json",
     # 待转换的标定文件
     "input":       "/home/tsingtech/Magpie/src/object_pose_pkg/json/2026-06-09_22-18-43_calibration.json",
     # 行为配置
-    "rebuild":     False,
+    "use_standard": True,      # True=使用REP103固定旋转, False=从参考标定推导
+    "rebuild":     False,      # use_standard=False 时, True=重新计算校正矩阵
     "output":      None,
+    # 以下仅在 use_standard=False 时使用
+    "ref_raw":     "/home/tsingtech/Magpie/src/object_pose_pkg/json/2026-05-07_16-07-04_calibration.json",
+    "ref_cambase": "/home/tsingtech/Magpie/src/object_pose_pkg/json/2026-05-07_16-07-04_calibration_cambase.json",
     "cache":       "tools/json/_correction_matrix.json",
 }
 
@@ -80,6 +81,22 @@ def print_matrix(label: str, T: np.ndarray, deg: bool = True):
     print(f"    平移 (m):     [{t[0]:.6f}, {t[1]:.6f}, {t[2]:.6f}]")
     print(f"    四元数 xyzw:  [{q[0]:.6f}, {q[1]:.6f}, {q[2]:.6f}, {q[3]:.6f}]")
     print(f"    RPY deg (xyz): [{rpy[0]:.2f}, {rpy[1]:.2f}, {rpy[2]:.2f}]")
+
+
+def get_standard_correction() -> np.ndarray:
+    """REP 103 固定旋转: camera_color_optical_frame → camera_base.
+    
+    光学帧 (X右 Y下 Z前) → 机身帧 (X前 Y左 Z上)
+    与 Kinect 驱动发布的 camera_base → rgb_camera_link 配套使用。
+    """
+    R_opt_to_cam = np.array([
+        [ 0, -1,  0],
+        [ 0,  0, -1],
+        [ 1,  0,  0],
+    ], dtype=float)
+    T = np.eye(4)
+    T[:3, :3] = R_opt_to_cam
+    return T
 
 
 def compute_correction(ref_raw: str, ref_cambase: str) -> np.ndarray:
@@ -146,30 +163,36 @@ def convert(input_path: str, T_correction: np.ndarray, output_path: str | None =
 # ============================================================
 
 def main():
-    rebuild = CFG["rebuild"]
-
     print("=" * 60)
     print("标定格式转换: base→optical_frame → base→camera_base")
     print("=" * 60)
 
-    # 1. 获取校正矩阵
-    T_correction = load_correction()
+    use_standard = CFG.get("use_standard", True)
 
-    if T_correction is None:
-        print("\n[缓存未命中] 从参考标定对推导 ...")
-        rebuild = True
-    elif rebuild:
-        print("\n[缓存配置 rebuild=True] 强制重新推导校正矩阵 ...")
+    if use_standard:
+        # 使用 REP 103 固定旋转 (推荐)
+        print("\n[模式] 标准 REP 103 光学帧旋转 (不依赖历史标定)")
+        T_correction = get_standard_correction()
+        print_matrix("T_correction (optical→camera_base, REP103)", T_correction)
     else:
-        print(f"\n[✓] 使用缓存: {CFG['cache']}")
+        # 旧模式: 从参考标定对推导
+        rebuild = CFG["rebuild"]
+        T_correction = load_correction()
+        if T_correction is None:
+            print("\n[缓存未命中] 从参考标定对推导 ...")
+            rebuild = True
+        elif rebuild:
+            print("\n[缓存配置 rebuild=True] 强制重新推导校正矩阵 ...")
+        else:
+            print(f"\n[✓] 使用缓存: {CFG['cache']}")
 
-    if rebuild:
-        print(f"  ref_raw:     {CFG['ref_raw']}")
-        print(f"  ref_cambase: {CFG['ref_cambase']}")
-        T_correction = compute_correction(CFG["ref_raw"], CFG["ref_cambase"])
-        print_matrix("T_correction (camera→optical)", T_correction)
-        if verify_correction(T_correction, CFG["ref_raw"], CFG["ref_cambase"]):
-            save_correction(T_correction)
+        if rebuild:
+            print(f"  ref_raw:     {CFG['ref_raw']}")
+            print(f"  ref_cambase: {CFG['ref_cambase']}")
+            T_correction = compute_correction(CFG["ref_raw"], CFG["ref_cambase"])
+            print_matrix("T_correction (camera→optical)", T_correction)
+            if verify_correction(T_correction, CFG["ref_raw"], CFG["ref_cambase"]):
+                save_correction(T_correction)
 
     # 2. 转换
     print(f"\n[转换]")
