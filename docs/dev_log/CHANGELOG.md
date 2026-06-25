@@ -1,6 +1,140 @@
 # 开发变更日志
 
-> 最近更新：2026-06-22
+> 最近更新：2026-06-25
+
+---
+
+## 2026-06-25 — Global Planner 限位感知 + CycloneDDS 低延迟 + 相机优化
+
+### Global Planner：下探与抬升增强
+
+- **下探 stale 等待参数化**：硬编码 2s → 新增 `grip_stall_timeout` 参数（默认 3.0s）
+- **workspace 限位感知**：新增 `is_segment_blocked()` 检测 EE→目标射线是否被凸包截断。被堵住时 `hit_max` 立即触发夹紧，不等待 stale
+- **抬升天花板检测**：抓取/释放抬升目标若超出 workspace 顶面，EE 到顶稳定后即判定到位，不再死等永远无法到达的抬升目标
+- **参数调优**：`track_safe_dist_obj` 0.28→0.32，`move_to_stable_timeout` 3.0→1.0，`lift_z_margin` 0.0→0.1
+
+详见 `docs/dev_log/2026-06-25.md`
+
+### CycloneDDS 低延迟 DDS 中间件
+
+- 切换默认 RMW 实现：Fast-DDS → **CycloneDDS**（`rmw_cyclonedds_cpp`）
+- 新增 `cyclonedds_lowlatency.xml` 最小配置（`<Domain id="any"/>`）
+- 环境变量写入 `~/.bashrc` 永久生效
+- `requirements_ros.txt` 新增 `ros-humble-rmw-cyclonedds-cpp` 依赖
+
+### 相机出图延迟优化
+
+- **根因**：`position_smoothing_alpha=0.05` 时间常数 ~640ms，导致 3D 位姿严重滞后
+- **修复**：`position_smoothing_alpha` 调整为 **1.0**（禁用平滑，获取实时位姿数据）
+- **队列瘦身**：图像订阅队列 5→1、深度图 QoS depth 5→1（旧帧立即丢弃）
+- **冗余关闭**：Kinect body_tracking、IMU 发布关闭
+- 新增 `docs/trouble/camera_latency_debug.md`：完整延迟排查与优化文档
+
+### 部署脚本
+
+- 新增 `deploy.sh` 一键启动脚本：自动激活 conda、source 工作空间、修复 openssl 冲突、启动管线
+- 支持 `tracking_test` / `full` 两种模式
+- 移除过时的 `setup_ur5.bash` 和 `source_workspace.sh`（功能已迁移）
+
+### 环境文档更新
+
+- conda 环境名称统一：`kielas` → `magpie`
+- 更新环境配置脚本中的路径和环境名称引用
+- 优化依赖安装流程，分离 apt 和 pip 依赖管理
+- 新增 `.env` 到 `.gitignore`
+
+### 受影响文件
+
+- 新增：`deploy.sh`、`cyclonedds_lowlatency.xml`、`docs/trouble/camera_latency_debug.md`、`docs/dev_log/2026-06-25.md`
+- 修改：`src/global_planner_pkg/config/global_planner.yaml`、`src/global_planner_pkg/global_planner_pkg/constraint.py`、`src/global_planner_pkg/global_planner_pkg/global_planner_node.py`、`requirements_ros.txt`、`src/object_pose_pkg/config/object_pose.yaml`、`.gitignore`、`README.md`、`docs/setup/environment.md`、`requirements.txt`
+- 删除：`setup_ur5.bash`、`source_workspace.sh`
+
+---
+
+## 2026-06-24 — Global Planner 核心重构 + object_pose/kalman 停止后消息残留修复
+
+### 📌 关键 Bug 修复：stop 后消息残留
+
+- **object_pose_node**: `_stop_callback` 仅清空缓存但未阻止 `_on_sync_data` 重新填充 → 新增 `_stopped` 标志，stop 后 3 秒内拒绝处理所有在途/残留消息，超时自动恢复
+- **kalman_predictor_node**: 同机制，`_on_target` 入口检查防止 stop 后重新创建 tracker
+- 根因：异步 `/tracking/stop` + `ApproximateTimeSynchronizer` buffer + ROS2 队列残留消息在 stop 后仍流入回调
+- 连锁影响：object_pose 继续发 `/object_pose/target` → kalman 重建 tracker → marker 继续显示 → "消息残留且不更新"
+
+### 架构变革
+
+- **从世界 Z 轴切到对齐轴（Alignment Axis）**：MOVING 跟踪位置、GRIPPING 下探方向、RELEASING 抬升方向全部以对齐轴（当前 Z-down）为基准
+- **约束圆 → 沿轴分解**：垂轴分量 = 法平面逼近判定，沿轴分量 = 下探深度判定
+- **唯一限位**：`clamp_to_workspace`（ConvexHull 射线求交）是所有位置指令的最终仲裁者，中间所有 Z 限位参数删除
+
+### 参数清理
+
+- 新增 3 参数：`track_safe_dist_obj`、`ee_is_close_dist_tol`、`ee_obj_grip_dist_tol`
+- 删除 14 参数：`track_z_offset`、`grasp_circle_radius`、`track_circle_radius`、`grip_z_offset`、`grip_z_clamp`、`move_to_z_min_clamp`、`z_release_start_dist`、`z_release_end_dist`、`z_safety_height`、`pose_wait_poll_sec`、`move_to_tracking_timeout_sec`、`gripper_cmd_delay_sec`、`servol_lookahead_time`、`servol_gain`
+
+### Bug 修复
+
+- GRIPPING 3D 球距离 → 沿轴 1D 距离（修复高物体高空截胡 + 矮物体永不触发）
+- GRIPPING 误触发：`hit_max + stalled(2s 无新低 d_para)` 替代 `hit_max + _check_ee_stable(0.5s)`
+- `_build_track_pose` 目标 Z 方向写反（`+axis` → `-axis`）
+
+### Constraint 精简
+
+- 移除 `z_clamp`、`check_grasp_trigger`、`check_track_trigger`（3 死方法）
+- 构造函数 7 参 → 1 参
+
+---
+
+## 2026-06-24 (续) — 多对象位姿批处理 + approach 偏移修复 + 调试开关整理
+
+### 📌 Object Pose 多对象位姿估计重构
+
+- **移除 `message_filters.ApproximateTimeSynchronizer`**：原设计 1对1同步在 ≥3 个对象时匹配不全，导致部分对象位姿丢失
+- **改为批处理模式**：`/tracking/result` 缓存全量对象 → 深度帧到达时统一计算所有已缓存对象的 3D 位姿
+- 新增 `tracking_cache_timeout` 参数（默认 2.0s），过期未更新的跟踪结果自动从缓存移除
+- 新增 `_prune_tracking_cache()` 方法清理过期条目
+
+### 📌 关键 Bug 修复
+
+- **approach 偏移导致 stable 检测失败**：`perp_dist` 计算参考点从物体中心改为 `_build_track_pose` 目标位置，解决了 `approach_x_offset`/`approach_y_offset` 导致的 EE 永远无法满足垂轴距离判定的问题
+- **接近冻结距离比较逻辑错误**：冻结判定时比较的是 `last_pos`(自身冻结位置) 与其他物体位置 → 改为比较 `pos_now`(当前实测位置) 与其他物体缓存位置，修复两个物体同时冻结后永远无法解冻的 bug
+
+### 调试开关整理
+
+| 节点 | 新增/改动 | 说明 |
+|------|-----------|------|
+| `object_pose` | `debug_depth`（默认 false） | 控制深度调试日志输出 |
+| `object_pose` | `debug_freeze`（默认 false） | 控制冻结状态日志输出 |
+| `ur_rtde_control` | `debug_servo`（默认 false） | 控制 servoJ 关节指令日志输出 |
+| `global_planner` | `debug_tracking` → false | 关闭生产环境跟踪调试 |
+| `global_planner` | `debug_timing` → false | 关闭生产环境时延统计 |
+
+### 参数调整
+
+| 参数 | 改前 | 改后 |
+|------|------|------|
+| `ee_obj_grip_dist_tol` | [0.14, 0.23] | [0.19, 0.25] |
+| `approach_x_offset` | -0.0 | -0.05 |
+| `approach_y_offset` | 0.0 | 0.05 |
+| `depth_percentile` | 10.0 | 25.0 |
+| `proximity_freeze_distance` | 0.15 | 0.05 |
+| `workspace_corners` | 旧24元素 | 新24元素（重新标定） |
+| 标定文件 | 2026-06-09 版 | 2026-06-24_04-17-01 版 |
+
+### kalman_predictor 停止保护增强
+
+- `_stop_callback` 新增 `_stopped` 标志 + 3 秒超时自动恢复（与 object_pose 同机制，防止 stop 后新消息重新创建 tracker）
+
+### 受影响文件
+
+- `src/object_pose_pkg/object_pose_pkg/object_pose_node.py` — 多对象批处理重构 + 冻结修复
+- `src/object_pose_pkg/config/object_pose.yaml` — 新增 `debug_depth`/`debug_freeze`/`tracking_cache_timeout`
+- `src/global_planner_pkg/global_planner_pkg/global_planner_node.py` — perp_dist 参考点修正
+- `src/global_planner_pkg/config/global_planner.yaml` — 参数调优 + 关闭 debug
+- `src/kalman_predictor/kalman_predictor/kalman_predictor_node.py` — 停止保护
+- `src/ur_rtde_control_pkg/config/ur_rtde_controller.yaml` — 新增 `debug_servo`
+- `src/ur_rtde_control_pkg/ur_rtde_control_pkg/ur_rtde_controller_node.py` — `debug_servo` 条件判断
+- `src/object_pose_pkg/json/2026-06-24_04-17-01_calibration*.json` — 新版标定文件
+- `src/magpie_bringup/launch/full_pipeline_ur5.launch.py` — 更新标定文件引用
 
 ---
 
@@ -66,7 +200,7 @@ IK 去重（0.5mm 死区）+ 跳变抑制（`ik_jump_reject_rad`）+ 连续失�
 - 决策层与控制层架构中文文档
 - 更新包审计报告 `package_audit_all.md`
 
-详见 `docs/dev_log/2026-06-07.md`
+详见 `docs/archive/2026-06-07.md`
 
 ---
 
@@ -92,7 +226,7 @@ IK 去重（0.5mm 死区）+ 跳变抑制（`ik_jump_reject_rad`）+ 连续失�
 
 ### 受影响文件
 
-详见 `docs/dev_log/2026-06-11.md`
+详见 `docs/archive/2026-06-11.md`
 
 ---
 
@@ -114,7 +248,7 @@ IK 去重（0.5mm 死区）+ 跳变抑制（`ik_jump_reject_rad`）+ 连续失�
 - 新增：`ostrack_tracker.py`、`ostrack_migration.md`、`csrt_tracking_issues.md`
 - 修改：`object_pose_algorithm.py`、`object_pose_node.py`、`object_pose.yaml`
 
-详见 `docs/dev_log/2026-06-10.md`
+详见 `docs/archive/2026-06-10.md`
 
 ---
 
@@ -131,7 +265,7 @@ IK 去重（0.5mm 死区）+ 跳变抑制（`ik_jump_reject_rad`）+ 连续失�
 - `pose_manager.py`：`use_dynamic_orientation` 开关 + 完整 Pose 返回
 - Kalman 预测器参数微调
 
-详见 `docs/dev_log/2026-06-09.md`
+详见 `docs/archive/2026-06-09.md`
 
 ---
 
@@ -145,7 +279,7 @@ IK 去重（0.5mm 死区）+ 跳变抑制（`ik_jump_reject_rad`）+ 连续失�
 - 所有相关文件（launch、config、setup.py、package.xml）同步更新
 - 更新所有文档引用和工具脚本
 
-详见 `docs/dev_log/2026-06-08.md`
+详见 `docs/archive/2026-06-08.md`
 
 ---
 
@@ -194,7 +328,7 @@ IK 去重（0.5mm 死区）+ 跳变抑制（`ik_jump_reject_rad`）+ 连续失�
 
 新增 `depth_percentile`（默认 10.0）：越小越靠物体前表面，越大越抗噪偏后
 
-详见 `docs/dev_log/2026-06-04.md`
+详见 `docs/archive/2026-06-04.md`
 
 ---
 

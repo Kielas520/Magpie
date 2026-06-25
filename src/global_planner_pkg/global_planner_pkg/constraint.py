@@ -1,21 +1,13 @@
-"""Constraints: workspace, Z dynamic, constraint circle."""
+"""Constraints: workspace convex hull limit."""
 
-import math
 import numpy as np
 from scipy.spatial import ConvexHull
-from geometry_msgs.msg import PoseStamped, Point
+from geometry_msgs.msg import PoseStamped
+
 
 class Constraint:
-    def __init__(self, corners: list[list[float]], z_safety: float,
-                 z_min_clamp: float, release_start: float, release_end: float,
-                 circle_radius: float, track_circle_radius: float):
+    def __init__(self, corners: list[list[float]]):
         self._corners = corners
-        self._z_safety = z_safety
-        self._z_min_clamp = z_min_clamp
-        self._release_start = release_start
-        self._release_end = release_end
-        self._circle_radius = circle_radius
-        self._track_circle_radius = track_circle_radius
         self._workspace_enabled = not all(
             all(abs(v) < 1e-6 for v in c) for c in corners)
 
@@ -99,41 +91,31 @@ class Constraint:
         res_pose.pose.orientation = target_pose.pose.orientation
         
         return res_pose
-    
-    def z_clamp(self, ee_pose: PoseStamped | None, obj_pos: Point) -> float:
-        """返回当前机械臂水平距离下的 Z 轴最低下探硬限位。"""
-        # 如果还没获取到末端位姿，默认保持最安全的悬停高度
-        if ee_pose is None:
-            return self._z_safety
 
-        # 使用当前末端实际位置 (ee_pose) 计算与物体的水平欧氏距离
-        dx = ee_pose.pose.position.x - obj_pos.x
-        dy = ee_pose.pose.position.y - obj_pos.y
-        xy_dist = math.sqrt(dx * dx + dy * dy)
-
-        if xy_dist > self._release_start:
-            return self._z_safety
-        if xy_dist < self._release_end:
-            return self._z_min_clamp
-
-        t = (xy_dist - self._release_end) / (self._release_start - self._release_end)
-        return self._z_min_clamp + t * (self._z_safety - self._z_min_clamp)
-
-    def check_grasp_trigger(self, ee_pose: PoseStamped | None, obj_pos: Point) -> bool:
-        """约束圆求交：法兰水平中心与物体中心对比 (纯 2D XY 平面距离)。"""
-        if ee_pose is None:
+    def is_segment_blocked(self, from_pose: PoseStamped, to_pose: PoseStamped) -> bool:
+        """检查从 from_pose 到 to_pose 的线段是否被 workspace 边界截断。"""
+        if not self._workspace_enabled or self._hull_eqs is None:
             return False
-        dx = ee_pose.pose.position.x - obj_pos.x
-        dy = ee_pose.pose.position.y - obj_pos.y
-        return (dx * dx + dy * dy) < (self._circle_radius * self._circle_radius)
 
-    def check_track_trigger(self, ee_pose: PoseStamped | None, obj_pos: Point) -> bool:
-        """跟踪对准判定：法兰水平中心与物体中心对比 (纯 2D XY 平面距离)。"""
-        if ee_pose is None:
+        if self.check_workspace(to_pose):
             return False
-        dx = ee_pose.pose.position.x - obj_pos.x
-        dy = ee_pose.pose.position.y - obj_pos.y
-        return (dx * dx + dy * dy) < (self._track_circle_radius * self._track_circle_radius)
+
+        p0 = np.array([from_pose.pose.position.x,
+                       from_pose.pose.position.y,
+                       from_pose.pose.position.z])
+        p1 = np.array([to_pose.pose.position.x,
+                       to_pose.pose.position.y,
+                       to_pose.pose.position.z])
+        direction = p1 - p0
+
+        for eq in self._hull_eqs:
+            normal = eq[:3]
+            denom = np.dot(normal, direction)
+            if denom > 1e-6:
+                t = -(np.dot(normal, p0) + eq[3]) / denom
+                if 0 <= t < 1.0:
+                    return True
+        return False
 
     def check_gohome_arrived(self, ee_pose: PoseStamped | None,
                               gohome: list[float], threshold: float = 0.01) -> bool:

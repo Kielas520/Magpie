@@ -4,19 +4,23 @@ UR5 RTDE 笛卡尔控制 — 通过 RTDE (TCP:30004, 500Hz) 直接控制 UR5 机
 
 ## Overview
 
-以 `/execute_pose` Action Server 的方式提供接口(与旧方案完全一致)，内部使用 RTDE `moveL` 笛卡尔运动让 UR5 控制器自行 IK + 轨迹规划。支持 `stopL` 即时停止、自动断连重试、持续发布 TF (`base_link → right_arm_flange_link`) 和 joint_states。
+订阅 `/arm_cmd` Topic (`magpie_interfaces/ArmCmd`) 接收末端位姿指令，按 mode 字段区分：
+- `mode=goto` → `moveL()` 点到点运动
+- `mode=track` → `servoL()` 实时位姿流 (50Hz)
+
+内部使用 RTDE 笛卡尔运动让 UR5 控制器自行 IK + 轨迹规划。支持 `stopL` 即时停止、Ruckig 轨迹平滑、自动断连重试、持续发布 TF (`base_link → right_arm_flange_link`) 和 joint_states。
 
 ## Dependencies
 
 - ROS: `rclpy`, `magpie_interfaces`, `sensor_msgs`, `geometry_msgs`, `tf2_ros`
-- Python: `numpy`, `rtde_control`, `rtde_receive`
+- Python: `numpy`, `rtde_control`, `rtde_receive`, `ruckig`
 
 ## Interfaces
 
-| Topic/Service/Action | Type | Direction | Description |
-|----------------------|------|-----------|-------------|
-| `/execute_pose` | `ExecutePose` (action) | Server | 接收 PoseStamped 目标位姿，执行 moveL |
-| `/ur_rtde_controller/joint_states` | `JointState` | Pub | 关节状态 (500Hz) |
+| Topic | Type | Direction | Description |
+|-------|------|-----------|-------------|
+| `/arm_cmd` | `ArmCmd` | Sub | 末端位姿控制 (mode=goto→moveL, mode=track→servoL) |
+| `/ur_rtde_controller/joint_states` | `JointState` | Pub | 关节状态 (20Hz) |
 | `/ur_rtde_controller/tcp_pose` | `PoseStamped` | Pub | TCP 实际位姿 |
 | TF `base_link → right_arm_flange_link` | TF | Pub | 末端法兰 TF |
 

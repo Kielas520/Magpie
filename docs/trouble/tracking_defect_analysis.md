@@ -1,5 +1,7 @@
 # tracking_defect_analysis
 
+> **状态：已解决。** 嵌套 Action 架构已被 v2 Topic 驱动架构取代，详见 `docs/design/new_planner_design.md`。
+
 # 机械臂实时跟踪缺陷分析
 
 > 问题现象：机械臂拿到目标姿态后 move 过去，物体位置已变更也不会灵敏更新运动目标，系统迟钝臃肿。

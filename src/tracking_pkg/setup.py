@@ -24,7 +24,6 @@ setup(
     entry_points={
         'console_scripts': [
             'local_tracking_node = tracking_pkg.local_tracking_node:main',
-            'remote_tracking_node = tracking_pkg.remote_tracking_node:main',
         ],
     },
 )

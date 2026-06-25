@@ -1,7 +1,13 @@
 # 重构项目决策层 — global_planner 完整方案
 
-> 日期：2026-06-08
-> 状态：设计定稿，待开发
+> 日期：2026-06-08（原始设计）
+> 状态：已实现。**注意**：实际实现已从原设计大幅演进，最新架构见 [CHANGELOG](../dev_log/CHANGELOG.md) 和 [global_planner_new_params.md](global_planner_new_params.md)。本文档保留作为设计过程的历史记录。
+>
+> 关键演进：
+> - 约束圆 → 沿对齐轴分解（垂轴逼近 + 沿轴下探）
+> - Z 轴漏斗 → 唯一限位 `clamp_to_workspace`
+> - 四阶段 GRIPPING → 简化沿轴下探 + workspace 截停兜底
+> - 14 个死参数删除，3 个新参数新增
 
 ---
 

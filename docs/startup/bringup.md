@@ -1,35 +1,32 @@
-# 启动指南
+# 启动指南 (Topic 驱动架构)
+
+> 架构版本：v2 — 纯 Topic 驱动，无 ROS Action。
+> 详细架构设计见 [global_planner 设计文档](../design/new_planner_design.md)。
 
 ## 一键启动（全流程）
 
 ```bash
 source /opt/ros/humble/setup.bash
 source ~/Azure_Kinect_ROS_Driver/install/setup.bash
-source ~/magpie_ws/install/setup.bash
+source install/setup.bash
 
 ros2 launch magpie_bringup full_pipeline_ur5.launch.py \
   robot_ip:=192.168.10.174 \
   speed:=0.25 \
   acceleration:=0.5 \
-  timeout_sec:=30.0 \
   gripper_port:=/dev/ttyUSB0
 ```
 
+**启动后自动行为**：global_planner 自动执行 gohome（moveL 到复位位姿 + 打开夹爪），进入 `IDLE` 等待任务。
+
 ## 任务调试
+
 ```bash
 ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
-  "{command: '奶龙，请帮我把纸巾盒放到篮子里'}"
+  "{command: '请帮我把纸巾盒放到篮子里'}"
 ```
 
-res
-```bash
-(kielas) tsingtech@tsingtech-Z590-UD:~/Magpie$ ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand   "{command: '奶龙，请帮我把bottle放到篮子里'}"
-requester: making request: magpie_interfaces.srv.VlmCommand_Request(command='奶龙，请帮我把bottle放到篮子里')
-
-response:
-magpie_interfaces.srv.VlmCommand_Response(success=True, result_json='{"say": "目标物体为bottle和篮子，需要将bottle放入篮子中", "task": "抓取bottle，放入篮子中", "acts": [["moveTo", "bottle"], ["grip", "bottle"], ["moveTo", "basket"], ["release"]], "objs": {"bottle": [424, 266, 567, 448], "basket": [593, 137, 824, 414]}}', message='')
-
-```
+VLM 返回 JSON → 自动发布到 `/executor/task_json` → global_planner 接管。fire-and-forget，不阻塞 `/vlm/task_command`。
 
 ## 启动参数
 
@@ -41,39 +38,33 @@ magpie_interfaces.srv.VlmCommand_Response(success=True, result_json='{"say": "�
 | `acceleration` | `1.2` | moveL 加速度 (m/s²) |
 | `timeout_sec` | `30.0` | 单次 moveTo 超时 (s) |
 
-`action_executor_node` 内部参数（写死在 launch 中）:
-
-| 参数 | 值 | 说明 |
-|------|-----|------|
-| `move_to_z_offset` | `0.22` | 悬停时在物体上方的偏移量 (m) |
-| `grip_z_clamp` | `0.24` | z 轴电子围栏最低限 (m) |
-| `move_to_tracking_timeout_sec` | `20.0` | 视觉伺服全过程超时 (s) |
-| `ee_down_orientation` | `(0,1,0,0)` | 末端朝下的固定姿态四元数 |
+各功能包业务参数见各自 `config/<name>.yaml`，本 launch 不覆写。
 
 ## bringup 启动了什么
 
-`full_pipeline_ur5.launch.py` 依次启动以下 10 个节点:
+`full_pipeline_ur5.launch.py` 依次启动以下 11 个节点:
 
 ```
-Camera (Kinect) → 标定可视化 → VLM → Tracking → 位姿计算 → Kalman → 动作执行 → UR5 RTDE → 夹爪
+Camera → 标定 → VLM → Tracking → 位姿 → Kalman → Marker → GlobalPlanner → RTDE → 夹爪 → 工作空间可视化
 ```
 
-| # | 节点名 | 包 | 可执行文件 | 作用 |
-|---|--------|-----|-----------|------|
-| 0 | `k4a_ros_device_node` | `azure_kinect_ros_driver` | `node` | RGB-D 相机驱动 (1080P, 30FPS, 32FC1 深度) |
-| 1 | `calibration_visualizer` | `object_pose_pkg` | `calibration_visualizer` | 相机外参标定可视化 (TF: camera_base→base_link) |
-| 2 | `vlm_robot_node` | `vlm_engine_pkg` | `vlm_engine` | VLM 推理引擎, 注册 `/vlm/task_command` 服务 |
-| 3 | `local_tracking_node` | `tracking_pkg` | `local_tracking_node` | CSRT 多目标跟踪, 注册 `/tracking/start` / `/tracking/stop` |
-| 4 | `object_pose_node` | `object_pose_pkg` | `object_pose_node` | 2D bbox + 深度图 → 3D 位姿, 发布 `/object_pose/target` |
-| 5 | `kalman_predictor_node` | `kalman_predictor` | `kalman_predictor_node` | 12 态 EKF 预测, 发布 `/object_pose/predicted` |
-| 6 | `object_pose_marker_node` | `object_pose_pkg` | `object_pose_marker_node` | RViz 3D 标记可视化 |
-| 7 | `action_executor_node` | `action_executor_pkg` | `action_executor_node` | 任务执行引擎, `/action_executor/execute` ActionServer |
-| 8 | `ur_rtde_controller_node` | `ur_rtde_control_pkg` | `ur_rtde_controller_node` | UR5 RTDE 控制, `/execute_pose` ActionServer, TF 发布 |
-| 9 | `robotiq_2f140_node` | `gripper_pkg` | `robotiq_2f140_node` | Robotiq 2F-140 夹爪 Modbus RTU 控制 |
+| # | 节点名 | 包 | 作用 |
+|---|--------|-----|------|
+| 0 | `k4a_ros_device_node` | `azure_kinect_ros_driver` | RGB-D 相机驱动 (1080P, 30FPS) |
+| 1 | `calibration_visualizer` | `object_pose_pkg` | 相机外参标定可视化 (TF: camera_base→base_link) |
+| 2 | `vlm_robot_node` | `vlm_engine_pkg` | VLM 推理，发布 `/executor/task_json` |
+| 3 | `local_tracking_node` | `tracking_pkg` | CSRT 多目标跟踪 |
+| 4 | `object_pose_node` | `object_pose_pkg` | 2D bbox + 深度 → base_link 下 3D 位姿 |
+| 5 | `kalman_predictor_node` | `kalman_predictor` | 12 态 EKF 预测，`/object_pose/predicted` |
+| 6 | `object_pose_marker_node` | `object_pose_pkg` | RViz 3D 标记可视化 |
+| 7 | `global_planner_node` | `global_planner_pkg` | **核心** 状态机 + Topic 下发 (取代 action_executor) |
+| 8 | `ur_rtde_controller_node` | `ur_rtde_control_pkg` | UR5 RTDE 控制 (servoL/moveL)，TF，joint_states |
+| 9 | `robotiq_2f140_node` | `gripper_pkg` | Robotiq 2F-140 夹爪 (激活后自动 release) |
+| 10 | `workspace_visualizer` | `ur_rtde_control_pkg` | RViz 工作空间边界可视化 |
+
+> 另提供 `tracking_test_ur5.launch.py`：将 global_planner 替换为 tracking_test_node，用于连续跟踪调试。
 
 ## 逐节点启动（调试用）
-
-如果需要单独启动某个节点进行调试，按以下顺序：
 
 ### 0. 相机
 
@@ -99,7 +90,7 @@ ros2 topic hz /camera/depth/image_raw
 
 ```bash
 ros2 run object_pose_pkg calibration_visualizer --ros-args \
-  -p calibration_json:="$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/json/2026-06-03_22-33-07_calibration_cambase.json" \
+  -p calibration_json:="$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/json/2026-06-09_22-18-43_calibration_cambase.json" \
   -p camera_frame:=camera_base
 ```
 
@@ -112,9 +103,9 @@ ros2 run vlm_engine_pkg vlm_engine --ros-args -r __ns:=/
 验证:
 ```bash
 ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand "{command: 'test'}"
-```# 5. VLM 服务可用
 ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '画面中有什么物体'}"
+```
 
 ### 3. Tracking
 
@@ -126,7 +117,7 @@ ros2 run tracking_pkg local_tracking_node --ros-args -r __ns:=/
 
 ```bash
 ros2 run object_pose_pkg object_pose_node --ros-args \
-  -p calibration_json:="$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/json/2026-06-03_22-33-07_calibration_cambase.json" \
+  -p calibration_json:="$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/json/2026-06-09_22-18-43_calibration_cambase.json" \
   -p camera_frame:=camera_base
 ```
 
@@ -148,22 +139,25 @@ ros2 run object_pose_pkg object_pose_marker_node --ros-args \
   -p topic:=/object_pose/predicted
 ```
 
-### 7. 动作执行器
+### 7. 全局执行器
 
 ```bash
-ros2 run action_executor_pkg action_executor_node --ros-args \
-  -p ee_down_orientation_x:=0.0 \
-  -p ee_down_orientation_y:=1.0 \
-  -p ee_down_orientation_z:=0.0 \
-  -p ee_down_orientation_w:=0.0 \
-  -p move_to_tracking_timeout_sec:=20.0 \
-  -p move_to_z_offset:=0.22 \
-  -p grip_z_clamp:=0.24
+ros2 launch global_planner_pkg global_planner.launch.py
+```
+
+或参数覆盖:
+
+```bash
+ros2 run global_planner_pkg global_planner_node --ros-args \
+  -p grasp_circle_radius:=0.15 \
+  -p z_safety_height:=0.30 \
+  -p arm_cmd_rate:=50.0
 ```
 
 验证:
 ```bash
-ros2 action list | grep execute
+ros2 topic echo /executor/state     # 应显示: GOHOME → IDLE
+ros2 topic echo /arm_cmd            # GOHOME 期间持续下发，IDLE 后停止
 ```
 
 ### 8. UR5 RTDE 控制器
@@ -173,13 +167,22 @@ ros2 run ur_rtde_control_pkg ur_rtde_controller_node --ros-args \
   -p robot_ip:=192.168.10.174 \
   -p speed:=0.25 \
   -p acceleration:=0.5 \
-  -p timeout_sec:=30.0
+  -p servol_lookahead_time:=0.08 \
+  -p servol_gain:=300.0
 ```
 
 验证:
 ```bash
-ros2 action list | grep execute_pose
-ros2 run tf2_tools view_frames  # 确认 base_link→tool0 链存在
+ros2 topic echo /ur_rtde_controller/tcp_pose
+ros2 run tf2_tools view_frames
+
+# 手动 goto 测试
+ros2 topic pub --once /arm_cmd magpie_interfaces/msg/ArmCmd \
+  "{target_pose: {header: {frame_id: 'base_link'}, pose: {position: {x: 0.3, y: 0.0, z: 0.5}, orientation: {w: 1.0}}}, mode: 'goto'}"
+
+# 手动 servoL 跟踪测试 (50Hz)
+ros2 topic pub --rate 50 /arm_cmd magpie_interfaces/msg/ArmCmd \
+  "{target_pose: {header: {frame_id: 'base_link'}, pose: {position: {x: 0.4, y: 0.1, z: 0.3}, orientation: {w: 1.0}}}, mode: 'track'}"
 ```
 
 ### 9. Robotiq 夹爪
@@ -193,6 +196,8 @@ ros2 run gripper_pkg robotiq_2f140_node --ros-args \
   -p force:=128
 ```
 
+新版本激活后自动 release 打开夹爪。
+
 验证:
 ```bash
 ros2 topic pub /gripper std_msgs/msg/Bool "{data: true}" --once   # 闭合
@@ -202,7 +207,7 @@ ros2 topic pub /gripper std_msgs/msg/Bool "{data: false}" --once  # 张开
 ## 启动后验证
 
 ```bash
-# 1. 节点数检查（应 >= 10）
+# 1. 节点数检查（应 >= 11）
 ros2 node list | wc -l
 
 # 2. 相机图像到达
@@ -210,19 +215,22 @@ ros2 topic hz /camera/color/image_raw
 
 # 3. TF 树完整
 ros2 run tf2_tools view_frames
-# 确认: camera_base → base_link → tool0
+# 确认: camera_base → base_link → right_arm_flange_link
 
-# 4. ActionServer 在线
-ros2 action list
-# 应包含: /execute_pose, /action_executor/execute
+# 4. 新架构 Topic 在线
+ros2 topic list | grep -E "executor|arm_cmd"
+# 应包含: /executor/task_json, /executor/state, /arm_cmd
 
-# 5. VLM 服务可用
+# 5. 状态机
+ros2 topic echo /executor/state --once
+# 应显示: IDLE
+
+# 6. VLM 服务可用
 ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '画面中有什么物体'}"
 
-# 6. 夹爪通信正常
+# 7. 夹爪通信正常
 ros2 topic pub /gripper std_msgs/msg/Bool "{data: false}" --once
-# 夹爪应张开（无报错即通信正常）
 ```
 
 ## 常见启动问题
@@ -233,5 +241,10 @@ ros2 topic pub /gripper std_msgs/msg/Bool "{data: false}" --once
 | `catkin_pkg` 模块未找到 | pip 包缺 | `pip install catkin_pkg empy` |
 | 节点互相发现不了 | DOMAIN ID 不一致 | `echo $ROS_DOMAIN_ID`，所有终端统一 |
 | UR5 连不上 | IP/RTDE 未开 | `ping <robot_ip>`，Polyscope 中启用 External Control |
+| 状态机卡在 GOHOME | gohome 位姿不正确或 UR5 未连接 | 检查 `/ur_rtde_controller/tcp_pose` |
+| servoL 报错 | RTDE 断连 | ping 确认连接；确认 ExternalControl 在运行 |
+| 物体丢失进 GOHOME | 位姿超时 | 检查 `/object_pose/predicted`；增大 `pose_timeout_sec` |
+| VLM 发命令无反应 | Topic 名不匹配 | `ros2 topic echo /executor/task_json` 确认消息到达 |
+| servoL 抖动 | gain 太高或 lookahead 太短 | 降 `servol_gain` 到 200，升 lookahead 到 0.12 |
 | 夹爪无响应 | 串口权限 | `sudo chmod 666 /dev/ttyUSB0` 或加 udev 规则 |
 | `object_pose_node` 无输出 | 深度编码非 32FC1 | `ros2 topic echo /camera/depth/image_raw --once \| grep encoding` |

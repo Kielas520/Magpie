@@ -11,32 +11,33 @@ User (文本指令)
 │  1. 获取 /camera/color/image_raw → base64 编码            │
 │  2. 发送给 Qwen3-VL API → 返回 JSON {acts, objs}          │
 │  3. objs 非空 → 调用 /tracking/start 启动视觉追踪         │
-│  4. 通过 /action_executor/execute Action 异步发送 task_json│
+│  4. 通过 Topic /executor/task_json fire-and-forget 发送  │
 └──────────┬──────────────────────┬────────────────────────┘
            │                      │
-     /tracking/start      /action_executor/execute
-     (Service)            (Action: ExecuteTaskSequence)
+     /tracking/start       /executor/task_json
+     (Service)             (Topic, String)
            │                      │
            ▼                      ▼
 ┌──────────────────┐   ┌──────────────────────────────────┐
-│  Tracking Node   │   │  ActionExecutorNode              │
-│  (CSRT)          │   │  按序执行 acts[]:                 │
-│  /tracking/result│   │    moveTo → grip → release       │
-│  (bbox 话题)     │   │   PoseManager 读取物体位姿        │
-└────────┬─────────┘   │   调用 /execute_pose → 机械臂    │
+│  Tracking Node   │   │  GlobalPlannerNode               │
+│  (OSTrack)       │   │  状态机: GOHOME→IDLE→MOVING→    │
+│  /tracking/result│   │         GRIPPING→RELEASING       │
+│  (bbox 话题)     │   │  Topic 驱动, fire-and-forget    │
+└────────┬─────────┘   │   发布 /arm_cmd → 机械臂        │
          │             │   发布 /gripper → 夹爪            │
          ▼             └──────────┬───────────────────────┘
 ┌──────────────────┐              │
-│  ObjectPoseNode  │    /execute_pose (Action: ExecutePose)
-│  2D bbox + 深度  │              │
-│  → 反投影 3D XYZ │              ▼
-│  → TF 变换       │   ┌──────────────────────────────┐
-│  → 低通滤波      │   │  UR RTDE / Piper Control     │
-│  /object_pose/   │   │  IK → 轨迹 → 电机执行         │
+│  ObjectPoseNode  │     /arm_cmd (Topic, ArmCmd)
+│  2D bbox + 深度  │     mode=goto → moveL / IK+servoJ
+│  → 反投影 3D XYZ │     mode=track → servoL (50Hz)
+│  → TF 变换       │              ▼
+│  → 低通滤波      │   ┌──────────────────────────────┐
+│  → 批处理模式    │   │  UR RTDE                     │
+│  /object_pose/   │   │  Ruckig 插值 + servoL/moveL  │
 │   target         │   │  TF: base_link→flange_link    │
 └─────────┬────────┘   └──────────────────────────────┘
           │
-  /object_pose/predicted (Kalman 预测平滑)
+  /object_pose/predicted (Kalman 6D 预测平滑)
 ```
 
 ## 各阶段详解
@@ -51,38 +52,47 @@ User (文本指令)
 
 ### 2. 视觉追踪 (tracking_pkg)
 
-- 接收 `/tracking/start` Service 请求，用 CSRT 算法多目标追踪
+- 接收 `/tracking/start` Service 请求，用 OSTrack (ViT-B/256) 算法多目标追踪
+- 支持 `track_batch()`：一次 forward 推理所有 session，批量处理
 - 发布 `/tracking/result` (TrackingResult) — 实时更新每个物体的 bbox
-- 支持本地 OpenCV CSRT 和远程 PyTracking (ZMQ) 两种模式
+- 支持 `/tracking/stop` Service 停止追踪
 
 ### 3. 3D 位姿估计 (object_pose_pkg)
 
-- 订阅 `/camera/color/image_raw`, `/camera/depth/image_raw`, `/camera/depth/camera_info`, `/tracking/result`
-- 从 bbox 底部 1/3 区域取深度 ROI，做可配置分位数滤波 (默认 10%)
+- 订阅 `/camera/depth/image_raw`, `/camera/depth/camera_info`, `/tracking/result`
+- **批处理模式 (v2)**：缓存 `/tracking/result` 全量对象 → 深度帧到达时统一计算所有已缓存对象的 3D 位姿，解决 ≥3 个对象时位姿丢失问题
+- 从 bbox 底部 1/3 区域取深度 ROI，做可配置分位数滤波 (默认 25%)
 - 反投影公式: `X=(u-cx)*Z/fx, Y=(v-cy)*Z/fy, Z=depth`
 - TF 变换 `camera_base` → `base_link`
-- 一阶低通滤波 (alpha=0.3), 超时剔除 (0.5s)
+- 一阶低通滤波 (alpha=0.3), 超时剔除 (0.5s), 跟踪缓存超时 (2.0s)
+- 临近距离冻结：物体间距 < `proximity_freeze_distance`(0.05m) 时停止更新
 - 发布 `/object_pose/target` (ObjectPoseArray) + 动态 TF (物体名)
+- 提供 `/object_pose/stop` Service 清空缓存并停止处理
+- 调试参数：`debug_depth`, `debug_freeze`（默认关闭）
 
 ### 4. 卡尔曼预测 (kalman_predictor)
 
-- 订阅 `/object_pose/target` → 卡尔曼滤波器平滑
+- 订阅 `/object_pose/target` → Kalman6D 滤波器平滑 + 前馈预测
 - 发布 `/object_pose/predicted` (ObjectPoseArray)
+- 提供 `/kalman/stop` Service 清空 tracker 并停止处理（3s 超时自动恢复）
 - 为 moveTo 的视觉伺服提供更稳定的位姿估计
 
-### 5. 动作执行 (action_executor_pkg)
+### 5. 全局规划器 (global_planner_pkg)
 
-- `/action_executor/execute` ActionServer，接收 VLM task_json
-- 按序执行 `acts[]` 中的每个动作，fail-fast 策略
-- **moveTo**: 视觉伺服闭环，远场追踪(动态重规划, 位移>4cm重发目标) → 近场锁定(XY<8cm 或 Z足够近)
-- **grip**: 张开夹爪 → 下探(物体Z - grip_z_clamp, 电子围栏≥0.24m) → 闭合 → 随机抬升0.05-0.10m
-- **release**: 张开夹爪 → 抬升
+- 订阅 `/executor/task_json` Topic (String)，接收 VLM task_json
+- 状态机: GOHOME → IDLE → MOVING → GRIPPING → RELEASING
+- 纯 Topic 通信，无 Action 嵌套
+- **moveTo (MOVING)**: 50Hz track 位姿流 + **沿对齐轴分解**判定逼近 + 稳定检测
+- **grip (GRIPPING)**: 沿轴下探，垂轴判定逼近 + 沿轴判定深度 + workspace 截停兜底
+- **release (RELEASING)**: 张开夹爪 → 沿轴抬升（跟随实际下探量）
+- 唯一限位：`clamp_to_workspace` (ConvexHull 射线求交)
+- 抢占模型: 新 JSON 任务随时抢占当前任务
 
 ### 6. 机械臂控制
 
-**UR5 (RTDE)**: `/execute_pose` → `ur_rtde_controller_node` → `moveL()` → TCP:30004 → UR5 内置 IK + 轨迹规划
+**UR5 (RTDE)**: `/arm_cmd` (Topic) → `ur_rtde_controller_node` → mode=goto → `moveL()`; mode=track → `servoL()` → TCP:30004 → UR5 内置 IK + 轨迹规划
 
-**Piper (CAN)**: `/execute_pose` → `piper_control_node` → `EndPoseCtrl()` → piper_sdk (内部 IK) → CAN 总线
+**Piper (CAN)**: `/arm_cmd` → `piper_control_node` → `EndPoseCtrl()` → piper_sdk (内部 IK) → CAN 总线
 
 ### 7. 夹爪控制
 
@@ -95,15 +105,18 @@ User (文本指令)
 | 名称 | 类型 | 用途 |
 |------|------|------|
 | `/vlm/task_command` | Service (VlmCommand) | 自然语言指令入口 |
-| `/tracking/start` | Service (StartTracking) | 启动 CSRT 追踪 |
+| `/tracking/start` | Service (StartTracking) | 启动 OSTrack 追踪 |
 | `/tracking/stop` | Service (StopTracking) | 停止追踪 |
 | `/tracking/result` | Topic (TrackingResult) | 实时 bbox 输出 |
 | `/object_pose/target` | Topic (ObjectPoseArray) | 3D 物体位姿 |
-| `/object_pose/predicted` | Topic (ObjectPoseArray) | Kalman 预测位姿 |
-| `/action_executor/execute` | Action (ExecuteTaskSequence) | 任务序列执行 |
-| `/execute_pose` | Action (ExecutePose) | 末端位姿控制 |
+| `/object_pose/predicted` | Topic (ObjectPoseArray) | Kalman 6D 预测位姿 |
+| `/object_pose/stop` | Service (StopTracking) | 清空位姿缓存 + 停止标志 |
+| `/kalman/stop` | Service (StopTracking) | 清空卡尔曼 tracker |
+| `/executor/task_json` | Topic (String) | VLM → global_planner 任务图 |
+| `/executor/state` | Topic (String) | 状态机反馈 |
+| `/arm_cmd` | Topic (ArmCmd) | 末端位姿控制 (mode=goto/track) |
 | `/gripper` | Topic (Bool) | 夹爪控制 |
-| `/go_home` | Service (Trigger) | 回零 |
+| `/gripper_status` | Topic (String) | 夹爪状态反馈 |
 
 ## VLM JSON 协议
 
@@ -122,7 +135,7 @@ User (文本指令)
 
 ```bash
 source /opt/ros/humble/setup.bash
-source /home/tsingtech/Azure_Kinect_ROS_Driver/install/setup.bash
+source ~/Azure_Kinect_ROS_Driver/install/setup.bash
 source install/setup.bash
 
 # UR5 方案
@@ -130,12 +143,10 @@ ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
 
 # 调整速度
 ros2 launch magpie_bringup full_pipeline_ur5.launch.py \
-  robot_ip:=192.168.10.174 rtde_speed:=0.5 rtde_accel:=2.0
+  robot_ip:=192.168.10.174 speed:=0.5 acceleration:=2.0
 ```
 
 ## 已知限制
 
-- 不支持 Cancel 中途中断动作序列
-- grip 电子围栏硬编码 (`grip_z_clamp=0.24m`)
 - 夹爪朝向固定 (ee_down_orientation)，不根据物体实际朝向调整
-- VLM→ActionExecutor 发送有延迟 (sleep 后检查 server)
+- FoundationPose 6-DoF 位姿估计尚在实验阶段

@@ -29,8 +29,6 @@ endif()
 
 # Generate interfaces (actions / msgs / srvs)
 rosidl_generate_interfaces(${PROJECT_NAME}
-  "action/ExecutePose.action"
-  "action/ExecuteTaskSequence.action"
   "msg/InferenceResult.msg"
   "msg/TrackingResult.msg"
   "msg/ObjectPose.msg"

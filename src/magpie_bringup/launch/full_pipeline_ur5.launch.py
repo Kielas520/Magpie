@@ -1,19 +1,19 @@
-"""全流程 launch：Kinect + VLM + Tracking + 位姿 + 动作执行 + UR5 RTDE 控制。
+"""全流程 launch: Topic 驱动架构，无 ROS Action。
 
-架构：
-  action_executor → /execute_pose (Action, PoseStamped)
-      → ur_rtde_controller_node (moveL / stopL + TF: base_link→right_arm_flange_link)
+架构:
+  global_planner → /arm_cmd (Topic, ArmCmd)
+      → ur_rtde_controller_node (servoL/moveL + TF: base_link→right_arm_flange_link)
       → TCP:30004 (RTDE 500Hz)
       → UR5 内置 IK + 轨迹规划
 
-参数管理：
+参数管理:
   各功能包的参数统一放在各自 package 的 config/<name>.yaml 中。
   本 launch 只做组装，不覆写业务参数。
 
 用法:
   ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
 
-调整速度 (在 ur_rtde_controller node 局部覆盖):
+调整速度:
   ros2 launch magpie_bringup full_pipeline_ur5.launch.py \
     robot_ip:=192.168.10.174 speed:=0.5 acceleration:=2.0
 """
@@ -29,7 +29,7 @@ from launch_ros.actions import Node
 def generate_launch_description():
     calib_json = os.path.join(
         get_package_share_directory('object_pose_pkg'),
-        'json/2026-06-06_21-18-06_calibration_cambase.json'
+        'json/2026-06-24_04-17-01_calibration_cambase.json'
     )
 
     return LaunchDescription([
@@ -148,7 +148,7 @@ def generate_launch_description():
             ],
         ),
 
-        # ── 7. 动作执行器 ────────────────────────────────────────────
+        # ── 7. 全局执行器 (v2) ──────────────────────────────────────
         Node(
             package='global_planner_pkg',
             executable='global_planner_node',
@@ -162,7 +162,7 @@ def generate_launch_description():
             ],
         ),
 
-        # ── 8. UR5 RTDE 控制器 (TF + moveL) ──────────────────────────
+        # ── 8. UR5 RTDE 控制器 (TF + servoL/moveL) ─────────────────
         Node(
             package='ur_rtde_control_pkg',
             executable='ur_rtde_controller_node',
