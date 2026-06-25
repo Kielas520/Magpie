@@ -1,39 +1,108 @@
-# Magpie — VLM 驱动的机器人操作系统
+# Magpie
 
-> ROS 2 Humble | UR5 | Robotiq 2F-140 | Azure Kinect DK
+> **基于 VLM 的自然语言驱动机器人操作系统**
+>
+> ROS 2 Humble &nbsp;|&nbsp; UR5 &nbsp;|&nbsp; Robotiq 2F-140 &nbsp;|&nbsp; Azure Kinect DK &nbsp;|&nbsp; OSTrack &nbsp;|&nbsp; Kalman 滤波
 
-## 项目概述
+---
 
-Magpie 是一个端到端的机器人操作系统。用户输入自然语言指令（如"把红色杯子放到蓝色篮子里"），系统通过 VLM 多模态大模型理解意图，CSRT 视觉跟踪锁定目标，深度投影恢复 3D 位姿，最终驱动 UR5 机械臂完成抓取任务。
+## 概述
 
-系统运行在单台 Ubuntu 22.04 工作站上。感知由 Azure Kinect DK 提供 30 FPS 同步 RGB-D，决策层由 `global_planner_pkg` 通过纯 Topic 驱动状态机（取代传统 ROS Action），机械臂通过 RTDE（TCP 500Hz + 50Hz servoL 实时位姿流）直连控制，无需 MoveIt 和 `ur_robot_driver`。内置 12 态 EKF Kalman 预测器（Numba JIT）补偿感知到执行的延迟，z 轴电子围栏和实时急停保障安全。
+Magpie 是一个端到端的机器人操控系统，将自然语言指令转化为物理动作。用户输入指令（如"把红色杯子放到蓝色篮子里"），VLM 多模态大模型将其分解为可执行的任务图，UR5 机械臂在持续视觉反馈的闭环中完成跟踪、逼近、抓取、释放的全流程。
 
-支持多目标动态跟踪重规划、Robotiq 2F-140 夹爪控制、语音指令入口（开发中）、FoundationPose 6-DoF 位姿估计（实验性）。
+系统运行在单台 Ubuntu 22.04 工作站上。感知层由 Azure Kinect DK 提供 30 FPS 同步 RGB-D。决策层（`global_planner_pkg`）采用纯 Topic 驱动的状态机架构，彻底摆脱 ROS Action 的同步阻塞。机械臂通过 RTDE 直连控制（500Hz servoL/moveL），不依赖 MoveIt 和 `ur_robot_driver`。内置 6 自由度 CV Kalman 滤波器补偿感知到执行的系统延迟，ConvexHull 工作空间凸包约束提供硬安全边界。
+
+### 核心能力
+
+- 自然语言 → 可执行任务图，支持 Qwen-VL / GLM-4V / 本地 vLLM
+- OSTrack-256 多目标视觉跟踪（ViT-B 骨干，批量推理）
+- 单目 RGB-D 3-DOF 位姿估计，深度分位数滤波
+- 6-DOF Kalman 预测器，前馈外推补偿延迟
+- 纯 Topic 状态机：GOHOME → IDLE → MOVING → GRIPPING → RELEASING
+- 沿轴分解的逼近与下探逻辑，workspace 限位感知即时触发
+- RTDE 直连控制（servoL 跟踪 / moveL 点到点）
+- Robotiq 2F-140 夹爪串口控制
+- 实验性：FoundationPose 6-DoF 客户端、语音指令桥接
+
+---
+
+## 系统架构
+
+```
+用户（文本指令）
+  │
+  │  /executor/task_json (Topic)
+  ▼
+┌──────────────────────────────────────────────────────────────────┐
+│  VLM 推理引擎 (vlm_engine_pkg)                                   │
+│  捕获 RGB 帧 → Qwen-VL API → JSON 任务图                         │
+│  调用 /tracking/start 启动视觉追踪                               │
+└────────────┬─────────────────────────┬───────────────────────────┘
+             │                         │
+    /tracking/start            /executor/task_json
+    (Service)                  (Topic, String)
+             │                         │
+             ▼                         ▼
+┌─────────────────────────┐  ┌──────────────────────────────────────┐
+│  视觉追踪 (tracking_pkg) │  │  全局规划器 (global_planner_pkg)      │
+│  OSTrack 批量推理        │  │  状态机调度核心                       │
+│  /tracking/result (bbox) │  │  发布 /arm_cmd → UR5                 │
+└───────────┬──────────────┘  │  发布 /gripper → Robotiq             │
+            │                 └──────────────────┬───────────────────┘
+            ▼                                    │
+┌─────────────────────────┐              /arm_cmd (Topic, ArmCmd)
+│  位姿估计                 │              mode=goto → moveL
+│  (object_pose_pkg)       │              mode=track → servoL
+│  深度 → 3D 反投影         │                       │
+│  TF: camera_base→base_link│                      ▼
+│  /object_pose/target     │     ┌──────────────────────────────────┐
+└───────────┬──────────────┘     │  UR RTDE 控制器                  │
+            │                    │  Ruckig 插值 +                   │
+            ▼                    │  servoL/moveL over TCP:30004     │
+┌─────────────────────────┐     │  TF: base_link → flange_link     │
+│  Kalman 预测器            │     └──────────────────────────────────┘
+│  6-DOF CV 滤波 +          │
+│  前馈预测                 │
+│  /object_pose/predicted  │
+└───────────┬──────────────┘
+            │
+            └── 供全局规划器做逼近与抓取判定
+```
+
+---
 
 ## 快速开始
 
 ### 环境要求
 
-- Ubuntu 22.04
-- [ROS 2 Humble](https://docs.ros.org/en/humble/Installation.html)（desktop 安装）
-- conda（Miniconda 或 Anaconda）
-- Azure Kinect DK + [k4a SDK](https://github.com/microsoft/Azure-Kinect-Sensor-SDK) + [ROS 驱动](https://github.com/microsoft/Azure_Kinect_ROS_Driver)
-- UR5（Polyscope >= 5.9，RTDE 已启用，端口 30004）
-- VLM API Key（DashScope/智谱/自部署 vLLM）
+| 组件 | 要求 |
+|------|------|
+| 操作系统 | Ubuntu 22.04 |
+| ROS 2 | [Humble](https://docs.ros.org/en/humble/Installation.html)（desktop 安装） |
+| Python | 3.10（通过 conda 管理） |
+| GPU | NVIDIA + CUDA 12.1（OSTrack 推理需要） |
+| 相机 | Azure Kinect DK（[k4a SDK](https://github.com/microsoft/Azure-Kinect-Sensor-SDK) + [ROS 驱动](https://github.com/microsoft/Azure_Kinect_ROS_Driver)） |
+| 机械臂 | UR5（Polyscope ≥ 5.9，RTDE 已启用，端口 30004） |
+| 夹爪 | Robotiq 2F-140，USB 串口连接 |
+| VLM | DashScope / 智谱 / 自部署 vLLM API Key |
 
-### 克隆与编译
+### 编译
 
 ```bash
-git clone --recurse-submodules -b feature/q5-dual-arm \
-  https://gitee.com/oscarwsh/magpie_ros2_humble.git \
+# 克隆仓库
+git clone --recurse-submodules -b dev \
+  http://175.178.46.12:8011/embodied_developer/Magpie.git \
   ~/magpie_ws/src/magpie
 cd ~/magpie_ws
-pip install torch==2.5.1+cu121 torchvision==0.20.1+cu121 \
-  --index-url https://download.pytorch.org/whl/cu121
+
+# Python 环境
 conda create -n magpie python=3.10 -y && conda activate magpie
 pip install catkin_pkg empy colcon-common-extensions
+pip install torch==2.5.1+cu121 torchvision==0.20.1+cu121 \
+  --index-url https://download.pytorch.org/whl/cu121
 pip install -r src/magpie/requirements.txt
 
+# ROS 依赖与编译
 source /opt/ros/humble/setup.bash
 rosdep update && rosdep install --from-paths src --ignore-src -r -y
 colcon build --symlink-install --packages-select magpie_interfaces
@@ -41,95 +110,130 @@ source install/setup.bash
 colcon build --symlink-install
 ```
 
-### 配置 API Key
+详见 [环境配置](docs/setup/environment.md)。
+
+### 配置
 
 ```bash
-export TONGYI_API_KEY="sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-# 或: export ZHIPU_API_KEY="xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.xxxxx"
+export TONGYI_API_KEY="sk-..."
+# 或: export ZHIPU_API_KEY="..."
 ```
 
-详细环境配置见 [环境配置](docs/setup/environment.md)。
-
-### 启动最小化演示
+### 启动
 
 ```bash
 source /opt/ros/humble/setup.bash
 source ~/magpie_ws/install/setup.bash
-ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
+ros2 launch magpie_bringup full_pipeline_ur5.launch.py \
+  robot_ip:=192.168.10.174
 ```
 
-预期：`k4a_ros_device_node` 发布 `/camera/color/image_raw` 和 `/camera/depth/image_raw`，`vlm_robot_node` 注册 `/vlm/task_command` 服务，`ur_rtde_controller_node` 连接成功并发布 TF，`global_planner_node` 自动 gohome → IDLE。用 `ros2 node list` 验证（应看到 11+ 个节点）。
+| 启动参数 | 默认值 | 说明 |
+|----------|--------|------|
+| `robot_ip` | `192.168.10.174` | UR5 控制器 IP |
+| `gripper_port` | `/dev/ttyUSB0` | 夹爪串口设备 |
+| `speed` | `0.50` | servo 速度 (m/s) |
+| `acceleration` | `1.2` | servo 加速度 (m/s²) |
+| `timeout_sec` | `30.0` | 启动超时 (s) |
 
-发送测试指令：
+启动后全局规划器自动执行 gohome → IDLE。使用 `ros2 node list` 验证（预期 11 个节点）。
+
+### 发送任务
+
+通过 Topic 直接发送 JSON 任务（VLM 也通过此方式下发）：
+
+```bash
+ros2 topic pub /executor/task_json std_msgs/msg/String \
+  '{"data": "{\"tasks\": [{\"act\": \"moveTo\", \"target\": \"red_cup\"},
+                           {\"act\": \"grip\"},
+                           {\"act\": \"release\", \"target\": \"blue_basket\"}]}"}' -1
+```
+
+或调用 VLM Service 从自然语言生成任务：
 
 ```bash
 ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '把红色杯子放到蓝色篮子里'}"
 ```
 
-VLM 返回 JSON 任务图，执行器开始跟踪目标、计算位姿、驱动机械臂。
+---
 
-## 功能包索引
+## 功能包
 
-| 包 | 说明 |
-|----|------|
-| [magpie_interfaces](src/magpie_interfaces/README.md) | ROS 2 自定义消息、服务、动作定义 |
-| [magpie_bringup](src/magpie_bringup/README.md) | 全流程 launch 文件与参数配置 |
-| [vlm_engine_pkg](src/vlm_engine_pkg/README.md) | VLM 推理引擎（自然语言 → JSON 任务图） |
-| [tracking_pkg](src/tracking_pkg/README.md) | CSRT 多目标视觉跟踪 |
-| [object_pose_pkg](src/object_pose_pkg/docs/README.md) | 2D bbox + 深度 → base_link 下 3D 位姿 |
-| [kalman_predictor](src/kalman_predictor/README.md) | 12 态 EKF 前馈预测（Numba JIT） |
-| [global_planner_pkg](src/global_planner_pkg/README.md) | **核心** Topic 驱动状态机（取代 action_executor） |
-| [ur_rtde_control_pkg](src/ur_rtde_control_pkg/README.md) | UR5 RTDE 笛卡尔控制（moveL/stopL, 500Hz） |
-| [gripper_pkg](src/gripper_pkg/README.md) | Robotiq 2F-140 夹爪串口控制 |
-| [voice_command_pkg](src/voice_command_pkg/README.md) | 语音指令桥接（ASR → VLM） |
-| [foundationpose_pkg](src/foundationpose_pkg/README.md) | FoundationPose 6-DoF 客户端（实验性） |
+| 包 | 说明 | 状态 |
+|----|------|------|
+| [`magpie_interfaces`](src/magpie_interfaces/README.md) | ROS 2 自定义消息与服务定义 | 稳定 |
+| [`magpie_bringup`](src/magpie_bringup/README.md) | Launch 文件与全局参数配置 | 稳定 |
+| [`vlm_engine_pkg`](src/vlm_engine_pkg/README.md) | VLM 推理引擎（自然语言 → JSON 任务图） | 稳定 |
+| [`tracking_pkg`](src/tracking_pkg/README.md) | OSTrack-256 多目标视觉跟踪 | 稳定 |
+| [`object_pose_pkg`](src/object_pose_pkg/) | 单目 RGB-D → 3-DOF 位姿估计 | 稳定 |
+| [`kalman_predictor`](src/kalman_predictor/README.md) | 6-DOF CV Kalman 滤波 + 前馈预测 | 稳定 |
+| [`global_planner_pkg`](src/global_planner_pkg/) | **核心** — Topic 驱动状态机，抓取释放全流程 | 稳定 |
+| [`ur_rtde_control_pkg`](src/ur_rtde_control_pkg/README.md) | UR5 RTDE 笛卡尔控制（servoL/moveL，100Hz） | 稳定 |
+| [`gripper_pkg`](src/gripper_pkg/README.md) | Robotiq 2F-140 夹爪串口控制 | 稳定 |
+| [`voice_command_pkg`](src/voice_command_pkg/README.md) | 语音指令桥接（ASR 待接入） | 实验 |
+| [`foundationpose_pkg`](src/foundationpose_pkg/README.md) | FoundationPose 6-DoF 客户端（ZMQ） | 实验 |
+
+---
 
 ## 文档索引
 
-### 环境配置
+### 入门
 
 | 文档 | 内容 |
 |------|------|
-| [环境配置](docs/setup/environment.md) | conda 环境、ROS 2 激活、API Key |
-| [硬件](docs/setup/hardware.md) | UR5、Robotiq、Kinect 接线与参数 |
-
-### 项目架构
-
-| 文档 | 内容 |
-|------|------|
-| [数据链路](docs/architecture/data_pipeline.md) | 端到端数据流（相机→机械臂） |
-| [技术栈](docs/architecture/tech_stack.md) | 完整技术栈与依赖 |
-| [控制原理](docs/architecture/arm_control_principles.md) | 笛卡尔/关节空间、速度控制 |
-| [常见问题](docs/architecture/faq.md) | 故障排查 FAQ |
-| [FoundationPose 服务](docs/architecture/server.md) | 远端 FP 推理服务部署 |
-| [设计文档](docs/architecture/design/) | 架构设计参考 |
-
-### 操作指南
-
-| 文档 | 内容 |
-|------|------|
-| [启动指南](docs/startup/bringup.md) | Topic 驱动架构启动流程、参数、逐节点调试 |
+| [环境配置](docs/setup/environment.md) | conda 环境、ROS 2 激活、API Key 配置 |
+| [硬件参考](docs/setup/hardware.md) | UR5、Robotiq、Kinect 接线与规格 |
+| [启动指南](docs/startup/bringup.md) | 全流程启动、逐节点调试 |
 | [UR5 操作指南](docs/startup/using_the_ur5.md) | RTDE 配置、控制参数、故障排查 |
-| [Piper 操作指南](docs/startup/using_the_piper.md) | Piper 机械臂实操与安全规范 |
-| [开发日志](docs/dev_log/) | 每日开发记录 |
+| [Piper 操作指南](docs/startup/using_the_piper.md) | Piper 机械臂操作与安全规范 |
+
+### 架构
+
+| 文档 | 内容 |
+|------|------|
+| [数据链路](docs/architecture/data_pipeline.md) | 端到端数据流（相机 → 机械臂） |
+| [技术栈](docs/architecture/tech_stack.md) | 完整技术栈与依赖关系 |
+| [控制原理](docs/architecture/arm_control_principles.md) | 笛卡尔/关节空间、速度控制、FK/IK |
+| [常见问题](docs/architecture/faq.md) | FAQ 与故障排查 |
+| [FoundationPose 服务](docs/architecture/server.md) | 远端 FP 推理服务部署 |
+
+### 设计
+
+| 文档 | 内容 |
+|------|------|
+| [Global Planner 参数设计](docs/design/global_planner_new_params.md) | 沿轴分解架构与参数说明 |
+| [Object Pose 设计](docs/design/object_pose_design.md) | 2D→3D 位姿估计管线 |
+| [OSTrack 迁移方案](docs/design/ostrack_migration.md) | CSRT → OSTrack 迁移 |
+| [Planner v2 设计](docs/design/new_planner_design.md) | Topic 驱动架构原始设计 |
+
+### 排错与复盘
+
+| 文档 | 内容 |
+|------|------|
+| [抓取缺陷跟踪](docs/trouble/global_planner_issues_rev2.md) | 当前已知问题跟踪 |
+| [相机延迟排查](docs/trouble/camera_latency_debug.md) | DDS + 平滑参数优化 |
+| [Z 轴偏差调查](docs/trouble/objpose_z_offset_investigation.md) | 深度测量偏差溯源 |
+| [包审计报告](docs/trouble/package_audit_all.md) | 全功能包审计（2026-06-08） |
+| [CSRT 跟踪缺陷](docs/trouble/csrt_tracking_issues.md) | CSRT 历史问题分析（已解决） |
+| [跟踪延迟分析](docs/trouble/tracking_defect_analysis.md) | Action 嵌套延迟诊断（v2 已解决） |
+
+### 变更日志
+
+详见 [CHANGELOG.md](docs/dev_log/CHANGELOG.md)。历史日志归档于 [`docs/archive/`](docs/archive/)。
+
+---
 
 ## 快速排错
 
-```bash
-# colcon build 失败: catkin_pkg 未安装
-pip install catkin_pkg empy
+| 现象 | 排查 |
+|------|------|
+| `colcon build` 报 `catkin_pkg` 缺失 | `pip install catkin_pkg empy` |
+| 相机仅发布 `/camera/device_status` | `source ~/Azure_Kinect_ROS_Driver/install/setup.bash` |
+| 节点互相发现不了 | 检查 `echo $ROS_DOMAIN_ID` 各终端是否一致 |
+| VLM 返回 `success=False` | 检查 API Key：`echo $TONGYI_API_KEY` |
+| UR5 无响应 | `ping <robot_ip>` 并确认 `/arm_cmd` topic 存在 |
+| 抓取偏移或过早触发 | 检查 workspace 凸包：`ros2 topic echo /workspace_boundary` |
+| CycloneDDS 未启用 | 确认 `echo $RMW_IMPLEMENTATION` 输出 `rmw_cyclonedds_cpp` |
 
-# 相机只发 /camera/device_status — 驱动未 source
-source ~/Azure_Kinect_ROS_Driver/install/setup.bash
-
-# 节点互相发现不了 — domain ID 不一致
-echo $ROS_DOMAIN_ID   # 所有终端应统一为 211
-
-# VLM 返回 success=False — API Key 缺失或过期
-echo $TONGYI_API_KEY
-
-# UR5 无响应 — 检查网络和 Topic
-ping <robot_ip>
-ros2 topic list | grep arm_cmd
-```
+---
