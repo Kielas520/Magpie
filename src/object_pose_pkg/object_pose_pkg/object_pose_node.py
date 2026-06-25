@@ -68,11 +68,13 @@ class ObjectPoseNode(Node):
         self.declare_parameter("proximity_freeze_distance", 0.15)
         # 深度调试开关，默认关闭以减少日志量
         self.declare_parameter("debug_depth", False)
+        self.declare_parameter("debug_freeze", False)
         # 跟踪缓存超时（秒）：过期的 tracking 结果从缓存移除，防止积攒不再跟踪的旧对象
         self.declare_parameter("tracking_cache_timeout", 2.0)
         
         self.proximity_freeze_distance = (self.get_parameter("proximity_freeze_distance").get_parameter_value().double_value)
         self.debug_depth = (self.get_parameter("debug_depth").get_parameter_value().bool_value)
+        self.debug_freeze = (self.get_parameter("debug_freeze").get_parameter_value().bool_value)
         self.depth_min = self.get_parameter("depth_min").get_parameter_value().double_value
         self.depth_max = self.get_parameter("depth_max").get_parameter_value().double_value
 
@@ -313,13 +315,14 @@ class ObjectPoseNode(Node):
                 self._object_last_stamp[obj_name] = now_ns
                 
                 # 调试日志限频，避免刷屏
-                if not hasattr(self, "_freeze_log_counter"):
-                    self._freeze_log_counter = 0
-                self._freeze_log_counter += 1
-                if self._freeze_log_counter % 30 == 0:
-                    self.get_logger().info(
-                        f"[{obj_name}] Proximity frozen! (Distance to another object < {self.proximity_freeze_distance}m)"
-                    )
+                if self.debug_freeze:
+                    if not hasattr(self, "_freeze_log_counter"):
+                        self._freeze_log_counter = 0
+                    self._freeze_log_counter += 1
+                    if self._freeze_log_counter % 30 == 0:
+                        self.get_logger().info(
+                            f"[{obj_name}] Proximity frozen! (Distance to another object < {self.proximity_freeze_distance}m)"
+                        )
             else:
                 # 如果安全：正常走平滑滤波更新
                 pos_smooth = update_object_cache(
