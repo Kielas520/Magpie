@@ -123,6 +123,7 @@ class GlobalPlannerNode(Node):
         self.declare_parameter('track_safe_dist_obj', 0.28)
         self.declare_parameter('ee_is_close_dist_tol', 0.06)
         self.declare_parameter('ee_obj_grip_dist_tol', [0.19, 0.25])
+        self.declare_parameter('grip_stall_timeout', 2.0)
         self.declare_parameter('lift_z_margin', 0.20)
         self.declare_parameter('approach_x_offset', -0.0)
         self.declare_parameter('approach_y_offset', 0.0)
@@ -702,9 +703,10 @@ class GlobalPlannerNode(Node):
                 self._grip_min_d_para = d_para
                 self._grip_min_d_para_since = now
 
-            stalled = (now - self._grip_min_d_para_since > 2.0)
+            stalled = (now - self._grip_min_d_para_since > self.p('grip_stall_timeout'))
+            blocked = self._constraint.is_segment_blocked(ee, self._grip_target)
 
-            if hit_min or (hit_max and stalled):
+            if hit_min or (hit_max and (stalled or blocked)):
                 self._publish_arm_cmd('stop', PoseStamped())
                 self._actual_descent = max(0.0, self._grip_start_d_para - d_para)
                 self.get_logger().info(
@@ -757,7 +759,8 @@ class GlobalPlannerNode(Node):
             dz = ee.pose.position.z - t.z
             dist_to_target = math.sqrt(dx*dx + dy*dy + dz*dz)
             stable = self._check_ee_stable(ee, timeout=0.5)
-            if dist_to_target < 0.03 and stable:
+            at_ceiling = self._constraint.is_segment_blocked(ee, self._grip_lift_target)
+            if (dist_to_target < 0.03 and stable) or (at_ceiling and stable):
                 self.get_logger().info('Grip done')
                 if hasattr(self, '_ee_last_pos'):
                     del self._ee_last_pos
@@ -810,7 +813,8 @@ class GlobalPlannerNode(Node):
             dz = ee.pose.position.z - t.z
             dist_to_target = math.sqrt(dx*dx + dy*dy + dz*dz)
             stable = self._check_ee_stable(ee, timeout=0.5)
-            if dist_to_target < 0.03 and stable:
+            at_ceiling = self._constraint.is_segment_blocked(ee, self._release_lift_target)
+            if (dist_to_target < 0.03 and stable) or (at_ceiling and stable):
                 self.get_logger().info('Release done')
                 if hasattr(self, '_ee_last_pos'):
                     del self._ee_last_pos

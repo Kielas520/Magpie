@@ -92,6 +92,31 @@ class Constraint:
         
         return res_pose
 
+    def is_segment_blocked(self, from_pose: PoseStamped, to_pose: PoseStamped) -> bool:
+        """检查从 from_pose 到 to_pose 的线段是否被 workspace 边界截断。"""
+        if not self._workspace_enabled or self._hull_eqs is None:
+            return False
+
+        if self.check_workspace(to_pose):
+            return False
+
+        p0 = np.array([from_pose.pose.position.x,
+                       from_pose.pose.position.y,
+                       from_pose.pose.position.z])
+        p1 = np.array([to_pose.pose.position.x,
+                       to_pose.pose.position.y,
+                       to_pose.pose.position.z])
+        direction = p1 - p0
+
+        for eq in self._hull_eqs:
+            normal = eq[:3]
+            denom = np.dot(normal, direction)
+            if denom > 1e-6:
+                t = -(np.dot(normal, p0) + eq[3]) / denom
+                if 0 <= t < 1.0:
+                    return True
+        return False
+
     def check_gohome_arrived(self, ee_pose: PoseStamped | None,
                               gohome: list[float], threshold: float = 0.01) -> bool:
         if ee_pose is None:
