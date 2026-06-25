@@ -1,5 +1,7 @@
 # 全功能包审计报告（决策层重构后更新版）
 
+> **注意：** 审计于 2026-06-08，部分问题可能已在后续开发中修复。当前状态见 `docs/dev_log/CHANGELOG.md`。
+> 
 > 审计日期：2026-06-08
 > 范围：`src/` 下全部功能包（基于决策层重构 `global_planner` 取代 `action_executor`）
 > 说明：历史 `action_executor_pkg` 的问题已随包弃用而移除。

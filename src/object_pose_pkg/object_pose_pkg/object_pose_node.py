@@ -263,7 +263,9 @@ class ObjectPoseNode(Node):
         now_ns = self.get_clock().now().nanoseconds
         stamp = msg.header.stamp
 
-        # 批量处理所有缓存对象
+        # ── 阶段1: 为所有对象计算当前帧原始三维位置 (raw) ──
+        # 收集每个对象的 pos_now，用于后续同帧临近冻结判定
+        raw_positions: dict[str, np.ndarray] = {}
         for obj_name, tracking_msg in list(self._tracking_cache.items()):
             if not tracking_msg.tracking_success:
                 continue
@@ -277,8 +279,8 @@ class ObjectPoseNode(Node):
             pos_base = self._transform_point_to_base(X_cam, Y_cam, Z_cam, camera_frame)
             if pos_base is None:
                 continue
-            
-            pos_now = np.array(pos_base, dtype=np.float64)
+
+            raw_positions[obj_name] = np.array(pos_base, dtype=np.float64)
 
             if self.debug_depth:
                 if not hasattr(self, "_debug_log_counter"):
@@ -290,31 +292,37 @@ class ObjectPoseNode(Node):
                     self.get_logger().info(
                         f"[dbg] cam_frame={camera_frame}  "
                         f"cam=({X_cam:.4f},{Y_cam:.4f},{Z_cam:.4f})  "
-                        f"-> base=({pos_now[0]:.4f},{pos_now[1]:.4f},{pos_now[2]:.4f}){prev_str}"
+                        f"-> base=({raw_positions[obj_name][0]:.4f},{raw_positions[obj_name][1]:.4f},{raw_positions[obj_name][2]:.4f}){prev_str}"
                     )
 
-            # ==========================================
-            # 临近距离冻结 (Proximity Freezing) 逻辑
-            # ==========================================
+        # ── 阶段2: 临近距离冻结 + 平滑滤波 (使用同帧 raw vs raw 比较) ──
+        for obj_name, pos_now in raw_positions.items():
             freeze_update = False
-            # 只有当该物体已经有历史稳定位置，且启用了冻结阈值时才进行判断
-            # 比较当前实测值 pos_now 与其他物体的已缓存位置（不是自己的冻结位置），
-            # 避免两个物体同时冻结后永远无法解冻的 bug。
-            if obj_name in self._last_positions and self.proximity_freeze_distance > 0.0:
-                for other_name, other_pos in self._last_positions.items():
+            # 同帧比较: 若当前物体 pos_now 与同帧任何其他物体距离小于阈值则冻结
+            if self.proximity_freeze_distance > 0.0:
+                for other_name, other_raw in raw_positions.items():
                     if other_name != obj_name:
-                        dist = np.linalg.norm(pos_now - other_pos)
+                        dist = np.linalg.norm(pos_now - other_raw)
                         if dist < self.proximity_freeze_distance:
                             freeze_update = True
                             break
-            
+
             if freeze_update:
-                # 如果触发冻结：丢弃 pos_now，沿用上一次稳定坐标
-                pos_smooth = self._last_positions[obj_name]
-                # 手动更新时间戳，防止被 prune_timeout 剔除
+                # 触发冻结: 丢弃 pos_now，沿用最近一次有效平滑位置
+                if obj_name in self._last_positions:
+                    pos_smooth = self._last_positions[obj_name]
+                else:
+                    # 首次出现且冻结 (极端情况): 仍写入 pos_now 避免永远无位姿
+                    pos_smooth = update_object_cache(
+                        object_name=obj_name,
+                        current_position=pos_now,
+                        now_ns=now_ns,
+                        alpha=self.position_smoothing_alpha,
+                        last_positions=self._last_positions,
+                        last_update_ns=self._object_last_stamp,
+                    )
                 self._object_last_stamp[obj_name] = now_ns
-                
-                # 调试日志限频，避免刷屏
+
                 if self.debug_freeze:
                     if not hasattr(self, "_freeze_log_counter"):
                         self._freeze_log_counter = 0
@@ -324,7 +332,6 @@ class ObjectPoseNode(Node):
                             f"[{obj_name}] Proximity frozen! (Distance to another object < {self.proximity_freeze_distance}m)"
                         )
             else:
-                # 如果安全：正常走平滑滤波更新
                 pos_smooth = update_object_cache(
                     object_name=obj_name,
                     current_position=pos_now,
@@ -333,7 +340,6 @@ class ObjectPoseNode(Node):
                     last_positions=self._last_positions,
                     last_update_ns=self._object_last_stamp,
                 )
-            # ==========================================
 
             if self.debug_depth and self._debug_log_counter % 10 == 0:
                 self.get_logger().info(

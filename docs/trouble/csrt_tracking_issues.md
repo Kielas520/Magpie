@@ -1,5 +1,7 @@
 # CSRT 跟踪缺陷分析
 
+> **状态：已解决。** CSRT 已被 OSTrack-256 替代，详见 `docs/design/ostrack_migration.md`。
+> 
 > 问题：CSRT 在 Magpie 机械臂操作场景下极易跟丢目标，且经常跟错到相似物体或背景干扰物上。
 > 建议：迁移至 OSTrack（见 [OSTrack 迁移设计](../design/ostrack_migration.md)）。
 

@@ -200,7 +200,7 @@ IK 去重（0.5mm 死区）+ 跳变抑制（`ik_jump_reject_rad`）+ 连续失�
 - 决策层与控制层架构中文文档
 - 更新包审计报告 `package_audit_all.md`
 
-详见 `docs/dev_log/2026-06-07.md`
+详见 `docs/archive/2026-06-07.md`
 
 ---
 
@@ -226,7 +226,7 @@ IK 去重（0.5mm 死区）+ 跳变抑制（`ik_jump_reject_rad`）+ 连续失�
 
 ### 受影响文件
 
-详见 `docs/dev_log/2026-06-11.md`
+详见 `docs/archive/2026-06-11.md`
 
 ---
 
@@ -248,7 +248,7 @@ IK 去重（0.5mm 死区）+ 跳变抑制（`ik_jump_reject_rad`）+ 连续失�
 - 新增：`ostrack_tracker.py`、`ostrack_migration.md`、`csrt_tracking_issues.md`
 - 修改：`object_pose_algorithm.py`、`object_pose_node.py`、`object_pose.yaml`
 
-详见 `docs/dev_log/2026-06-10.md`
+详见 `docs/archive/2026-06-10.md`
 
 ---
 
@@ -265,7 +265,7 @@ IK 去重（0.5mm 死区）+ 跳变抑制（`ik_jump_reject_rad`）+ 连续失�
 - `pose_manager.py`：`use_dynamic_orientation` 开关 + 完整 Pose 返回
 - Kalman 预测器参数微调
 
-详见 `docs/dev_log/2026-06-09.md`
+详见 `docs/archive/2026-06-09.md`
 
 ---
 
@@ -279,7 +279,7 @@ IK 去重（0.5mm 死区）+ 跳变抑制（`ik_jump_reject_rad`）+ 连续失�
 - 所有相关文件（launch、config、setup.py、package.xml）同步更新
 - 更新所有文档引用和工具脚本
 
-详见 `docs/dev_log/2026-06-08.md`
+详见 `docs/archive/2026-06-08.md`
 
 ---
 
@@ -328,7 +328,7 @@ IK 去重（0.5mm 死区）+ 跳变抑制（`ik_jump_reject_rad`）+ 连续失�
 
 新增 `depth_percentile`（默认 10.0）：越小越靠物体前表面，越大越抗噪偏后
 
-详见 `docs/dev_log/2026-06-04.md`
+详见 `docs/archive/2026-06-04.md`
 
 ---
 
