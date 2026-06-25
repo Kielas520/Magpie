@@ -7,7 +7,6 @@ from rclpy.qos import (
     HistoryPolicy,
 )
 from rclpy.time import Time
-import message_filters
 import time as _time
 
 from sensor_msgs.msg import Image, CameraInfo
@@ -39,6 +38,10 @@ class ObjectPoseNode(Node):
     3) 相机系→基座系：用 TF 把 (X_cam,Y_cam,Z_cam) 变换到 base_frame（如 base_link）
     4) 平滑：对 base 下位置做一阶低通滤波，减小抖动
     5) 输出：ObjectPoseArray 发布到 /object_pose/target；每个物体一条 TF（parent=base_frame, child=物体名，位姿已在 base 下）
+
+    多对象支持（v2）：不再使用 message_filters.ApproximateTimeSynchronizer 做1对1同步。
+    改为：缓存 /tracking/result 的全量对象，当新深度帧到达时，对所有已缓存对象统一计算3D位姿。
+    这解决了原设计在 ≥3 个对象时 ApproximateTimeSynchronizer 匹配不全导致部分对象位姿丢失的bug。
     """
 
     def __init__(self) -> None:
@@ -65,6 +68,8 @@ class ObjectPoseNode(Node):
         self.declare_parameter("proximity_freeze_distance", 0.15)
         # 深度调试开关，默认关闭以减少日志量
         self.declare_parameter("debug_depth", False)
+        # 跟踪缓存超时（秒）：过期的 tracking 结果从缓存移除，防止积攒不再跟踪的旧对象
+        self.declare_parameter("tracking_cache_timeout", 2.0)
         
         self.proximity_freeze_distance = (self.get_parameter("proximity_freeze_distance").get_parameter_value().double_value)
         self.debug_depth = (self.get_parameter("debug_depth").get_parameter_value().bool_value)
@@ -89,6 +94,9 @@ class ObjectPoseNode(Node):
         )
         self._object_tf_publish_rate = (
             self.get_parameter("object_tf_publish_rate").get_parameter_value().double_value
+        )
+        self._tracking_cache_timeout = (
+            self.get_parameter("tracking_cache_timeout").get_parameter_value().double_value
         )
         # 启动预热时间（秒）：在此时间窗口内，未收到深度首帧时不打印告警，避免启动抖动造成误报
         self.declare_parameter("startup_warmup_sec", 2.0)
@@ -120,23 +128,21 @@ class ObjectPoseNode(Node):
         # 每个物体最后一次更新的时间（rclpy 时间），用于超时剔除不再被跟踪的物体
         self._object_last_stamp: dict[str, int] = {}
 
-        # Subscribers
-        # Kinect 深度发布端使用 sensor_data QoS (BEST_EFFORT)
+        # v2: 跟踪结果缓存 —— 存储每个对象最新的 TrackingResult
+        self._tracking_cache: dict[str, TrackingResult] = {}
+        self._tracking_cache_time: dict[str, float] = {}
+
+        # Subscribers — 使用常规订阅代替 message_filters，支持多对象批量处理
         depth_qos = QoSProfile(
             reliability=ReliabilityPolicy.BEST_EFFORT,
             history=HistoryPolicy.KEEP_LAST,
             depth=5,
         )
-        self.tracking_sub = message_filters.Subscriber(self, TrackingResult, "/tracking/result")
-        self.depth_sub = message_filters.Subscriber(self, Image, "/camera/depth/image_raw", qos_profile=depth_qos)
+        self.tracking_sub = self.create_subscription(
+            TrackingResult, "/tracking/result", self._on_tracking, 10)
+        self.depth_sub = self.create_subscription(
+            Image, "/camera/depth/image_raw", self._on_depth, qos_profile=depth_qos)
 
-        # 使用近似时间同步器（queue_size=3 降低缓冲延迟，slop=0.05 更紧匹配）
-        self.ts = message_filters.ApproximateTimeSynchronizer(
-            [self.tracking_sub, self.depth_sub],
-            queue_size=3,
-            slop=0.05
-        )
-        self.ts.registerCallback(self._on_sync_data)
         # 使用深度图对应的内参
         self.camera_info_sub = self.create_subscription(
             CameraInfo,
@@ -178,7 +184,7 @@ class ObjectPoseNode(Node):
         self._pub_interval_ns = 15_000_000  # 15 ms → max ~66 Hz
         self._last_pub_ns = 0
 
-        self.get_logger().info("object_pose_node started.")
+        self.get_logger().info("object_pose_node started (v2 batch-mode).")
 
     def _stop_callback(self, request, response):
         """服务回调：清空所有目标的三维位姿平滑缓存记录，并设置停止标志"""
@@ -186,6 +192,8 @@ class ObjectPoseNode(Node):
         self._last_positions.clear()
         self._object_poses.clear()
         self._object_last_stamp.clear()
+        self._tracking_cache.clear()
+        self._tracking_cache_time.clear()
         
         self._stopped = True
         self._stop_time = _time.monotonic()
@@ -218,17 +226,15 @@ class ObjectPoseNode(Node):
             )
         else:
             return
-    #--------------------------------核心逻辑函数--------------------------------
 
-    #所有的话题时间戳都是采用的深度帧为准，跟踪结果与彩色针一致
-    #camera_info 无视时间戳，
-    # 处理目标跟踪结果回调（支持多物体）：
-    # - 每收到一个 TrackingResult 更新该物体在缓存中的位姿
-    # - 发布一份包含当前所有已跟踪物体位姿的 ObjectPoseArray，并为每个物体发布 TF
-    # --- 回调函数修改 ---
-    def _on_sync_data(self, tracking_msg: TrackingResult, depth_msg: Image) -> None:
-        # 此时进入回调的 tracking_msg 和 depth_msg 是时间戳严格对齐的一组数据！
+    def _on_tracking(self, msg: TrackingResult) -> None:
+        """缓存每个对象最新的 TrackingResult，供深度回调批量处理。"""
+        obj_name = msg.object_name or "object"
+        self._tracking_cache[obj_name] = msg
+        self._tracking_cache_time[obj_name] = _time.monotonic()
 
+    def _on_depth(self, msg: Image) -> None:
+        """深度帧回调：对所有已缓存跟踪对象统一计算3D位姿，彻底解决多对象丢位姿问题。"""
         # 停止保护：stop 后拒绝处理在途/残留消息，防止缓存被重新填充
         if self._stopped:
             if _time.monotonic() - self._stop_time > self._stop_resume_timeout:
@@ -237,101 +243,116 @@ class ObjectPoseNode(Node):
             else:
                 return
 
-        if not tracking_msg.tracking_success:
-            return
-            
-        depth_image = self.bridge.imgmsg_to_cv2(depth_msg, desired_encoding="passthrough")
-        xyz_cam = self._get_xyz_from_bbox(tracking_msg.bbox, depth_image, depth_msg.encoding)
-        if xyz_cam is None:
+        if not self._camera_intrinsics_initialized:
             return
 
-        X_cam, Y_cam, Z_cam = xyz_cam
-        obj_name = tracking_msg.object_name or "object"
-        camera_frame = depth_msg.header.frame_id
-        pos_base = self._transform_point_to_base(X_cam, Y_cam, Z_cam, camera_frame)
-        if pos_base is None:
+        # 清理过期跟踪缓存
+        self._prune_tracking_cache()
+
+        if not self._tracking_cache:
             return
-        
+
+        now_mono = _time.monotonic()
+        try:
+            depth_image = self.bridge.imgmsg_to_cv2(msg, desired_encoding="passthrough")
+        except Exception:
+            return
+
         now_ns = self.get_clock().now().nanoseconds
-        pos_now = np.array(pos_base, dtype=np.float64)
+        stamp = msg.header.stamp
 
-        if self.debug_depth:
-            if not hasattr(self, "_debug_log_counter"):
-                self._debug_log_counter = 0
-            self._debug_log_counter += 1
-            if self._debug_log_counter % 10 == 0:
-                prev = self._last_positions.get(obj_name)
-                prev_str = f"  prev=({prev[0]:.4f},{prev[1]:.4f},{prev[2]:.4f})" if prev is not None else "  prev=None"
-                self.get_logger().info(
-                    f"[dbg] cam_frame={camera_frame}  "
-                    f"cam=({X_cam:.4f},{Y_cam:.4f},{Z_cam:.4f})  "
-                    f"-> base=({pos_now[0]:.4f},{pos_now[1]:.4f},{pos_now[2]:.4f}){prev_str}"
-                )
+        # 批量处理所有缓存对象
+        for obj_name, tracking_msg in list(self._tracking_cache.items()):
+            if not tracking_msg.tracking_success:
+                continue
 
-        # ==========================================
-        # 临近距离冻结 (Proximity Freezing) 逻辑
-        # ==========================================
-        freeze_update = False
-        # 只有当该物体已经有历史稳定位置，且启用了冻结阈值时才进行判断
-        if obj_name in self._last_positions and self.proximity_freeze_distance > 0.0:
-            last_pos = self._last_positions[obj_name]
-            # 遍历缓存中其他的物体
-            for other_name, other_pos in self._last_positions.items():
-                if other_name != obj_name:
-                    dist = np.linalg.norm(last_pos - other_pos)
-                    if dist < self.proximity_freeze_distance:
-                        freeze_update = True
-                        break
-        
-        if freeze_update:
-            # 如果触发冻结：丢弃 pos_now，沿用上一次稳定坐标
-            pos_smooth = self._last_positions[obj_name]
-            # 手动更新时间戳，防止被 prune_timeout 剔除
-            self._object_last_stamp[obj_name] = now_ns
+            xyz_cam = self._get_xyz_from_bbox(tracking_msg.bbox, depth_image, msg.encoding)
+            if xyz_cam is None:
+                continue
+
+            X_cam, Y_cam, Z_cam = xyz_cam
+            camera_frame = msg.header.frame_id
+            pos_base = self._transform_point_to_base(X_cam, Y_cam, Z_cam, camera_frame)
+            if pos_base is None:
+                continue
             
-            # 调试日志限频，避免刷屏
-            if not hasattr(self, "_freeze_log_counter"):
-                self._freeze_log_counter = 0
-            self._freeze_log_counter += 1
-            if self._freeze_log_counter % 30 == 0:
-                self.get_logger().info(
-                    f"[{obj_name}] Proximity frozen! (Distance to another object < {self.proximity_freeze_distance}m)"
+            pos_now = np.array(pos_base, dtype=np.float64)
+
+            if self.debug_depth:
+                if not hasattr(self, "_debug_log_counter"):
+                    self._debug_log_counter = 0
+                self._debug_log_counter += 1
+                if self._debug_log_counter % 10 == 0:
+                    prev = self._last_positions.get(obj_name)
+                    prev_str = f"  prev=({prev[0]:.4f},{prev[1]:.4f},{prev[2]:.4f})" if prev is not None else "  prev=None"
+                    self.get_logger().info(
+                        f"[dbg] cam_frame={camera_frame}  "
+                        f"cam=({X_cam:.4f},{Y_cam:.4f},{Z_cam:.4f})  "
+                        f"-> base=({pos_now[0]:.4f},{pos_now[1]:.4f},{pos_now[2]:.4f}){prev_str}"
+                    )
+
+            # ==========================================
+            # 临近距离冻结 (Proximity Freezing) 逻辑
+            # ==========================================
+            freeze_update = False
+            # 只有当该物体已经有历史稳定位置，且启用了冻结阈值时才进行判断
+            if obj_name in self._last_positions and self.proximity_freeze_distance > 0.0:
+                last_pos = self._last_positions[obj_name]
+                # 遍历缓存中其他的物体
+                for other_name, other_pos in self._last_positions.items():
+                    if other_name != obj_name:
+                        dist = np.linalg.norm(last_pos - other_pos)
+                        if dist < self.proximity_freeze_distance:
+                            freeze_update = True
+                            break
+            
+            if freeze_update:
+                # 如果触发冻结：丢弃 pos_now，沿用上一次稳定坐标
+                pos_smooth = self._last_positions[obj_name]
+                # 手动更新时间戳，防止被 prune_timeout 剔除
+                self._object_last_stamp[obj_name] = now_ns
+                
+                # 调试日志限频，避免刷屏
+                if not hasattr(self, "_freeze_log_counter"):
+                    self._freeze_log_counter = 0
+                self._freeze_log_counter += 1
+                if self._freeze_log_counter % 30 == 0:
+                    self.get_logger().info(
+                        f"[{obj_name}] Proximity frozen! (Distance to another object < {self.proximity_freeze_distance}m)"
+                    )
+            else:
+                # 如果安全：正常走平滑滤波更新
+                pos_smooth = update_object_cache(
+                    object_name=obj_name,
+                    current_position=pos_now,
+                    now_ns=now_ns,
+                    alpha=self.position_smoothing_alpha,
+                    last_positions=self._last_positions,
+                    last_update_ns=self._object_last_stamp,
                 )
-        else:
-            # 如果安全：正常走卡尔曼/平滑滤波更新
-            pos_smooth = update_object_cache(
-                object_name=obj_name,
-                current_position=pos_now,
-                now_ns=now_ns,
-                alpha=self.position_smoothing_alpha,
-                last_positions=self._last_positions,
-                last_update_ns=self._object_last_stamp,
-            )
-        # ==========================================
+            # ==========================================
 
-        if self.debug_depth and self._debug_log_counter % 10 == 0:
-            self.get_logger().info(
-                f"[dbg] smooth: raw=({pos_now[0]:.4f},{pos_now[1]:.4f},{pos_now[2]:.4f})  "
-                f"-> smooth=({pos_smooth[0]:.4f},{pos_smooth[1]:.4f},{pos_smooth[2]:.4f})  "
-                f"alpha={self.position_smoothing_alpha}"
-            )
+            if self.debug_depth and self._debug_log_counter % 10 == 0:
+                self.get_logger().info(
+                    f"[dbg] smooth: raw=({pos_now[0]:.4f},{pos_now[1]:.4f},{pos_now[2]:.4f})  "
+                    f"-> smooth=({pos_smooth[0]:.4f},{pos_smooth[1]:.4f},{pos_smooth[2]:.4f})  "
+                    f"alpha={self.position_smoothing_alpha}"
+                )
 
-        stamp = depth_msg.header.stamp 
-        #TODO:这里后续会用foundation_pose_node.py进行替换
-        obj_pose = ObjectPose()
-        obj_pose.header.stamp = stamp
-        obj_pose.header.frame_id = self.base_frame
-        obj_pose.item = obj_name
-        obj_pose.pose.position.x = float(pos_smooth[0])
-        obj_pose.pose.position.y = float(pos_smooth[1])
-        obj_pose.pose.position.z = float(pos_smooth[2])
+            obj_pose = ObjectPose()
+            obj_pose.header.stamp = stamp
+            obj_pose.header.frame_id = self.base_frame
+            obj_pose.item = obj_name
+            obj_pose.pose.position.x = float(pos_smooth[0])
+            obj_pose.pose.position.y = float(pos_smooth[1])
+            obj_pose.pose.position.z = float(pos_smooth[2])
 
-        obj_pose.pose.orientation.x = 0.0
-        obj_pose.pose.orientation.y = 0.0
-        obj_pose.pose.orientation.z = 0.0
-        obj_pose.pose.orientation.w = 1.0
+            obj_pose.pose.orientation.x = 0.0
+            obj_pose.pose.orientation.y = 0.0
+            obj_pose.pose.orientation.z = 0.0
+            obj_pose.pose.orientation.w = 1.0
 
-        self._object_poses[obj_name] = obj_pose
+            self._object_poses[obj_name] = obj_pose
 
         # 剔除超时未更新的物体（新一批跟踪时旧物体会自动消失）
         timeout_ns = int(self.pose_cache_timeout * 1e9)
@@ -364,6 +385,17 @@ class ObjectPoseNode(Node):
         # 缓存中的位姿已统一在 base_frame 下，直接发布物体 TF
         for pose in self._object_poses.values():
             self._publish_object_tf(pose)
+
+    def _prune_tracking_cache(self) -> None:
+        """清理过期的跟踪缓存条目（超时未更新的对象）。"""
+        now = _time.monotonic()
+        stale = [name for name, t in self._tracking_cache_time.items()
+                 if now - t > self._tracking_cache_timeout]
+        for name in stale:
+            self._tracking_cache.pop(name, None)
+            self._tracking_cache_time.pop(name, None)
+
+    #--------------------------------核心逻辑函数--------------------------------
 
     # --- Helpers ---
 
@@ -578,4 +610,3 @@ def main(args=None) -> None:
 
 if __name__ == "__main__":
     main()
-
