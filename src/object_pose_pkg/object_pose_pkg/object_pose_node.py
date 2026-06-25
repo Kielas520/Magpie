@@ -63,8 +63,11 @@ class ObjectPoseNode(Node):
         self.declare_parameter("object_tf_publish_rate", 10.0)
         # --- 新增：临近距离冻结阈值（米） ---
         self.declare_parameter("proximity_freeze_distance", 0.15)
+        # 深度调试开关，默认关闭以减少日志量
+        self.declare_parameter("debug_depth", False)
         
         self.proximity_freeze_distance = (self.get_parameter("proximity_freeze_distance").get_parameter_value().double_value)
+        self.debug_depth = (self.get_parameter("debug_depth").get_parameter_value().bool_value)
         self.depth_min = self.get_parameter("depth_min").get_parameter_value().double_value
         self.depth_max = self.get_parameter("depth_max").get_parameter_value().double_value
 
@@ -252,17 +255,18 @@ class ObjectPoseNode(Node):
         now_ns = self.get_clock().now().nanoseconds
         pos_now = np.array(pos_base, dtype=np.float64)
 
-        if not hasattr(self, "_debug_log_counter"):
-            self._debug_log_counter = 0
-        self._debug_log_counter += 1
-        if self._debug_log_counter % 10 == 0:
-            prev = self._last_positions.get(obj_name)
-            prev_str = f"  prev=({prev[0]:.4f},{prev[1]:.4f},{prev[2]:.4f})" if prev is not None else "  prev=None"
-            self.get_logger().info(
-                f"[dbg] cam_frame={camera_frame}  "
-                f"cam=({X_cam:.4f},{Y_cam:.4f},{Z_cam:.4f})  "
-                f"-> base=({pos_now[0]:.4f},{pos_now[1]:.4f},{pos_now[2]:.4f}){prev_str}"
-            )
+        if self.debug_depth:
+            if not hasattr(self, "_debug_log_counter"):
+                self._debug_log_counter = 0
+            self._debug_log_counter += 1
+            if self._debug_log_counter % 10 == 0:
+                prev = self._last_positions.get(obj_name)
+                prev_str = f"  prev=({prev[0]:.4f},{prev[1]:.4f},{prev[2]:.4f})" if prev is not None else "  prev=None"
+                self.get_logger().info(
+                    f"[dbg] cam_frame={camera_frame}  "
+                    f"cam=({X_cam:.4f},{Y_cam:.4f},{Z_cam:.4f})  "
+                    f"-> base=({pos_now[0]:.4f},{pos_now[1]:.4f},{pos_now[2]:.4f}){prev_str}"
+                )
 
         # ==========================================
         # 临近距离冻结 (Proximity Freezing) 逻辑
@@ -305,7 +309,7 @@ class ObjectPoseNode(Node):
             )
         # ==========================================
 
-        if self._debug_log_counter % 10 == 0:
+        if self.debug_depth and self._debug_log_counter % 10 == 0:
             self.get_logger().info(
                 f"[dbg] smooth: raw=({pos_now[0]:.4f},{pos_now[1]:.4f},{pos_now[2]:.4f})  "
                 f"-> smooth=({pos_smooth[0]:.4f},{pos_smooth[1]:.4f},{pos_smooth[2]:.4f})  "
@@ -396,7 +400,7 @@ class ObjectPoseNode(Node):
             cx_cam=float(self._cx),
             cy_cam=float(self._cy),
             depth_percentile=self.depth_percentile,
-            debug=True,
+            debug=self.debug_depth,
         )
 
         if xyz_cam is None:
@@ -404,15 +408,14 @@ class ObjectPoseNode(Node):
 
         X_cam, Y_cam, Z_cam = xyz_cam
 
-        # 调试日志限频：每 30 帧打印一次
-        if not hasattr(self, "_track_log_counter"):
-            self._track_log_counter = 0
-        self._track_log_counter += 1
-
-        if self._track_log_counter % 30 == 0:
-            self.get_logger().info(
-                f"get XYZ=({X_cam:.3f}, {Y_cam:.3f}, {Z_cam:.3f}) m"
-            )
+        if self.debug_depth:
+            if not hasattr(self, "_track_log_counter"):
+                self._track_log_counter = 0
+            self._track_log_counter += 1
+            if self._track_log_counter % 30 == 0:
+                self.get_logger().info(
+                    f"get XYZ=({X_cam:.3f}, {Y_cam:.3f}, {Z_cam:.3f}) m"
+                )
 
         return X_cam, Y_cam, Z_cam
 

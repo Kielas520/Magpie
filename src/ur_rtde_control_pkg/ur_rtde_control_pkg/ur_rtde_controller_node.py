@@ -75,6 +75,7 @@ class URRTDEControllerNode(Node):
         self.declare_parameter("ruckig_max_jerk", [5.0, 5.0, 5.0, 5.0, 5.0, 5.0])
         self.declare_parameter("debug_replan", False)
         self.declare_parameter("debug_timing", False)
+        self.declare_parameter("debug_servo", False)
 
         # ── Joint control (servoJ) parameters ─────────────────────────
         self.declare_parameter("control_mode", "cartesian")  # "cartesian" | "joint"
@@ -99,6 +100,7 @@ class URRTDEControllerNode(Node):
         self._servo_rate = self.get_parameter("servo_control_rate").value
         self._debug_replan = self.get_parameter("debug_replan").value
         self._debug_timing = self.get_parameter("debug_timing").value
+        self._debug_servo = self.get_parameter("debug_servo").value
 
         # Control mode (must be read before creating RTDESession,
         # because connect() is called during session creation)
@@ -563,7 +565,7 @@ class URRTDEControllerNode(Node):
             self._track_count += 1
             self._debug_servo_count += 1
             now = time.monotonic()
-            if now - self._track_last_log > 1.0:
+            if self._debug_servo and now - self._track_last_log > 1.0:
                 timing_str = ''
                 if self._debug_timing and self._debug_cb_time > 0:
                     cb_to_servo_ms = (t_servo_start - self._debug_cb_time) * 1000.0
@@ -575,7 +577,7 @@ class URRTDEControllerNode(Node):
                     f"{interp_q[3]:.3f},{interp_q[4]:.3f},{interp_q[5]:.3f}){timing_str}")
                 self._track_last_log = now
 
-            if self._debug_replan and self._debug_servo_count % 25 == 0:
+            if self._debug_servo and self._debug_servo_count % 25 == 0:
                 if self._debug_last_interp is not None:
                     djoint = math.sqrt(sum(
                         (interp_q[i] - self._debug_last_interp[i]) ** 2

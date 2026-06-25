@@ -55,5 +55,5 @@
     arm_cmd_topic: "/arm_cmd"
 
     # ── 调试 ──
-    debug_tracking: true
-    debug_timing: true    # 打印每帧时延: 感知→规划→伺服
+    debug_tracking: false
+    debug_timing: false    # 打印每帧时延: 感知→规划→伺服
