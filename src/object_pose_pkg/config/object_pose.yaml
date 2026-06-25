@@ -2,7 +2,7 @@
   ros__parameters:
     depth_min: 0.1
     depth_max: 5.0
-    position_smoothing_alpha: 0.05
+    position_smoothing_alpha: 1.0
     base_frame: "base_link"
     camera_frame: "camera_base"
     pose_cache_timeout: 0.5
