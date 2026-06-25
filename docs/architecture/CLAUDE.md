@@ -12,9 +12,9 @@ ROS 2 Humble VLM-driven robotic manipulation with UR5 + Robotiq 2F-140.
 src/
 ├── magpie_interfaces/        # .action / .msg / .srv definitions
 ├── vlm_engine_pkg/           # VLM inference: magpie_inference.py
-├── tracking_pkg/             # CSRT visual tracking: local_tracking_node.py
+├── tracking_pkg/             # OSTrack visual tracking: local_tracking_node.py
 ├── object_pose_pkg/          # 2D→3D pose: object_pose_node.py
-├── kalman_predictor/         # 12-state EKF pose prediction
+├── kalman_predictor/         # Kalman6D pose prediction
 ├── foundationpose_pkg/       # 6-DoF FP client (ZMQ, dev phase)
 ├── global_planner_pkg/       # Topic-driven decision layer (replaces action_executor_pkg)
 ├── action_executor_pkg/      # [Legacy] VLM JSON → Action-based arm/gripper (archived)
@@ -32,10 +32,12 @@ src/
 | v2 (current) | `global_planner_pkg` | Topic (fire-and-forget) | 50Hz servoL stream | Current |
 
 v2 key changes:
-- `global_planner` → `/arm_cmd` (Topic, ArmCmd) → `ur_rtde_controller_node` (servoL/moveL)
+- `global_planner` → `/arm_cmd` (Topic, ArmCmd) → `ur_rtde_controller_node` (servoL/moveL/servoJ)
 - No ROS Action, pure Topic-driven state machine
 - State machine: GOHOME → IDLE → MOVING → GRIPPING → RELEASING
 - VLM fire-and-forget via `/executor/task_json`, new task preempts current
+- Alignment axis decomposition replaces Z-axis hard clamps and constraint circles
+- `/object_pose/stop` and `/kalman/stop` services for session cleanup
 
 ## Key Files
 
@@ -44,13 +46,13 @@ v2 key changes:
 | `src/vlm_engine_pkg/vlm_engine_pkg/magpie_inference.py` | VLM node: LLM chat → JSON task graph |
 | `src/vlm_engine_pkg/vlm_engine_pkg/vlm_core/prompt.py` | MAGPIE_PROMPT system prompt |
 | `src/vlm_engine_pkg/vlm_engine_pkg/vlm_core/config.py` | LLM backends (DashScope, vLLM, GLM) |
-| `src/tracking_pkg/tracking_pkg/local_tracking_node.py` | CSRT multi-object tracker |
+| `src/tracking_pkg/tracking_pkg/local_tracking_node.py` | OSTrack multi-object tracker (batch mode) |
 | `src/object_pose_pkg/object_pose_pkg/object_pose_node.py` | Bbox+depth → 3D pose |
 | `src/kalman_predictor/kalman_predictor/kalman_predictor_node.py` | EKF prediction |
 | `src/global_planner_pkg/global_planner_pkg/global_planner_node.py` | V2 state machine + Topic control |
 | `src/action_executor_pkg/action_executor_pkg/action_executor_node.py` | [Archived] Task execution |
 | `src/action_executor_pkg/action_executor_pkg/executors/atomic_actions.py` | [Archived] moveTo/grip/release |
-| `src/ur_rtde_control_pkg/ur_rtde_control_pkg/ur_rtde_controller_node.py` | UR5 RTDE driver (servoL/moveL) |
+| `src/ur_rtde_control_pkg/ur_rtde_control_pkg/ur_rtde_controller_node.py` | UR5 RTDE driver (servoL/moveL/servoJ) |
 | `src/gripper_pkg/gripper_pkg/robotiq_2f140_agent.py` | Gripper Modbus agent |
 | `src/gripper_pkg/gripper_pkg/robotiq_2f140_node.py` | Gripper ROS node |
 | `src/magpie_bringup/launch/full_pipeline_ur5.launch.py` | 全流程 launch (Topic 驱动) |
@@ -59,9 +61,9 @@ v2 key changes:
 ## Data Flow (V2)
 
 ```
-Camera (Azure Kinect) → CSRT tracking → 3D pose (depth backproject)
-    → Kalman prediction → GlobalPlanner (Topic-driven state machine)
-    → ur_rtde_control (servoL/moveL via TCP:30004) / gripper_pkg (Modbus RTU)
+Camera (Azure Kinect) → OSTrack tracking → 3D pose (depth backproject, batch-mode)
+    → Kalman 6D prediction → GlobalPlanner (沿轴分解, Topic-driven state machine)
+    → ur_rtde_control (servoL/moveL/servoJ via TCP:30004) / gripper_pkg (Modbus RTU)
 ```
 
 ## VLM JSON Protocol

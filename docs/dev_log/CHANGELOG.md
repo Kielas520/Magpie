@@ -37,6 +37,60 @@
 
 ---
 
+## 2026-06-24 (续) — 多对象位姿批处理 + approach 偏移修复 + 调试开关整理
+
+### 📌 Object Pose 多对象位姿估计重构
+
+- **移除 `message_filters.ApproximateTimeSynchronizer`**：原设计 1对1同步在 ≥3 个对象时匹配不全，导致部分对象位姿丢失
+- **改为批处理模式**：`/tracking/result` 缓存全量对象 → 深度帧到达时统一计算所有已缓存对象的 3D 位姿
+- 新增 `tracking_cache_timeout` 参数（默认 2.0s），过期未更新的跟踪结果自动从缓存移除
+- 新增 `_prune_tracking_cache()` 方法清理过期条目
+
+### 📌 关键 Bug 修复
+
+- **approach 偏移导致 stable 检测失败**：`perp_dist` 计算参考点从物体中心改为 `_build_track_pose` 目标位置，解决了 `approach_x_offset`/`approach_y_offset` 导致的 EE 永远无法满足垂轴距离判定的问题
+- **接近冻结距离比较逻辑错误**：冻结判定时比较的是 `last_pos`(自身冻结位置) 与其他物体位置 → 改为比较 `pos_now`(当前实测位置) 与其他物体缓存位置，修复两个物体同时冻结后永远无法解冻的 bug
+
+### 调试开关整理
+
+| 节点 | 新增/改动 | 说明 |
+|------|-----------|------|
+| `object_pose` | `debug_depth`（默认 false） | 控制深度调试日志输出 |
+| `object_pose` | `debug_freeze`（默认 false） | 控制冻结状态日志输出 |
+| `ur_rtde_control` | `debug_servo`（默认 false） | 控制 servoJ 关节指令日志输出 |
+| `global_planner` | `debug_tracking` → false | 关闭生产环境跟踪调试 |
+| `global_planner` | `debug_timing` → false | 关闭生产环境时延统计 |
+
+### 参数调整
+
+| 参数 | 改前 | 改后 |
+|------|------|------|
+| `ee_obj_grip_dist_tol` | [0.14, 0.23] | [0.19, 0.25] |
+| `approach_x_offset` | -0.0 | -0.05 |
+| `approach_y_offset` | 0.0 | 0.05 |
+| `depth_percentile` | 10.0 | 25.0 |
+| `proximity_freeze_distance` | 0.15 | 0.05 |
+| `workspace_corners` | 旧24元素 | 新24元素（重新标定） |
+| 标定文件 | 2026-06-09 版 | 2026-06-24_04-17-01 版 |
+
+### kalman_predictor 停止保护增强
+
+- `_stop_callback` 新增 `_stopped` 标志 + 3 秒超时自动恢复（与 object_pose 同机制，防止 stop 后新消息重新创建 tracker）
+
+### 受影响文件
+
+- `src/object_pose_pkg/object_pose_pkg/object_pose_node.py` — 多对象批处理重构 + 冻结修复
+- `src/object_pose_pkg/config/object_pose.yaml` — 新增 `debug_depth`/`debug_freeze`/`tracking_cache_timeout`
+- `src/global_planner_pkg/global_planner_pkg/global_planner_node.py` — perp_dist 参考点修正
+- `src/global_planner_pkg/config/global_planner.yaml` — 参数调优 + 关闭 debug
+- `src/kalman_predictor/kalman_predictor/kalman_predictor_node.py` — 停止保护
+- `src/ur_rtde_control_pkg/config/ur_rtde_controller.yaml` — 新增 `debug_servo`
+- `src/ur_rtde_control_pkg/ur_rtde_control_pkg/ur_rtde_controller_node.py` — `debug_servo` 条件判断
+- `src/object_pose_pkg/json/2026-06-24_04-17-01_calibration*.json` — 新版标定文件
+- `src/magpie_bringup/launch/full_pipeline_ur5.launch.py` — 更新标定文件引用
+
+---
+
 ## 2026-06-22 — servoJ 关节空间控制 + IK 求解器 + Batch OSTrack
 
 ### 新增 joint-space 控制通道

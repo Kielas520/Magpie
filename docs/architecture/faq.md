@@ -6,7 +6,7 @@
 用户指令 (文字)
   → vlm_engine_pkg: 拍照 + 调大模型 → JSON {acts, objs}
        │
-       ├─→ tracking_pkg: 取 objs 的 2D bbox，启动 CSRT 追踪
+        ├─→ tracking_pkg: 取 objs 的 2D bbox，启动 OSTrack 追踪
        │      │
        │      └─→ object_pose_pkg: 2D bbox + 深度图 + 相机内参
        │             → 反投影 → TF 变换 → base_link 下 3D 坐标
@@ -14,9 +14,9 @@
        │
         └─→ global_planner_pkg: 状态机解析 acts[]，按序执行
                状态机: GOHOME → IDLE → MOVING → GRIPPING → RELEASING
-               moveTo → 50Hz servoL 跟踪 + 稳定检测 → 约束圆触发 grip
-               grip   → 四阶段闭环: 下探 → 夹紧 → 检测 → 抬升
-               release → 张开 + 抬升
+                moveTo → 50Hz track 位姿流 + 沿轴分解判定 + 稳定检测
+                grip   → 沿轴下探 → 夹紧 → 沿轴抬升
+                release → 张开 + 沿轴抬升
 ```
 
 **注意:** VLM 输出的 JSON 只有 2D 像素 bbox (`[x1,y1,x2,y2]`)，不是 3D 位置。真实 3D 坐标由 object_pose_pkg 用深度图 + 追踪框反投影算出。
@@ -42,23 +42,11 @@ SDK / RTDE 库 (C++/C)
 物理机械臂
 ```
 
-## Q4: moveTo 的远场/近场逻辑？
+## Q4: moveTo 的逼近判定逻辑？
 
-判断条件 (满足任一进入近场):
-
-```python
-xy_dist = sqrt((ee_x - obj_x)² + (ee_y - obj_y)²)
-near_z  = ee_z <= (obj_z + 0.10)       # move_to_lock_z_margin
-
-if xy_dist < 0.08 or near_z:           # move_to_lock_xy_thresh = 0.08m
-    → 近场锁定 → 不再更新目标 → 走完最后一小段
-
-else:
-    → 远场追踪 → 持续更新目标位姿
-    → 物体位移 > 0.04m → 取消旧目标，重新发送新目标 (动态重规划)
-```
-
-**为什么分两个阶段？** 远场物体可能还在运动 (追踪框漂移)，需持续调整。近场末端已足够近，继续调整会因抖动导致反复修正，反而抓不准。这是"视觉伺服 → 盲抓"切换策略。
+- **MOVING (水平逼近)**：EE 到物体中心向量沿对齐轴分解，法平面垂轴距离 ≤ `ee_is_close_dist_tol` → 水平到位 → 推进 GRIPPING
+- **GRIPPING (沿轴下探)**：沿轴距离 d_para 在 `ee_obj_grip_dist_tol` 范围 [min, max] 内时触发抓取，或被 workspace 截停后 stalled 2s 兜底触发
+- **稳定检测**：物体累积位移 < `move_to_stable_thresh` 持续 `move_to_stable_timeout` 秒后判定稳定
 
 ## Q5: object_pose_pkg 输出几 DoF？如何换 6-DoF？
 

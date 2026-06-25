@@ -10,7 +10,7 @@
 ├─ ⑦ 机械臂控制     │ UR RTDE / Piper SDK / CAN / IK/FK       │ 了解原理
 ├─ ⑥ 夹爪控制       │ Modbus RTU, 串口通信                     │ 了解
 ├─ ⑤ 3D 位姿估计    │ TF2, 相机内参, 反投影, 卡尔曼滤波        │ 理解核心算法
-├─ ④ 视觉追踪       │ OpenCV (CSRT), ZMQ, 多线程               │ 会用
+├─ ④ 视觉追踪       │ OSTrack (ViT-B/256), batch mode, torch.compile  │ 会用
 ├─ ③ VLM / AI 层    │ OpenAI API, LLM, Prompt Engineering      │ 理解调用方式
 ├─ ② 相机驱动层     │ Azure Kinect ROS2 驱动                   │ 会用
 ├─ ① ROS 2 基础层   │ rclpy, colcon, launch, QoS               │ 必须熟练掌握
@@ -77,7 +77,7 @@ self.action_client.send_goal_async(goal)
 
 | 技术 | 用途 |
 |------|------|
-| OpenCV (`cv2.TrackerCSRT`) | 单目标追踪 |
+| OSTrack (`ViT-B/256`, ONNX Runtime) | 多目标批处理追踪 |
 | CvBridge (`cv_bridge`) | ROS Image ↔ OpenCV numpy 互转 |
 | ZMQ (`zmq`) | 远程 PyTracking REQ/REP 通信 |
 | Threading + UUID | 多物体并发追踪 |
@@ -92,7 +92,7 @@ self.action_client.send_goal_async(goal)
 | 深度图分位数滤波 | BBOX 底部 1/3 区域取可配置分位数 (默认 10%)，取物体前表面 |
 | 反投影公式 | `X=(u-cx)*Z/fx, Y=(v-cy)*Z/fy, Z=depth` |
 | TF2 (`tf2_ros`) | `camera_base` → `base_link` 坐标变换 |
-| 卡尔曼滤波 | 位姿平滑预测 |
+| 卡尔曼滤波 (Kalman6D) | 6D 位姿平滑 + 前馈预测 |
 | 手眼标定 | 静态 TF: `base_link` → `camera_base` |
 
 ## 第⑥层: 夹爪控制 (底层通信)
@@ -112,7 +112,7 @@ Piper 内置夹爪通过 CAN 控制，不走此路径。
 ### UR5 (RTDE) 方案
 
 ```
-/execute_pose → ur_rtde_controller → moveL() → TCP:30004 → UR5 内置 IK
+/arm_cmd → ur_rtde_controller → servoL/moveL/servoJ → TCP:30004 → UR5 内置 IK
 ```
 
 ### Piper 方案
@@ -140,9 +140,9 @@ Piper 内置夹爪通过 CAN 控制，不走此路径。
 核心: 解析 VLM JSON → 按序执行 `[moveTo, grip, release]`
 
 ```
-moveTo: 远场视觉伺服(动态重规划) → 近场锁定 → 悬停
-grip:   张开 → 下探(电子围栏) → 闭合 → 抬升
-release: 张开 → 抬升
+moveTo: track 位姿流 (沿轴分解) → 稳定检测 → 下探 → 夹取 → 抬升
+grip:   沿轴下探 (workspace 截停兜底) → 闭合 → 沿轴抬升
+release: 张开 → 沿轴抬升
 ```
 
 ## 第⑨层: 仿真与可视化
