@@ -1,6 +1,44 @@
 # 开发变更日志
 
-> 最近更新：2026-06-24
+> 最近更新：2026-06-25
+
+---
+
+## 2026-06-25 — CycloneDDS 低延迟中间件 + 相机延迟优化 + 一键部署
+
+### CycloneDDS 低延迟 DDS 中间件
+
+- 切换默认 RMW 实现：Fast-DDS → **CycloneDDS**（`rmw_cyclonedds_cpp`）
+- 新增 `cyclonedds_lowlatency.xml` 最小配置（`<Domain id="any"/>`）
+- 环境变量写入 `~/.bashrc` 永久生效
+- `requirements_ros.txt` 新增 `ros-humble-rmw-cyclonedds-cpp` 依赖
+
+### 相机出图延迟优化
+
+- **根因**：`position_smoothing_alpha=0.05` 时间常数 ~640ms，导致 3D 位姿严重滞后
+- **修复**：`position_smoothing_alpha` 调整为 **1.0**（禁用平滑，获取实时位姿数据）
+- **队列瘦身**：图像订阅队列 5→1、深度图 QoS depth 5→1（旧帧立即丢弃）
+- **冗余关闭**：Kinect body_tracking、IMU 发布关闭
+- 新增 `docs/trouble/camera_latency_debug.md`：完整延迟排查与优化文档
+
+### 部署脚本
+
+- 新增 `deploy.sh` 一键启动脚本：自动激活 conda、source 工作空间、修复 openssl 冲突、启动管线
+- 支持 `tracking_test` / `full` 两种模式
+- 移除过时的 `setup_ur5.bash` 和 `source_workspace.sh`（功能已迁移）
+
+### 环境文档更新
+
+- conda 环境名称统一：`kielas` → `magpie`
+- 更新环境配置脚本中的路径和环境名称引用
+- 优化依赖安装流程，分离 apt 和 pip 依赖管理
+- 新增 `.env` 到 `.gitignore`
+
+### 受影响文件
+
+- 新增：`deploy.sh`、`cyclonedds_lowlatency.xml`、`docs/trouble/camera_latency_debug.md`
+- 修改：`requirements_ros.txt`、`src/object_pose_pkg/config/object_pose.yaml`、`.gitignore`、`README.md`、`docs/setup/environment.md`、`requirements.txt`
+- 删除：`setup_ur5.bash`、`source_workspace.sh`
 
 ---
 
