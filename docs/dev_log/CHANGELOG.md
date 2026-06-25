@@ -4,7 +4,16 @@
 
 ---
 
-## 2026-06-25 — CycloneDDS 低延迟中间件 + 相机延迟优化 + 一键部署
+## 2026-06-25 — Global Planner 限位感知 + CycloneDDS 低延迟 + 相机优化
+
+### Global Planner：下探与抬升增强
+
+- **下探 stale 等待参数化**：硬编码 2s → 新增 `grip_stall_timeout` 参数（默认 3.0s）
+- **workspace 限位感知**：新增 `is_segment_blocked()` 检测 EE→目标射线是否被凸包截断。被堵住时 `hit_max` 立即触发夹紧，不等待 stale
+- **抬升天花板检测**：抓取/释放抬升目标若超出 workspace 顶面，EE 到顶稳定后即判定到位，不再死等永远无法到达的抬升目标
+- **参数调优**：`track_safe_dist_obj` 0.28→0.32，`move_to_stable_timeout` 3.0→1.0，`lift_z_margin` 0.0→0.1
+
+详见 `docs/dev_log/2026-06-25.md`
 
 ### CycloneDDS 低延迟 DDS 中间件
 
@@ -36,8 +45,8 @@
 
 ### 受影响文件
 
-- 新增：`deploy.sh`、`cyclonedds_lowlatency.xml`、`docs/trouble/camera_latency_debug.md`
-- 修改：`requirements_ros.txt`、`src/object_pose_pkg/config/object_pose.yaml`、`.gitignore`、`README.md`、`docs/setup/environment.md`、`requirements.txt`
+- 新增：`deploy.sh`、`cyclonedds_lowlatency.xml`、`docs/trouble/camera_latency_debug.md`、`docs/dev_log/2026-06-25.md`
+- 修改：`src/global_planner_pkg/config/global_planner.yaml`、`src/global_planner_pkg/global_planner_pkg/constraint.py`、`src/global_planner_pkg/global_planner_pkg/global_planner_node.py`、`requirements_ros.txt`、`src/object_pose_pkg/config/object_pose.yaml`、`.gitignore`、`README.md`、`docs/setup/environment.md`、`requirements.txt`
 - 删除：`setup_ur5.bash`、`source_workspace.sh`
 
 ---
