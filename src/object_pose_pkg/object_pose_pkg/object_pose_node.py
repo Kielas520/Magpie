@@ -296,12 +296,12 @@ class ObjectPoseNode(Node):
             # ==========================================
             freeze_update = False
             # 只有当该物体已经有历史稳定位置，且启用了冻结阈值时才进行判断
+            # 比较当前实测值 pos_now 与其他物体的已缓存位置（不是自己的冻结位置），
+            # 避免两个物体同时冻结后永远无法解冻的 bug。
             if obj_name in self._last_positions and self.proximity_freeze_distance > 0.0:
-                last_pos = self._last_positions[obj_name]
-                # 遍历缓存中其他的物体
                 for other_name, other_pos in self._last_positions.items():
                     if other_name != obj_name:
-                        dist = np.linalg.norm(last_pos - other_pos)
+                        dist = np.linalg.norm(pos_now - other_pos)
                         if dist < self.proximity_freeze_distance:
                             freeze_update = True
                             break
