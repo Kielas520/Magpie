@@ -643,8 +643,8 @@ class GlobalPlannerNode(Node):
             self._grip_target.header.stamp = self.get_clock().now().to_msg()
             self._grip_target.pose.position.x = obj.x + self.p('approach_x_offset')
             self._grip_target.pose.position.y = obj.y + self.p('approach_y_offset')
-            # 沿轴方向指向最优抓取深度
-            self._grip_target.pose.position.z = obj.z + axis[2] * grip_tol[0]
+            # 沿轴反方向（物体上方 grip_tol[0] 处），与 d_para 触发点一致
+            self._grip_target.pose.position.z = obj.z - axis[2] * grip_tol[0]
 
             if self.p('use_dynamic_orientation'):
                 best_axis = best_alignment_axis(obj_pose.pose.orientation)
@@ -730,22 +730,22 @@ class GlobalPlannerNode(Node):
                 else:
                     return
 
-            # 抬升：沿抬升方向，抬升量 = actual_descent + lift_z_margin
+            # 抬升：回退下探量沿 -axis（下探反方向），额外 margin 沿抬升方向
             with self._ee_lock:
                 ee = self._ee_pose
             if ee is None:
                 return
-            lift_dist = self._actual_descent + self.p('lift_z_margin')
+            margin = self.p('lift_z_margin')
             self._grip_lift_target = PoseStamped()
             self._grip_lift_target.header.frame_id = 'base_link'
             self._grip_lift_target.header.stamp = self.get_clock().now().to_msg()
-            self._grip_lift_target.pose.position.x = ee.pose.position.x + self._lift_direction[0] * lift_dist
-            self._grip_lift_target.pose.position.y = ee.pose.position.y + self._lift_direction[1] * lift_dist
-            self._grip_lift_target.pose.position.z = ee.pose.position.z + self._lift_direction[2] * lift_dist
+            self._grip_lift_target.pose.position.x = ee.pose.position.x - axis[0] * self._actual_descent + self._lift_direction[0] * margin
+            self._grip_lift_target.pose.position.y = ee.pose.position.y - axis[1] * self._actual_descent + self._lift_direction[1] * margin
+            self._grip_lift_target.pose.position.z = ee.pose.position.z - axis[2] * self._actual_descent + self._lift_direction[2] * margin
             self._grip_lift_target.pose.orientation = ee.pose.orientation
             self._publish_arm_cmd_goto(self._grip_lift_target)
             self.get_logger().info(
-                f'Grip lift: {lift_dist:.3f}m along lift direction')
+                f'Grip lift: undo_descent={self._actual_descent:.3f}m + margin={margin:.3f}m')
             if hasattr(self, '_ee_last_pos'):
                 del self._ee_last_pos
             self._grip_phase = 3
@@ -789,17 +789,18 @@ class GlobalPlannerNode(Node):
                 ee = self._ee_pose
             if ee is None:
                 return
-            lift_dist = self._actual_descent + self.p('lift_z_margin')
+            axis = self._compute_align_axis()
+            margin = self.p('lift_z_margin')
             self._release_lift_target = PoseStamped()
             self._release_lift_target.header.frame_id = 'base_link'
             self._release_lift_target.header.stamp = self.get_clock().now().to_msg()
-            self._release_lift_target.pose.position.x = ee.pose.position.x + self._lift_direction[0] * lift_dist
-            self._release_lift_target.pose.position.y = ee.pose.position.y + self._lift_direction[1] * lift_dist
-            self._release_lift_target.pose.position.z = ee.pose.position.z + self._lift_direction[2] * lift_dist
+            self._release_lift_target.pose.position.x = ee.pose.position.x - axis[0] * self._actual_descent + self._lift_direction[0] * margin
+            self._release_lift_target.pose.position.y = ee.pose.position.y - axis[1] * self._actual_descent + self._lift_direction[1] * margin
+            self._release_lift_target.pose.position.z = ee.pose.position.z - axis[2] * self._actual_descent + self._lift_direction[2] * margin
             self._release_lift_target.pose.orientation = ee.pose.orientation
             self._publish_arm_cmd_goto(self._release_lift_target)
             self.get_logger().info(
-                f'Release lift: {lift_dist:.3f}m along lift direction')
+                f'Release lift: undo_descent={self._actual_descent:.3f}m + margin={margin:.3f}m')
             if hasattr(self, '_ee_last_pos'):
                 del self._ee_last_pos
             self._grip_phase = 2
