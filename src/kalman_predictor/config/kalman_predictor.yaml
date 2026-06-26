@@ -2,7 +2,7 @@
   ros__parameters:
     # 预测模式配置
     predict_mode: "hybrid"            # 可选档位: manual (纯手动) / auto (纯系统延时) / hybrid (混合延时) / none (不预测，仅平滑)
-    manual_predict_time: 0.15         # 手动设定前馈预测时间 (秒) —— 原0.5s偏保守，实测管道延迟~80-100ms
+    manual_predict_time: 0.0         # 手动设定前馈预测时间 (秒) —— 原0.5s偏保守，实测管道延迟~80-100ms
 
     # 生命周期与时钟控制
     lost_timeout_sec: 1.0             # 目标丢失删除阈值 (秒)，超过此时间未观测到则销毁滤波器

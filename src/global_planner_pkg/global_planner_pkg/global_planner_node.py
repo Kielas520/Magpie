@@ -67,14 +67,14 @@ class GlobalPlannerNode(Node):
         self._deadline = 0.0
         self._last_pose_time = 0.0
         self._last_obj_pt: Point | None = None
+        self._last_obj_time = 0.0
         self._stable_since = 0.0
         self._stable_start_obj_pt: Point | None = None  # 稳定窗口起始的物体位置
         self._out_of_workspace_since = 0.0
 
         self._actual_descent = 0.0
         self._grip_start_d_para = 0.0
-        self._grip_min_d_para = float('inf')
-        self._grip_min_d_para_since = 0.0
+        self._grip_range_since = 0.0
         self._lift_direction = [0.0, 0.0, 0.0]
 
         self._gohome_pub_count = 0
@@ -123,8 +123,11 @@ class GlobalPlannerNode(Node):
         self.declare_parameter('track_safe_dist_obj', 0.28)
         self.declare_parameter('ee_is_close_dist_tol', 0.06)
         self.declare_parameter('ee_obj_grip_dist_tol', [0.19, 0.25])
-        self.declare_parameter('grip_stall_timeout', 2.0)
-        self.declare_parameter('lift_z_margin', 0.20)
+        self.declare_parameter('grip_stall_timeout', 1.0)
+        self.declare_parameter('grip_z_interp_range', 0.18)
+        self.declare_parameter('grip_perp_dist_offset', 0.03)
+        self.declare_parameter('track_feedforward_time', 0.08)
+        self.declare_parameter('lift_z_margin', 0.0)
         self.declare_parameter('approach_x_offset', -0.0)
         self.declare_parameter('approach_y_offset', 0.0)
         self.declare_parameter('use_dynamic_orientation', True)
@@ -379,6 +382,7 @@ class GlobalPlannerNode(Node):
         obj_pt.z = obj_pose.pose.position.z
 
         obj_dist = 0.0
+        obj_vx = obj_vy = obj_vz = 0.0
         if self._last_obj_pt is not None:
             dx = obj_pt.x - self._last_obj_pt.x
             dy = obj_pt.y - self._last_obj_pt.y
@@ -388,33 +392,67 @@ class GlobalPlannerNode(Node):
                 self._stable_since = time.monotonic()
                 self._stable_start_obj_pt = None
                 self._deadline = max(self._deadline, time.monotonic() + self.p('move_to_timeout_sec'))
+            # 目标速度（用于跟踪前馈）
+            dt_obj = t_recv - self._last_obj_time if self._last_obj_time > 0.0 else 0.0
+            if dt_obj > 0.001:
+                obj_vx = dx / dt_obj
+                obj_vy = dy / dt_obj
+                obj_vz = dz / dt_obj
+                v_norm = math.sqrt(obj_vx*obj_vx + obj_vy*obj_vy + obj_vz*obj_vz)
+                if v_norm > 0.5:
+                    s = 0.5 / v_norm
+                    obj_vx *= s; obj_vy *= s; obj_vz *= s
 
         self._last_obj_pt = obj_pt
+        self._last_obj_time = t_recv
         if self._stable_since == 0.0:
             self._stable_since = time.monotonic()
 
-        target = self._build_track_pose(obj_pose)
-
-        # 计算法平面内垂轴距离（以目标位姿为参考，包含 approach 偏移）
+        # 先算垂轴距离 d_para / perp_dist（相对于物体中心+偏移，不含 Z 悬停量）
         axis = self._compute_align_axis()
+        grip_tol = self.p('ee_obj_grip_dist_tol')
         with self._ee_lock:
             ee = self._ee_pose
+        obj_pp_x = obj_pt.x + self.p('approach_x_offset')
+        obj_pp_y = obj_pt.y + self.p('approach_y_offset')
         perp_dist = 0.0
+        d_para = 0.0
         if ee is not None:
-            v = [ee.pose.position.x - target.pose.position.x,
-                 ee.pose.position.y - target.pose.position.y,
-                 ee.pose.position.z - target.pose.position.z]
-            v_para = [axis[0] * (v[0]*axis[0] + v[1]*axis[1] + v[2]*axis[2]),
-                      axis[1] * (v[0]*axis[0] + v[1]*axis[1] + v[2]*axis[2]),
-                      axis[2] * (v[0]*axis[0] + v[1]*axis[1] + v[2]*axis[2])]
-            v_perp = [v[0] - v_para[0], v[1] - v_para[1], v[2] - v_para[2]]
+            v = [ee.pose.position.x - obj_pp_x,
+                 ee.pose.position.y - obj_pp_y,
+                 ee.pose.position.z - obj_pt.z]
+            proj = v[0]*axis[0] + v[1]*axis[1] + v[2]*axis[2]
+            v_para = [axis[0]*proj, axis[1]*proj, axis[2]*proj]
+            v_perp = [v[0]-v_para[0], v[1]-v_para[1], v[2]-v_para[2]]
             perp_dist = math.sqrt(v_perp[0]**2 + v_perp[1]**2 + v_perp[2]**2)
-        close_enough = perp_dist <= self.p('ee_is_close_dist_tol')
+            d_para = abs(proj)
 
-        # 垂轴距离超出容限则重置稳定计时
-        if not close_enough:
-            self._stable_since = time.monotonic()
+        # Z 偏移线性过渡：垂轴越近 Z 越接近抓取高度，perp_dist_offset 补偿无法到 0
+        interp_range = self.p('grip_z_interp_range')
+        perp_offset = self.p('grip_perp_dist_offset')
+        if perp_dist <= perp_offset:
+            z_offset = grip_tol[0]
+        elif perp_dist >= interp_range:
+            z_offset = self.p('track_safe_dist_obj')
+        else:
+            t = (perp_dist - perp_offset) / (interp_range - perp_offset)
+            z_offset = grip_tol[0] + t * (self.p('track_safe_dist_obj') - grip_tol[0])
+
+        target = self._build_track_pose(obj_pose, z_offset)
+
+        # 速度前馈：补偿 servoL 近距减速，使末端能跟上移动目标
+        ff_time = self.p('track_feedforward_time')
+        target.pose.position.x += obj_vx * ff_time
+        target.pose.position.y += obj_vy * ff_time
+        target.pose.position.z += obj_vz * ff_time
+
+        close_enough = perp_dist <= self.p('ee_is_close_dist_tol')
+        in_range = close_enough and d_para <= grip_tol[1]
+        now_tick = time.monotonic()
+        if not in_range:
+            self._stable_since = now_tick
             self._stable_start_obj_pt = None
+            self._grip_range_since = 0.0
         else:
             # 累积位移检查: 防止 Kalman 平滑输出导致帧间差 < 2cm 但物体实际在缓慢移动
             if self._stable_start_obj_pt is None:
@@ -425,8 +463,11 @@ class GlobalPlannerNode(Node):
                 accum_dz = obj_pt.z - self._stable_start_obj_pt.z
                 accum_dist = math.sqrt(accum_dx*accum_dx + accum_dy*accum_dy + accum_dz*accum_dz)
                 if accum_dist > 0.03:   # 3cm 累积位移 → 物体还在动, 重置计时
-                    self._stable_since = time.monotonic()
+                    self._stable_since = now_tick
                     self._stable_start_obj_pt = obj_pt
+            # d_para 在 grip_tol 范围内持续计时
+            if self._grip_range_since == 0.0:
+                self._grip_range_since = now_tick
 
         # Check if the target is out of the workspace (cyan bounding box)
         if not self._constraint.check_workspace(target):
@@ -480,16 +521,21 @@ class GlobalPlannerNode(Node):
                 f'stable={stable_dur:.1f}s{timing_str}')
             self._track_last_log = now
 
-        if stable_dur > self.p('move_to_stable_timeout'):
-            if debug:
-                self.get_logger().info(
-                    f'[track] stable check: perp_dist={perp_dist:.3f} tol={self.p("ee_is_close_dist_tol"):.3f}')
-            if close_enough:
-                self.get_logger().info(
-                    f'Object stable for {stable_dur:.1f}s → advance')
-                self._publish_arm_cmd('stop', PoseStamped())
-                self._advance_act()
-                return
+        grip_range_dur = now - self._grip_range_since if self._grip_range_since > 0.0 else 0.0
+        ready = (grip_range_dur > self.p('grip_stall_timeout'))
+        if debug:
+            self.get_logger().info(
+                f'[track] check: perp={perp_dist:.3f} tol={self.p("ee_is_close_dist_tol"):.3f} '
+                f'd_para={d_para:.3f} grip_tol=[{grip_tol[0]:.3f},{grip_tol[1]:.3f}] '
+                f'in_range={in_range} grip_range_dur={grip_range_dur:.2f}s')
+        if in_range and ready:
+            self.get_logger().info(
+                f'Grip trigger: d_para={d_para:.3f}m '
+                f'(tol=[{grip_tol[0]:.3f},{grip_tol[1]:.3f}]), '
+                f'perp={perp_dist:.3f}m grip_range={grip_range_dur:.2f}s → advance')
+            self._publish_arm_cmd('stop', PoseStamped())
+            self._advance_act()
+            return
 
     def _calculate_dynamic_orientation(self, obj_quat: Quaternion, best_axis_idx: int) -> Quaternion:
         """
@@ -558,7 +604,7 @@ class GlobalPlannerNode(Node):
                 
         self._last_target_orientation = target_q
         return target_q
-    def _build_track_pose(self, obj_pose: PoseStamped) -> PoseStamped:
+    def _build_track_pose(self, obj_pose: PoseStamped, z_offset: float | None = None) -> PoseStamped:
         target = PoseStamped()
         target.header.frame_id = 'base_link'
         target.header.stamp = self.get_clock().now().to_msg()
@@ -568,8 +614,8 @@ class GlobalPlannerNode(Node):
 
         target.pose.position.x = obj.x + self.p('approach_x_offset')
         target.pose.position.y = obj.y + self.p('approach_y_offset')
-        # 沿对齐轴反方向（悬停在上方）偏移 track_safe_dist_obj
-        target.pose.position.z = obj.z - axis[2] * self.p('track_safe_dist_obj')
+        # 沿对齐轴反方向偏移；未指定则用悬停距离
+        target.pose.position.z = obj.z - axis[2] * (z_offset if z_offset is not None else self.p('track_safe_dist_obj'))
 
         # 姿态控制分支
         if self.p('use_dynamic_orientation'):
@@ -622,136 +668,74 @@ class GlobalPlannerNode(Node):
     # ── GRIPPING / RELEASING ────────────────────────────
 
     def _step_gripping(self):
-        axis = self._compute_align_axis()
         grip_tol = self.p('ee_obj_grip_dist_tol')
 
         if self._grip_phase == 0:
             if hasattr(self, '_ee_last_pos'):
                 del self._ee_last_pos
+
             obj_pose = self._pose_manager.get_pose(
                 self._current_target_name, self.p('pose_timeout_sec'))
-            if obj_pose is None:
-                self.get_logger().warning('Grip: no pose for descend')
-                self._set_state(State.GOHOME)
-                return
-
-            obj = obj_pose.pose.position
-
-            # 组装目标姿态（水平 + 朝向）
-            self._grip_target = PoseStamped()
-            self._grip_target.header.frame_id = 'base_link'
-            self._grip_target.header.stamp = self.get_clock().now().to_msg()
-            self._grip_target.pose.position.x = obj.x + self.p('approach_x_offset')
-            self._grip_target.pose.position.y = obj.y + self.p('approach_y_offset')
-            # 沿轴反方向（物体上方 grip_tol[0] 处），与 d_para 触发点一致
-            self._grip_target.pose.position.z = obj.z - axis[2] * grip_tol[0]
-
-            if self.p('use_dynamic_orientation'):
-                best_axis = best_alignment_axis(obj_pose.pose.orientation)
-                self._grip_target.pose.orientation = self._calculate_dynamic_orientation(
-                    obj_pose.pose.orientation, best_axis)
-            else:
-                self._grip_target.pose.orientation.x = self.p('ee_down_orientation_x')
-                self._grip_target.pose.orientation.y = self.p('ee_down_orientation_y')
-                self._grip_target.pose.orientation.z = self.p('ee_down_orientation_z')
-                self._grip_target.pose.orientation.w = self.p('ee_down_orientation_w')
-
             with self._ee_lock:
                 ee = self._ee_pose
-            if ee is not None:
-                self._grip_target = self._constraint.clamp_to_workspace(
-                    self._grip_target, ee)
+
+            # 抬升方向：物体 → 末端
+            if obj_pose is not None and ee is not None:
+                obj = obj_pose.pose.position
                 v = [ee.pose.position.x - obj.x, ee.pose.position.y - obj.y, ee.pose.position.z - obj.z]
-                d_para = abs(v[0]*axis[0] + v[1]*axis[1] + v[2]*axis[2])
-                self._grip_start_d_para = d_para
-                # 抬升方向：从物体指向上一次记录的起点
                 norm = math.sqrt(v[0]**2 + v[1]**2 + v[2]**2)
                 if norm > 1e-6:
                     self._lift_direction = [v[0]/norm, v[1]/norm, v[2]/norm]
                 else:
                     self._lift_direction = [0.0, 0.0, 1.0]
+            else:
+                self._lift_direction = [0.0, 0.0, 1.0]
 
-            self.get_logger().info(
-                f'Grip descend start: d_para={self._grip_start_d_para:.3f}m')
-            self._grip_min_d_para = float('inf')
-            self._grip_min_d_para_since = 0.0
+            # 夹紧并持续跟踪（目标可能仍在移动）
+            self._gripper_cmd_pending = ''
+            self._send_gripper(True)
+            if obj_pose is not None:
+                track = self._build_track_pose(obj_pose, grip_tol[0])
+                self._publish_arm_cmd('track', track)
+            self.get_logger().info('Grip: close gripper + tracking')
             self._grip_phase = 1
             return
 
         if self._grip_phase == 1:
-            with self._ee_lock:
-                ee = self._ee_pose
-            if ee is None or self._grip_target is None:
-                return
-
-            obj_pose = self._pose_manager.get_pose(
-                self._current_target_name, self.p('pose_timeout_sec'))
-            if obj_pose is None:
-                return
-
-            obj = obj_pose.pose.position
-            v = [ee.pose.position.x - obj.x, ee.pose.position.y - obj.y, ee.pose.position.z - obj.z]
-            d_para = abs(v[0]*axis[0] + v[1]*axis[1] + v[2]*axis[2])
-
-            hit_min = d_para <= grip_tol[0]
-            hit_max = d_para <= grip_tol[1]
-
-            # 追踪本轮下探过程中曾达到的最小 d_para
-            now = time.monotonic()
-            if d_para < self._grip_min_d_para - 0.001:
-                self._grip_min_d_para = d_para
-                self._grip_min_d_para_since = now
-
-            stalled = (now - self._grip_min_d_para_since > self.p('grip_stall_timeout'))
-            blocked = self._constraint.is_segment_blocked(ee, self._grip_target)
-
-            if hit_min or (hit_max and (stalled or blocked)):
-                self._publish_arm_cmd('stop', PoseStamped())
-                self._actual_descent = max(0.0, self._grip_start_d_para - d_para)
-                self.get_logger().info(
-                    f'Grip triggered: d_para={d_para:.3f}m '
-                    f'(tol=[{grip_tol[0]:.3f},{grip_tol[1]:.3f}]), '
-                    f'descent={self._actual_descent:.3f}m')
-                self._gripper_cmd_pending = ''
-                self._send_gripper(True)
-                if hasattr(self, '_ee_last_pos'):
-                    del self._ee_last_pos
-                self._grip_phase = 2
-                return
-
-            # 持续 goto 目标（workspace 自动截停）
-            self._publish_arm_cmd_goto(self._grip_target)
-            return
-
-        if self._grip_phase == 2:
             if not self._gripper_is_closed:
+                # 持续跟踪到闭爪为止
+                obj_pose = self._pose_manager.get_pose(
+                    self._current_target_name, self.p('pose_timeout_sec'))
+                if obj_pose is not None:
+                    track = self._build_track_pose(obj_pose, grip_tol[0])
+                    self._publish_arm_cmd('track', track)
                 if time.monotonic() - self._gripper_cmd_sent_at > self.p('gripper_grip_check_timeout'):
                     self.get_logger().warning('Grip timeout. Proceeding to lift.')
                 else:
                     return
 
-            # 抬升：回退下探量沿 -axis（下探反方向），额外 margin 沿抬升方向
+            # 抬升
             with self._ee_lock:
                 ee = self._ee_pose
             if ee is None:
                 return
-            margin = self.p('lift_z_margin')
+
+            lift_dist = grip_tol[1] + self.p('lift_z_margin')
             self._grip_lift_target = PoseStamped()
             self._grip_lift_target.header.frame_id = 'base_link'
             self._grip_lift_target.header.stamp = self.get_clock().now().to_msg()
-            self._grip_lift_target.pose.position.x = ee.pose.position.x - axis[0] * self._actual_descent + self._lift_direction[0] * margin
-            self._grip_lift_target.pose.position.y = ee.pose.position.y - axis[1] * self._actual_descent + self._lift_direction[1] * margin
-            self._grip_lift_target.pose.position.z = ee.pose.position.z - axis[2] * self._actual_descent + self._lift_direction[2] * margin
+            self._grip_lift_target.pose.position.x = ee.pose.position.x + self._lift_direction[0] * lift_dist
+            self._grip_lift_target.pose.position.y = ee.pose.position.y + self._lift_direction[1] * lift_dist
+            self._grip_lift_target.pose.position.z = ee.pose.position.z + self._lift_direction[2] * lift_dist
             self._grip_lift_target.pose.orientation = ee.pose.orientation
             self._publish_arm_cmd_goto(self._grip_lift_target)
-            self.get_logger().info(
-                f'Grip lift: undo_descent={self._actual_descent:.3f}m + margin={margin:.3f}m')
+            self.get_logger().info(f'Grip lift: {lift_dist:.3f}m along lift_dir')
             if hasattr(self, '_ee_last_pos'):
                 del self._ee_last_pos
-            self._grip_phase = 3
+            self._grip_phase = 2
             return
 
-        if self._grip_phase == 3:
+        if self._grip_phase == 2:
             with self._ee_lock:
                 ee = self._ee_pose
             if ee is None or not hasattr(self, '_grip_lift_target'):
@@ -768,7 +752,6 @@ class GlobalPlannerNode(Node):
                 if hasattr(self, '_ee_last_pos'):
                     del self._ee_last_pos
                 self._grip_phase = 0
-                self._grip_target = None
                 self._grip_lift_target = None
                 self._advance_act()
             return
@@ -789,18 +772,17 @@ class GlobalPlannerNode(Node):
                 ee = self._ee_pose
             if ee is None:
                 return
-            axis = self._compute_align_axis()
-            margin = self.p('lift_z_margin')
+            grip_tol = self.p('ee_obj_grip_dist_tol')
+            lift_dist = grip_tol[1] + self.p('lift_z_margin')
             self._release_lift_target = PoseStamped()
             self._release_lift_target.header.frame_id = 'base_link'
             self._release_lift_target.header.stamp = self.get_clock().now().to_msg()
-            self._release_lift_target.pose.position.x = ee.pose.position.x - axis[0] * self._actual_descent + self._lift_direction[0] * margin
-            self._release_lift_target.pose.position.y = ee.pose.position.y - axis[1] * self._actual_descent + self._lift_direction[1] * margin
-            self._release_lift_target.pose.position.z = ee.pose.position.z - axis[2] * self._actual_descent + self._lift_direction[2] * margin
+            self._release_lift_target.pose.position.x = ee.pose.position.x + self._lift_direction[0] * lift_dist
+            self._release_lift_target.pose.position.y = ee.pose.position.y + self._lift_direction[1] * lift_dist
+            self._release_lift_target.pose.position.z = ee.pose.position.z + self._lift_direction[2] * lift_dist
             self._release_lift_target.pose.orientation = ee.pose.orientation
             self._publish_arm_cmd_goto(self._release_lift_target)
-            self.get_logger().info(
-                f'Release lift: undo_descent={self._actual_descent:.3f}m + margin={margin:.3f}m')
+            self.get_logger().info(f'Release lift: {lift_dist:.3f}m along lift_dir')
             if hasattr(self, '_ee_last_pos'):
                 del self._ee_last_pos
             self._grip_phase = 2

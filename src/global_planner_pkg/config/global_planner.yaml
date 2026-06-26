@@ -9,14 +9,17 @@
     track_safe_dist_obj: 0.32       # MOVING 时沿对齐轴方向离物体中心的距离 (m)
     ee_is_close_dist_tol: 0.06      # 法平面内垂轴误差阈值，≤ 此值判定逼近到位 (m)
 
-    # ── 抓取: 下探 → 夹紧 → 抬升 ──
+    # ── 抓取: 进场跟踪即下探 → 夹紧 → 抬升 ──
     ee_obj_grip_dist_tol: [0.20, 0.28]  # 沿轴 1D 距离范围 [min, max] (m)
-    grip_stall_timeout: 1.0         # hit_max 时 d_para 无新低后等待时间 (s)，限位截断时跳过此等待
-    lift_z_margin: 0.0             # 抓取完成后抬升量 (m)，加在抓取记录的实际下探量上
+    grip_stall_timeout: 1.0         # d_para 在 [min,max] 内但不再减小时等待 (s)，超时后触发
+    grip_z_interp_range: 0.3      # 垂轴距离在此范围内时 Z 从悬停线性过渡到抓取高度 (m)
+    grip_perp_dist_offset: 0.03   # 垂轴偏置：perp_dist ≤ 该值时 Z 视为已到位 (m)
+    track_feedforward_time: 0.2  # 跟踪速度前馈超前时间 (s)，补偿 servoL 近距减速
+    lift_z_margin: 0.0             # 抓取完成后抬升量 (m)，加在 grip_tol[1] 上
 
     # ── 末端接近偏移 ──
-    approach_x_offset: -0.05       # 从物体前表面向中心补偿的 X 偏移 (m)
-    approach_y_offset: 0.05        # Y 偏移 (m)
+    approach_x_offset: -0.07       # 从物体前表面向中心补偿的 X 偏移 (m)
+    approach_y_offset: 0.0        # Y 偏移 (m)
 
     # ── 姿态控制 ──
     use_dynamic_orientation: true  # 是否启用基于 6D 预测的动态姿态对齐
