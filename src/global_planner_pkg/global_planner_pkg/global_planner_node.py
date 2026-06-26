@@ -643,8 +643,7 @@ class GlobalPlannerNode(Node):
             self._grip_target.header.stamp = self.get_clock().now().to_msg()
             self._grip_target.pose.position.x = obj.x + self.p('approach_x_offset')
             self._grip_target.pose.position.y = obj.y + self.p('approach_y_offset')
-            # 沿轴方向指向最优抓取深度，workspace 会自动截停在凸包表面
-            self._grip_target.pose.position.z = obj.z + axis[2] * grip_tol[0]
+            self._grip_target.pose.position.z = obj.z
 
             if self.p('use_dynamic_orientation'):
                 best_axis = best_alignment_axis(obj_pose.pose.orientation)

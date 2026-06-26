@@ -11,12 +11,13 @@
 【已执行操作】
   1. tracker-miner-fs-3: 进程已终止 + systemd mask 禁用
      → mask 到 /dev/null，重启后也不会自动启动
-  2. reverse-ssh: 服务已停止 + systemd disable
-     → 原配置: autossh -R 17654:127.0.0.1:7890 bodyai2@192.168.10.242
-     → 失败原因: Permission denied (publickey,password)
-     → 如需恢复，重新配置 SSH 密钥后执行:
-       systemctl --user enable --now reverse-ssh.service
-     → 服务文件位置: ~/.config/systemd/user/reverse-ssh.service
+  2. reverse-ssh: 进程已终止 + systemd mask 禁用
+      → mask 到 /dev/null，重启后也不会自动启动
+      → 原配置: autossh -R 17654:127.0.0.1:7890 bodyai2@192.168.10.242
+      → 失败原因: Permission denied (publickey,password)
+      → 如需恢复，重新配置 SSH 密钥后执行:
+        systemctl --user unmask reverse-ssh.service
+        然后重新创建服务文件并 enable
 
 【效果】
   处理前: I/O wait 22-65%, I/O pressure ~90%

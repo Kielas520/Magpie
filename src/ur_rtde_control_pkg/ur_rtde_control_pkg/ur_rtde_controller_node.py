@@ -299,7 +299,6 @@ class URRTDEControllerNode(Node):
                 # Cartesian mode
                 with self._ruckig_lock:
                     if not self._ruckig.initialized:
-                        self._session.stop_servo()
                         self._init_ruckig_with_current_pose()
                     if self._ruckig.initialized:
                         self._ruckig.set_target(target_vec)
@@ -511,7 +510,6 @@ class URRTDEControllerNode(Node):
                     # Feed JointRuckig
                     with self._joint_ruckig_lock:
                         if not self._joint_ruckig.initialized:
-                            sess.stop_servo()
                             self._init_joint_ruckig_with_current()
                         if self._joint_ruckig.initialized:
                             self._joint_ruckig.set_target(q_target)
