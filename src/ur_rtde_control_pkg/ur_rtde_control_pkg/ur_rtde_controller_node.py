@@ -318,6 +318,7 @@ class URRTDEControllerNode(Node):
                                 f'new=({target_vec[0]:.4f},{target_vec[1]:.4f},{target_vec[2]:.4f})')
                     self._debug_last_target = list(target_vec)
         elif msg.mode == "stop":
+            self.get_logger().info('[stop] received')
             self._servo_running = False
             self._last_cmd_pose = None
             with self._pending_target_lock:
@@ -330,6 +331,7 @@ class URRTDEControllerNode(Node):
                 with self._ruckig_lock:
                     self._ruckig._init = False
             self._session.stop_servo()
+            self.get_logger().info('[stop] servo stopped')
         else:
             self.get_logger().warning(f"Unknown arm_cmd mode: '{msg.mode}'")
 

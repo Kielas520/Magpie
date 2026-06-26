@@ -15,8 +15,8 @@
     home_joint_positions: [0.8012, -2.4541, 2.0399, -1.1393, -1.5782, 0.0230]
     ruckig_max_jerk: [500.0, 500.0, 500.0, 500.0, 500.0, 500.0]
     # ── 调试 ──
-    debug_replan: true
-    debug_timing: true    # 打印收包→IK→servoJ 每段耗时
+    debug_replan: false
+    debug_timing: false    # 打印收包→IK→servoJ 每段耗时
     debug_servo: false    # servoJ 关节指令日志
 
     # ── 控制模式 ─────────────────────────────────────────────────
@@ -29,8 +29,8 @@
     # UR5 关节最大速度约 180°/s = 3.14 rad/s
     # 原 jerk=50 使 1° 微调需 ~130ms；提高 jerk 可大幅改善"跟手"响应
     joint_ruckig_max_velocity: [3.14, 3.14, 3.14, 3.14, 3.14, 3.14]
-    joint_ruckig_max_acceleration: [25.0, 25.0, 25.0, 25.0, 25.0, 25.0]
-    joint_ruckig_max_jerk: [300.0, 300.0, 300.0, 300.0, 300.0, 300.0]
+    joint_ruckig_max_acceleration: [4.0, 4.0, 4.0, 4.0, 4.0, 4.0]
+    joint_ruckig_max_jerk: [50.0, 50.0, 50.0, 50.0, 50.0, 50.0]
 
     # IK 参数
     # ik_max_error: 最大 IK 位置/朝向误差 (0 = 使用 UR 默认值 1e-10)

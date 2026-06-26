@@ -290,7 +290,7 @@ class RTDESession:
         with self._lock:
             if self._ctrl is not None:
                 try:
-                    self._ctrl.servoStop(self._accel)
+                    self._ctrl.servoStop(self._accel * 5.0)
                 except Exception:
                     pass
             self._servo_active = False

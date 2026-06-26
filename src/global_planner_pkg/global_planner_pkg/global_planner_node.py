@@ -643,7 +643,8 @@ class GlobalPlannerNode(Node):
             self._grip_target.header.stamp = self.get_clock().now().to_msg()
             self._grip_target.pose.position.x = obj.x + self.p('approach_x_offset')
             self._grip_target.pose.position.y = obj.y + self.p('approach_y_offset')
-            self._grip_target.pose.position.z = obj.z
+            # 沿轴方向指向最优抓取深度
+            self._grip_target.pose.position.z = obj.z + axis[2] * grip_tol[0]
 
             if self.p('use_dynamic_orientation'):
                 best_axis = best_alignment_axis(obj_pose.pose.orientation)
@@ -658,6 +659,8 @@ class GlobalPlannerNode(Node):
             with self._ee_lock:
                 ee = self._ee_pose
             if ee is not None:
+                self._grip_target = self._constraint.clamp_to_workspace(
+                    self._grip_target, ee)
                 v = [ee.pose.position.x - obj.x, ee.pose.position.y - obj.y, ee.pose.position.z - obj.z]
                 d_para = abs(v[0]*axis[0] + v[1]*axis[1] + v[2]*axis[2])
                 self._grip_start_d_para = d_para
@@ -680,9 +683,6 @@ class GlobalPlannerNode(Node):
                 ee = self._ee_pose
             if ee is None or self._grip_target is None:
                 return
-
-            # 持续 goto 目标（workspace 自动截停）
-            self._publish_arm_cmd_goto(self._grip_target)
 
             obj_pose = self._pose_manager.get_pose(
                 self._current_target_name, self.p('pose_timeout_sec'))
@@ -717,6 +717,10 @@ class GlobalPlannerNode(Node):
                 if hasattr(self, '_ee_last_pos'):
                     del self._ee_last_pos
                 self._grip_phase = 2
+                return
+
+            # 持续 goto 目标（workspace 自动截停）
+            self._publish_arm_cmd_goto(self._grip_target)
             return
 
         if self._grip_phase == 2:
