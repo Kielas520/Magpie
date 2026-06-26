@@ -64,7 +64,7 @@
 
 | 参数 | 类型 | 默认值 | 含义 |
 |------|------|--------|------|
-| `ee_obj_grip_dist_tol` | [float, float] | [0.19, 0.25] | 沿轴 1D 距离范围 [min, max] (m) |
+| `ee_obj_grip_dist_tol` | [float, float] | [0.23, 0.29] | 沿轴 1D 距离范围 [min, max] (m) |
 
 - *取代* `grip_z_offset`、`grip_z_clamp`、`z_release_start_dist`、`z_release_end_dist`
 
@@ -101,7 +101,7 @@ Phase 2：夹紧 + 抬升
 |------|--------|------|
 | `track_safe_dist_obj` | 0.28 | MOVING 沿轴悬停距离 (m) |
 | `ee_is_close_dist_tol` | 0.06 | 法平面逼近阈值 (m) |
-| `ee_obj_grip_dist_tol` | [0.19, 0.25] | 沿轴抓取距离范围 [min, max] (m) |
+| `ee_obj_grip_dist_tol` | [0.23, 0.29] | 沿轴抓取距离范围 [min, max] (m) |
 
 ### 保留不变
 

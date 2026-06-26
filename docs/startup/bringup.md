@@ -53,12 +53,12 @@ Camera → 标定 → VLM → Tracking → 位姿 → Kalman → Marker → Glob
 | 0 | `k4a_ros_device_node` | `azure_kinect_ros_driver` | RGB-D 相机驱动 (1080P, 30FPS) |
 | 1 | `calibration_visualizer` | `object_pose_pkg` | 相机外参标定可视化 (TF: camera_base→base_link) |
 | 2 | `vlm_robot_node` | `vlm_engine_pkg` | VLM 推理，发布 `/executor/task_json` |
-| 3 | `local_tracking_node` | `tracking_pkg` | CSRT 多目标跟踪 |
+| 3 | `local_tracking_node` | `tracking_pkg` | OSTrack 多目标跟踪 (batch mode) |
 | 4 | `object_pose_node` | `object_pose_pkg` | 2D bbox + 深度 → base_link 下 3D 位姿 |
-| 5 | `kalman_predictor_node` | `kalman_predictor` | 12 态 EKF 预测，`/object_pose/predicted` |
+| 5 | `kalman_predictor_node` | `kalman_predictor` | Kalman6D 预测，`/object_pose/predicted` |
 | 6 | `object_pose_marker_node` | `object_pose_pkg` | RViz 3D 标记可视化 |
 | 7 | `global_planner_node` | `global_planner_pkg` | **核心** 状态机 + Topic 下发 (取代 action_executor) |
-| 8 | `ur_rtde_controller_node` | `ur_rtde_control_pkg` | UR5 RTDE 控制 (servoL/moveL)，TF，joint_states |
+| 8 | `ur_rtde_controller_node` | `ur_rtde_control_pkg` | UR5 RTDE 控制 (servoL/moveL/servoJ)，TF，joint_states |
 | 9 | `robotiq_2f140_node` | `gripper_pkg` | Robotiq 2F-140 夹爪 (激活后自动 release) |
 | 10 | `workspace_visualizer` | `ur_rtde_control_pkg` | RViz 工作空间边界可视化 |
 
@@ -90,7 +90,7 @@ ros2 topic hz /camera/depth/image_raw
 
 ```bash
 ros2 run object_pose_pkg calibration_visualizer --ros-args \
-  -p calibration_json:="$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/json/2026-06-09_22-18-43_calibration_cambase.json" \
+  -p calibration_json:="$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/json/2026-06-24_04-17-01_calibration_cambase.json" \
   -p camera_frame:=camera_base
 ```
 
@@ -117,7 +117,7 @@ ros2 run tracking_pkg local_tracking_node --ros-args -r __ns:=/
 
 ```bash
 ros2 run object_pose_pkg object_pose_node --ros-args \
-  -p calibration_json:="$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/json/2026-06-09_22-18-43_calibration_cambase.json" \
+  -p calibration_json:="$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/json/2026-06-24_04-17-01_calibration_cambase.json" \
   -p camera_frame:=camera_base
 ```
 
@@ -149,8 +149,8 @@ ros2 launch global_planner_pkg global_planner.launch.py
 
 ```bash
 ros2 run global_planner_pkg global_planner_node --ros-args \
-  -p grasp_circle_radius:=0.15 \
-  -p z_safety_height:=0.30 \
+  -p ee_obj_grip_dist_tol:="[0.23, 0.29]" \
+  -p track_safe_dist_obj:=0.32 \
   -p arm_cmd_rate:=50.0
 ```
 
@@ -166,9 +166,7 @@ ros2 topic echo /arm_cmd            # GOHOME 期间持续下发，IDLE 后停止
 ros2 run ur_rtde_control_pkg ur_rtde_controller_node --ros-args \
   -p robot_ip:=192.168.10.174 \
   -p speed:=0.25 \
-  -p acceleration:=0.5 \
-  -p servol_lookahead_time:=0.08 \
-  -p servol_gain:=300.0
+  -p acceleration:=0.5
 ```
 
 验证:

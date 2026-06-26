@@ -1,6 +1,43 @@
 # 开发变更日志
 
-> 最近更新：2026-06-25
+> 最近更新：2026-06-26
+
+---
+
+## 2026-06-26 — CycloneDDS 禁用 + Global Planner 抓取优化 + UR 控制参数调整
+
+### CycloneDDS 临时禁用
+
+- **原因**：CycloneDDS 绑定 lo 接口导致 UR 机械臂网络通信断开
+- **影响**：`deploy.sh` 移除 CycloneDDS 环境变量导出和 `~/.bashrc` 写入；`RMW_IMPLEMENTATION` 不再强制设置
+- 恢复默认 Fast-DDS 中间件以保证系统稳定性
+
+### Global Planner：抓取阶段重构
+
+- **grip_target 添加 workspace 约束**：在计算 `d_para` 之前对 `_grip_target` 调用 `clamp_to_workspace`，确保下探目标始终在工作空间内
+- **抓取阶段流程重组**：`arm_cmd` 持续发布移到 phase 条件检查之后，避免冗余指令下发
+- **沿轴最优抓取深度**：`_grip_target.z = obj.z + axis[2] * grip_tol[0]`，沿物体对齐轴方向指向最优抓取深度，workspace 自动截停
+- **参数调优**：`ee_obj_grip_dist_tol` [0.19, 0.25] → [0.23, 0.29]，适应实际抓取场景
+
+### UR RTDE 控制优化
+
+- **Ruckig 初始化优化**：移除 `servoStart` 前的多余 `stop_servo()` 调用，避免不必要伺服停止
+- **关节控制参数降低**：`joint_ruckig_max_acceleration` [25.0]×6 → [4.0]×6，`joint_ruckig_max_jerk` [300.0]×6 → [50.0]×6，减少关节空间运动的冲击
+- **servoStop 制动强化**：减速度倍数 1.0x → 5.0x，确保急停响应更快
+- **调试开关整理**：
+  - `debug_replan`、`debug_timing` 默认 `false`
+  - 新增 `debug_stop` 参数控制 stop 命令日志输出
+  - `debug_depth` 默认 `false`（关闭 object_pose 深度调试日志）
+
+### OSTrack GPU 支持优化
+
+- 设备检测逻辑改进：`device == 'cuda'` → `'cuda' in str(device)`，支持更广泛 CUDA 设备名
+- FP16 推理前增加 `torch.cuda.is_available()` 检查
+- 修复模型初始化时 `device` 参数传递
+
+### 受影响文件
+
+- 修改：`deploy.sh`、`src/global_planner_pkg/config/global_planner.yaml`、`src/global_planner_pkg/global_planner_pkg/global_planner_node.py`、`src/ur_rtde_control_pkg/config/ur_rtde_controller.yaml`、`src/ur_rtde_control_pkg/ur_rtde_control_pkg/ur_rtde_controller_node.py`、`src/ur_rtde_control_pkg/ur_rtde_control_pkg/rtde_session.py`、`src/tracking_pkg/tracking_pkg/core/ostrack_tracker.py`、`src/object_pose_pkg/config/object_pose.yaml`、`docs/trouble/laggingbug.md`
 
 ---
 

@@ -16,7 +16,9 @@
 | `src/magpie_bringup/launch/full_pipeline_ur5.launch.py` | 加 `body_tracking_enabled: False`, `imu_rate_target: 0` | 关掉 Kinect 冗余的骨骼追踪和 IMU 发布 |
 | `src/magpie_bringup/launch/tracking_test_ur5.launch.py` | 同上 | 同步优化 |
 | `cyclonedds_lowlatency.xml` | 新建，最小配置 `<Domain id="any"/>` | 切换 RMW 到 CycloneDDS，降低中间件缓冲 |
-| `source_workspace.sh` | 加 CycloneDDS 环境变量 + conda openssl 库路径修复 | 每次 source 即生效 |
+| `source_workspace.sh` / `deploy.sh` | 加 CycloneDDS 环境变量 + conda openssl 库路径修复 | 每次 source 即生效 |
+
+> **⚠️ 2026-06-26 更新**：CycloneDDS 因绑定 `lo` 接口导致 UR 臂网络通信断开，已从 `deploy.sh` 中临时禁用。系统回退到默认 Fast-DDS 中间件。
 
 ---
 
@@ -62,12 +64,12 @@ average delay: 0.544
 相机出图 (30fps, 33ms/帧)
   │
   ├─ 1. 队列 depth=1 → 旧帧丢弃，0ms 积压
-  ├─ 2. CycloneDDS 低延迟配置 → <5ms
-  ├─ 3. position_smoothing_alpha=0.3 → 滞后 ~90ms（平滑刚需）
+  ├─ 2. DDS 中间件默认配置 → ~50ms（CycloneDDS 已禁用，见上方警告）
+  ├─ 3. position_smoothing_alpha=1.0 → 无平滑滞后（实时位姿）
   ├─ 4. body_tracking/IMU 已关闭
   └─ 5. 计算开销 ~10ms
 
-总延迟: ~105ms（平滑可控，无积压抖动）
+总延迟: ~93ms（无平滑延迟，无积压抖动）
 减去时钟偏移 ~500ms 后 ros2 topic delay 显示 ~544ms 属于正常
 ```
 
@@ -77,11 +79,11 @@ average delay: 0.544
 
 ```bash
 # 完整启动
-source ~/Magpie/source_workspace.sh
-ros2 launch magpie_bringup tracking_test_ur5.launch.py
+source ~/Magpie/deploy.sh
+# 或手动：source install/setup.bash && ros2 launch magpie_bringup tracking_test_ur5.launch.py
 
-# 确认 CycloneDDS 生效（启动日志中无 config 报错即正常）
-echo $RMW_IMPLEMENTATION  # rmw_cyclonedds_cpp
+# 确认 DDS 实现（当前为 Fast-DDS，CycloneDDS 已禁用）
+echo $RMW_IMPLEMENTATION  # 空 = 默认 Fast-DDS
 
 # 确认帧率
 ros2 topic hz /camera/color/image_raw

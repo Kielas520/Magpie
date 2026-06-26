@@ -90,7 +90,8 @@ User (文本指令)
 
 ### 6. 机械臂控制
 
-**UR5 (RTDE)**: `/arm_cmd` (Topic) → `ur_rtde_controller_node` → mode=goto → `moveL()`; mode=track → `servoL()` → TCP:30004 → UR5 内置 IK + 轨迹规划
+**UR5 (RTDE)**: `/arm_cmd` (Topic) → `ur_rtde_controller_node` → mode=goto → `moveL()`; mode=track → `servoL()`; mode=stop → `servoStop()` → TCP:30004 → UR5 内置 IK + 轨迹规划
+> **注意**：CycloneDDS 因绑定 `lo` 接口导致 UR 臂网络断连，已于 2026-06-26 禁用，当前使用默认 Fast-DDS 中间件。
 
 **Piper (CAN)**: `/arm_cmd` → `piper_control_node` → `EndPoseCtrl()` → piper_sdk (内部 IK) → CAN 总线
 
@@ -114,7 +115,7 @@ User (文本指令)
 | `/kalman/stop` | Service (StopTracking) | 清空卡尔曼 tracker |
 | `/executor/task_json` | Topic (String) | VLM → global_planner 任务图 |
 | `/executor/state` | Topic (String) | 状态机反馈 |
-| `/arm_cmd` | Topic (ArmCmd) | 末端位姿控制 (mode=goto/track) |
+| `/arm_cmd` | Topic (ArmCmd) | 末端位姿控制 (mode=goto/track/stop) |
 | `/gripper` | Topic (Bool) | 夹爪控制 |
 | `/gripper_status` | Topic (String) | 夹爪状态反馈 |
 
