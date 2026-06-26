@@ -76,6 +76,7 @@ class URRTDEControllerNode(Node):
         self.declare_parameter("debug_replan", False)
         self.declare_parameter("debug_timing", False)
         self.declare_parameter("debug_servo", False)
+        self.declare_parameter("debug_stop", False)
 
         # ── Joint control (servoJ) parameters ─────────────────────────
         self.declare_parameter("control_mode", "cartesian")  # "cartesian" | "joint"
@@ -101,6 +102,7 @@ class URRTDEControllerNode(Node):
         self._debug_replan = self.get_parameter("debug_replan").value
         self._debug_timing = self.get_parameter("debug_timing").value
         self._debug_servo = self.get_parameter("debug_servo").value
+        self._debug_stop = self.get_parameter("debug_stop").value
 
         # Control mode (must be read before creating RTDESession,
         # because connect() is called during session creation)
@@ -299,7 +301,6 @@ class URRTDEControllerNode(Node):
                 # Cartesian mode
                 with self._ruckig_lock:
                     if not self._ruckig.initialized:
-                        self._session.stop_servo()
                         self._init_ruckig_with_current_pose()
                     if self._ruckig.initialized:
                         self._ruckig.set_target(target_vec)
@@ -319,6 +320,8 @@ class URRTDEControllerNode(Node):
                                 f'new=({target_vec[0]:.4f},{target_vec[1]:.4f},{target_vec[2]:.4f})')
                     self._debug_last_target = list(target_vec)
         elif msg.mode == "stop":
+            if self._debug_stop:
+                self.get_logger().info('[stop] received')
             self._servo_running = False
             self._last_cmd_pose = None
             with self._pending_target_lock:
@@ -331,6 +334,8 @@ class URRTDEControllerNode(Node):
                 with self._ruckig_lock:
                     self._ruckig._init = False
             self._session.stop_servo()
+            if self._debug_stop:
+                self.get_logger().info('[stop] servo stopped')
         else:
             self.get_logger().warning(f"Unknown arm_cmd mode: '{msg.mode}'")
 
@@ -511,7 +516,6 @@ class URRTDEControllerNode(Node):
                     # Feed JointRuckig
                     with self._joint_ruckig_lock:
                         if not self._joint_ruckig.initialized:
-                            sess.stop_servo()
                             self._init_joint_ruckig_with_current()
                         if self._joint_ruckig.initialized:
                             self._joint_ruckig.set_target(q_target)

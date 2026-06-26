@@ -64,13 +64,13 @@
 
 | 参数 | 类型 | 默认值 | 含义 |
 |------|------|--------|------|
-| `ee_obj_grip_dist_tol` | [float, float] | [0.19, 0.25] | 沿轴 1D 距离范围 [min, max] (m) |
+| `ee_obj_grip_dist_tol` | [float, float] | [0.23, 0.29] | 沿轴 1D 距离范围 [min, max] (m) |
 
 - *取代* `grip_z_offset`、`grip_z_clamp`、`z_release_start_dist`、`z_release_end_dist`
 
 ### 逻辑
 
-Phase 0：计算目标姿态，记录起始沿轴距离 `d_start`
+Phase 0：计算目标姿态（物体上方 `grip_tol[0]` 处，`-axis` 方向），记录起始沿轴距离 `d_start`
 
 Phase 1：
 ```
@@ -82,7 +82,9 @@ else:                         → 继续下探
 - 触发时记录 `actual_descent = d_start - d_para`
 
 Phase 2：夹紧 + 抬升
-- 抬升量 = `actual_descent`
+- 抬升量 = `actual_descent` + `lift_z_margin`
+- `actual_descent` 回退沿 `-axis`（下探反方向），`lift_z_margin` 沿抬升方向
+- **注意**：下探目标 `_grip_target` 放在物体上方 `grip_tol[0]` 处（`-axis` 方向），与 d_para 触发点一致，避免过冲
 
 ---
 
@@ -101,7 +103,7 @@ Phase 2：夹紧 + 抬升
 |------|--------|------|
 | `track_safe_dist_obj` | 0.28 | MOVING 沿轴悬停距离 (m) |
 | `ee_is_close_dist_tol` | 0.06 | 法平面逼近阈值 (m) |
-| `ee_obj_grip_dist_tol` | [0.19, 0.25] | 沿轴抓取距离范围 [min, max] (m) |
+| `ee_obj_grip_dist_tol` | [0.23, 0.29] | 沿轴抓取距离范围 [min, max] (m) |
 
 ### 保留不变
 
@@ -158,7 +160,7 @@ Phase 2：夹紧 + 抬升
 
 1. **唯一限位是 `clamp_to_workspace`**：所有 goto/track 指令必经此函数，其他 Z 限位参数全部冗余
 2. **沿轴分解代替约束圆**：不再用 2D XY 圆或 3D 球判定，改为向量分解：垂轴 = 判定逼近，沿轴 = 判定下探深度
-3. **抓取后抬升量跟随实际下探量**：不是固定参数，解决高/矮物体统一适用问题
+3. **下探目标在物体上方、抬升回退沿下探反方向**：`_grip_target` 沿 `-axis` 方向放在物体上方 `grip_tol[0]` 处，与 d_para 触发点一致，避免过冲；抬升时 `_actual_descent` 回退沿 `-axis`（纯 Z 向上），`lift_z_margin` 额外抬升沿抬升方向
 4. **轴选择暂时锁 Z-down**：当前 `best_alignment_axis` 和 `ee_down_orientation_*` 不变，后续改 TCP 朝向时 MOVING/GRIPPING/RELEASING 框架无需改动
 
 ---

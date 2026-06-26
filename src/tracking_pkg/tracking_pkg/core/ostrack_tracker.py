@@ -120,23 +120,18 @@ class OSTrackModel:
         params.debug = False
         params.save_all_boxes = False
 
-        self._tracker = _OSTrack(params, 'magpie')
+        self._tracker = _OSTrack(params, 'magpie', device=device)
         self._device = device
         self._use_fp16 = use_fp16
         self._use_compile = use_compile
         self._forward_fn = None  # cached compiled or raw forward
 
-        if device == 'cuda':
-            self._tracker.network = self._tracker.network.cuda()
-            self._tracker.output_window = self._tracker.output_window.cuda()
-            self._tracker.network.eval()
-
+        if 'cuda' in str(device):
             if use_fp16 and not _gpu_has_tensor_cores():
                 import logging
                 logging.getLogger(__name__).warning(
                     'FP16 requested but GPU lacks Tensor Cores. '
                     'FP16 autocast may be SLOWER than FP32 on this GPU. '
-                    'Consider use_compile=True instead.'
                 )
 
             if use_compile:
@@ -275,7 +270,7 @@ class OSTrackModel:
 
         with torch.no_grad():
             # FP16 autocast — only useful on GPUs with Tensor Cores
-            if self._use_fp16:
+            if self._use_fp16 and torch.cuda.is_available():
                 with torch.amp.autocast('cuda', enabled=True):
                     out_dict = self._do_forward(batch_t, batch_s, batch_ce)
             else:

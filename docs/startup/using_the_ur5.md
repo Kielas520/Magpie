@@ -61,7 +61,7 @@ ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174 
 
 | 名称 | 类型 | 说明 |
 |------|------|------|
-| `/arm_cmd` | `magpie_interfaces/ArmCmd` | 末端位姿控制：mode=`goto`→moveL，mode=`track`→servoL |
+| `/arm_cmd` | `magpie_interfaces/ArmCmd` | 末端位姿控制：mode=`goto`→moveL，mode=`track`→servoL，mode=`stop`→急停 |
 
 ### 发布的 Topic
 
@@ -94,6 +94,14 @@ global_planner (或 /arm_cmd 发布者)
   │    ├─ 独立伺服线程 (Ruckig 插值平滑)
   │    ├─ RTDEControlInterface.servoL(target, lookahead, gain)
   │    └─ 连续位姿流，无阻塞
+  │
+  ├─ stop: /arm_cmd + mode=stop
+  │     │
+  │     ▼
+  │  ur_rtde_controller_node:
+  │    ├─ 停止伺服线程
+  │    ├─ RTDEControlInterface.servoStop(accel × 5.0)
+  │    └─ 重置 Ruckig 初始化状态
 ```
 
 到位检测 (goto): 轮询 `isSteady()` 连续 5 次 True (约 250ms) 判定到位。
@@ -138,6 +146,18 @@ ros2 node info /ur_rtde_controller_node
 | servoL 超时 | 增大 `timeout_sec:=60.0`；检查目标距离是否过远 |
 | servoL 抖动 | gain 太高或 lookahead 太短: 降 `servol_gain` 到 200，升 lookahead 到 0.12 |
 | `import rtde_control` 失败 | `pip install ur-rtde` |
+| UR5 网络断连 | CycloneDDS 绑定 `lo` 接口 → 禁用 CycloneDDS 或手动指定网络接口 |
+
+## 调试参数
+
+UR RTDE 控制器支持以下调试开关（默认全部关闭）：
+
+| 参数 | 默认 | 说明 |
+|------|------|------|
+| `debug_replan` | `false` | Ruckig 重规划日志 |
+| `debug_timing` | `false` | 收包→IK→servoJ 每段耗时 |
+| `debug_servo` | `false` | servoJ 关节指令日志 |
+| `debug_stop` | `false` | stop 命令收发日志 |
 
 ## 技术细节
 

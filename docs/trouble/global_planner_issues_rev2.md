@@ -1,6 +1,6 @@
 # Global Planner 缺陷分析与优化方向 (v2)
 
-> 日期：2026-06-23，更新 2026-06-24
+> 日期：2026-06-23，更新 2026-06-26
 > 状态：持续跟踪
 
 ---
@@ -170,4 +170,23 @@ VLM ──Topic──→ /executor/task_json (acts[])
 - [x] `hit_max` 误触发：`stalled(2s)` 替代 `_check_ee_stable(0.5s)`
 - [x] `_build_track_pose` 方向修正（`+axis` → `-axis`）
 - [x] perp_dist 参考点从物体中心改为 target 位置（解决 approach offset 导致 stable 永不触发）
+- [x] `_grip_target` 添加 `clamp_to_workspace` 前置约束（2026-06-25）
+- [x] `ee_obj_grip_dist_tol` 调优：[0.19, 0.25] → [0.23, 0.29]（2026-06-26）
+- [x] CycloneDDS 因 lo 接口导致 UR 臂断连，已从 deploy.sh 禁用（2026-06-26）  
 - [ ] 低优：`best_alignment_axis` 改为以 TCP 朝向为参考
+
+---
+
+## 7. 2026-06-25/26 更新记录
+
+### GRIPPING 阶段增强（c4dcda3, 4fd5ea6, aad6c5e）
+
+- **grip_target workspace 约束前置**：phase 0 构建 `_grip_target` 后立即调用 `clamp_to_workspace`，确保沿轴下探目标已被截停在凸包表面，后续 `d_para` 计算基于修正后的目标
+- **沿轴最优抓取深度**：`_grip_target.z = obj.z - axis[2] * grip_tol[0]`，沿对齐轴反方向（物体上方）指向最优抓取深度，与 d_para 触发点一致。**2026-06-26 修复**：原 `+ axis[2]` 将目标放物体下方，差 0.46m 导致 EE 过冲
+- **phase 1 流程重组**：`arm_cmd` 持续发布移到条件检查之后，避免在 phase 转换帧冗余下发
+- **参数调优**：`ee_obj_grip_dist_tol` [0.19, 0.25] → [0.23, 0.29]，适应法兰到夹爪的实际物理距离
+
+### UR5 网络：CycloneDDS 禁用
+
+- CycloneDDS 绑定 `lo` 接口导致 UR 臂 Ethernet 通信断开 → 从 `deploy.sh` 移除所有 CycloneDDS 相关环境变量和 `~/.bashrc` 注入
+- 系统回退到默认 Fast-DDS 中间件

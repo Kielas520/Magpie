@@ -10,9 +10,9 @@
     ee_is_close_dist_tol: 0.06      # 法平面内垂轴误差阈值，≤ 此值判定逼近到位 (m)
 
     # ── 抓取: 下探 → 夹紧 → 抬升 ──
-    ee_obj_grip_dist_tol: [0.19, 0.25]  # 沿轴 1D 距离范围 [min, max] (m)
-    grip_stall_timeout: 3.0         # hit_max 时 d_para 无新低后等待时间 (s)，限位截断时跳过此等待
-    lift_z_margin: 0.1             # 抓取完成后抬升量 (m)，加在抓取记录的实际下探量上
+    ee_obj_grip_dist_tol: [0.20, 0.28]  # 沿轴 1D 距离范围 [min, max] (m)
+    grip_stall_timeout: 1.0         # hit_max 时 d_para 无新低后等待时间 (s)，限位截断时跳过此等待
+    lift_z_margin: 0.0             # 抓取完成后抬升量 (m)，加在抓取记录的实际下探量上
 
     # ── 末端接近偏移 ──
     approach_x_offset: -0.05       # 从物体前表面向中心补偿的 X 偏移 (m)
