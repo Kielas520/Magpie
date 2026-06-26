@@ -18,6 +18,7 @@
     debug_replan: false
     debug_timing: false    # 打印收包→IK→servoJ 每段耗时
     debug_servo: false    # servoJ 关节指令日志
+    debug_stop: false    # 打印 stop 命令收发
 
     # ── 控制模式 ─────────────────────────────────────────────────
     # "cartesian": servoL (默认, Cartesian 空间)
