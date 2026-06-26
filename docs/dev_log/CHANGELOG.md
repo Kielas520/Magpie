@@ -16,7 +16,9 @@
 
 - **grip_target 添加 workspace 约束**：在计算 `d_para` 之前对 `_grip_target` 调用 `clamp_to_workspace`，确保下探目标始终在工作空间内
 - **抓取阶段流程重组**：`arm_cmd` 持续发布移到 phase 条件检查之后，避免冗余指令下发
-- **沿轴最优抓取深度**：`_grip_target.z = obj.z + axis[2] * grip_tol[0]`，沿物体对齐轴方向指向最优抓取深度，workspace 自动截停
+- **沿轴最优抓取深度**：`_grip_target.z = obj.z - axis[2] * grip_tol[0]`，沿对齐轴反方向（物体上方）指向最优抓取深度，与 d_para 触发点一致
+- **下探目标方向修复（严重 bug）**：原公式 `+ axis[2]` 将目标放在物体**下方** 0.23m，触发点在**上方** 0.23m，差 0.46m 导致 EE 过冲、夹爪提前闭合。已改为 `- axis[2]`（物体上方）
+- **抬升方向修复**：`_actual_descent` 回退改为沿 `-axis`（下探反方向），`lift_z_margin` 仍沿 `_lift_direction`，避免水平偏移时的 XY 漂移和 Z 分量不足
 - **参数调优**：`ee_obj_grip_dist_tol` [0.19, 0.25] → [0.23, 0.29]，适应实际抓取场景
 
 ### UR RTDE 控制优化

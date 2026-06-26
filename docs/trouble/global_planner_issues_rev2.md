@@ -182,7 +182,7 @@ VLM ──Topic──→ /executor/task_json (acts[])
 ### GRIPPING 阶段增强（c4dcda3, 4fd5ea6, aad6c5e）
 
 - **grip_target workspace 约束前置**：phase 0 构建 `_grip_target` 后立即调用 `clamp_to_workspace`，确保沿轴下探目标已被截停在凸包表面，后续 `d_para` 计算基于修正后的目标
-- **沿轴最优抓取深度**：`_grip_target.z = obj.z + axis[2] * grip_tol[0]`，沿对齐轴指向最优抓取深度
+- **沿轴最优抓取深度**：`_grip_target.z = obj.z - axis[2] * grip_tol[0]`，沿对齐轴反方向（物体上方）指向最优抓取深度，与 d_para 触发点一致。**2026-06-26 修复**：原 `+ axis[2]` 将目标放物体下方，差 0.46m 导致 EE 过冲
 - **phase 1 流程重组**：`arm_cmd` 持续发布移到条件检查之后，避免在 phase 转换帧冗余下发
 - **参数调优**：`ee_obj_grip_dist_tol` [0.19, 0.25] → [0.23, 0.29]，适应法兰到夹爪的实际物理距离
 
