@@ -10,8 +10,8 @@
     ee_is_close_dist_tol: 0.06      # 法平面内垂轴误差阈值，≤ 此值判定逼近到位 (m)
 
     # ── 抓取: 下探 → 夹紧 → 抬升 ──
-    ee_obj_grip_dist_tol: [0.20, 0.28]  # 沿轴 1D 距离范围 [min, max] (m)
-    grip_stall_timeout: 1.0         # hit_max 时 d_para 无新低后等待时间 (s)，限位截断时跳过此等待
+    ee_obj_grip_dist_tol: [0.18, 0.28]  # 沿轴 1D 距离范围 [min, max] (m)
+    grip_stall_timeout: 0.5         # hit_max 时 d_para 无新低后等待时间 (s)，限位截断时跳过此等待
     lift_z_margin: 0.0             # 抓取完成后抬升量 (m)，加在抓取记录的实际下探量上
 
     # ── 末端接近偏移 ──
@@ -27,7 +27,7 @@
     pose_wait_timeout_sec: 5.0     # 等位姿超时 (s)，超时判定物体丢失
     move_to_timeout_sec: 20.0      # 单次 moveTo 超时 (s)
     move_to_stable_thresh: 0.03    # 物体移动超过此距离 (m) 重置稳定计时
-    move_to_stable_timeout: 1.0    # 物体稳定此时间 (s) 后退出跟踪
+    move_to_stable_timeout: 0.5    # 物体稳定此时间 (s) 后退出跟踪
 
     # ── 伺服 ──
     arm_cmd_rate: 100.0            # arm_cmd 发布频率 (Hz)
