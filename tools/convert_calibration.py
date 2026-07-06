@@ -29,7 +29,7 @@ from scipy.spatial.transform import Rotation
 # ============================================================
 CFG = {
     # 待转换的标定文件
-    "input":       "/home/tsingtech/Magpie/src/object_pose_pkg/json/2026-06-24_04-17-01_calibration.json",
+    "input":       "/home/tsingtech/Magpie/src/object_pose_pkg/json/2026-07-05_20-26-24_calibration.json",
     # 行为配置
     "use_standard": True,      # True=使用REP103固定旋转, False=从参考标定推导
     "rebuild":     False,      # use_standard=False 时, True=重新计算校正矩阵
