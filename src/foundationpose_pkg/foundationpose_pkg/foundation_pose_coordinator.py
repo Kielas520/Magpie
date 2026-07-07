@@ -1,0 +1,435 @@
+import logging
+import time
+import uuid
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from typing import Optional
+
+import numpy as np
+import cv2
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import QoSProfile, HistoryPolicy, ReliabilityPolicy
+from sensor_msgs.msg import Image, CameraInfo
+from cv_bridge import CvBridge
+
+from magpie_interfaces.srv import InitFoundationPose
+from magpie_interfaces.msg import ObjectPoseArray, ObjectPose
+
+from .fp_client import FoundationPoseClient, ServiceError
+from .samhq_client import SamHqClient
+from .cutie_engine import CutieEngine
+from .hunyuan3d_client import Hunyuan3DClient
+from .glb_utils import make_rgba_bytes, resolve_mesh, save_mesh_cache, glb_to_obj
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ObjectSession:
+    object_name: str
+    mesh_path: str
+    fp_host: FoundationPoseClient
+    cutie: CutieEngine
+    cutie_last_mask: Optional[np.ndarray] = None
+    fp_pending: bool = False
+    last_fp_fired: float = 0.0
+    last_fp_pose: Optional[np.ndarray] = None
+    bbox_dims: Optional[list] = None
+
+
+def mask_to_camera_point(mask: np.ndarray, depth_mm: np.ndarray,
+                         K: np.ndarray) -> Optional[np.ndarray]:
+    ys, xs = np.where(mask > 0)
+    if len(xs) == 0:
+        return None
+    cx, cy = float(np.median(xs)), float(np.median(ys))
+
+    r = max(5, int(np.sqrt(len(xs)) * 0.05))
+    y0, y1 = max(0, int(cy) - r), min(depth_mm.shape[0], int(cy) + r)
+    x0, x1 = max(0, int(cx) - r), min(depth_mm.shape[1], int(cx) + r)
+    patch = depth_mm[y0:y1, x0:x1]
+    valid = patch[patch > 0]
+    if len(valid) < 5:
+        return None
+    z_m = np.median(valid) / 1000.0
+    x = (cx - K[0, 2]) * z_m / K[0, 0]
+    y = (cy - K[1, 2]) * z_m / K[1, 1]
+    return np.array([x, y, z_m], dtype=np.float64)
+
+
+class FoundationPoseCoordinator(Node):
+
+    def __init__(self):
+        super().__init__("foundation_pose_coordinator")
+
+        self.declare_parameter("samhq_url", "http://192.168.10.242:9003")
+        self.declare_parameter("fp_address", "tcp://192.168.10.242:5555")
+        self.declare_parameter("fp_interval", 0.2)
+        self.declare_parameter("fp_register_timeout_ms", 15000)
+        self.declare_parameter("hunyuan3d_url", "http://192.168.10.242:18081")
+        self.declare_parameter("hunyuan3d_timeout", 600.0)
+        self.declare_parameter("cutie_seg_threshold", 0.1)
+        self.declare_parameter("depth_min_valid_pixels", 5)
+        self.declare_parameter("camera_frame", "rgb_camera_link")
+        self.declare_parameter("color_topic", "/camera/color/image_raw")
+        self.declare_parameter("depth_topic", "/camera/depth/image_raw")
+        self.declare_parameter("camera_info_topic", "/camera/color/camera_info")
+        self.declare_parameter("target_topic", "/object_pose/target")
+        self.declare_parameter("cutie_pose_topic", "/object_pose/cutie_pos")
+        self.declare_parameter("debug_mask_topic", "/foundation_pose/debug_mask")
+
+        self._samhq_url = self.get_parameter("samhq_url").value
+        self._fp_addr = self.get_parameter("fp_address").value
+        self._fp_interval = self.get_parameter("fp_interval").value
+        self._fp_register_timeout = self.get_parameter("fp_register_timeout_ms").value
+        self._cutie_threshold = self.get_parameter("cutie_seg_threshold").value
+        self._depth_min_valid = self.get_parameter("depth_min_valid_pixels").value
+        self._camera_frame = self.get_parameter("camera_frame").value
+
+        self._cam_K: Optional[np.ndarray] = None
+        self._latest_rgb: Optional[np.ndarray] = None
+        self._latest_depth: Optional[np.ndarray] = None
+        self._latest_rgb_header = None
+        self._bridge = CvBridge()
+
+        self._sessions: dict[str, ObjectSession] = {}
+        self._samhq = SamHqClient(self._samhq_url)
+        self._hunyuan3d = Hunyuan3DClient(
+            self.get_parameter("hunyuan3d_url").value,
+            self.get_parameter("hunyuan3d_timeout").value)
+        self._fp_executor = ThreadPoolExecutor(max_workers=4)
+
+        qos = QoSProfile(reliability=ReliabilityPolicy.RELIABLE,
+                         history=HistoryPolicy.KEEP_LAST, depth=5)
+
+        self.create_subscription(Image, self.get_parameter("color_topic").value,
+                                 self._on_color, qos)
+        self.create_subscription(Image, self.get_parameter("depth_topic").value,
+                                 self._on_depth, qos)
+        self.create_subscription(CameraInfo, self.get_parameter("camera_info_topic").value,
+                                 self._on_camera_info, qos)
+
+        self._init_srv = self.create_service(
+            InitFoundationPose, "/foundation_pose/init", self._init_callback)
+
+        self._target_pub = self.create_publisher(
+            ObjectPoseArray, self.get_parameter("target_topic").value, 10)
+        self._cutie_pub = self.create_publisher(
+            ObjectPoseArray, self.get_parameter("cutie_pose_topic").value, 10)
+
+        self._debug_pub = self.create_publisher(
+            Image, self.get_parameter("debug_mask_topic").value, 1)
+
+        self.get_logger().info("FoundationPoseCoordinator started")
+
+    def _on_camera_info(self, msg: CameraInfo):
+        if self._cam_K is not None:
+            return
+        self._cam_K = np.array(msg.k, dtype=np.float64).reshape(3, 3)
+        self.get_logger().info(f"K cached from {msg.header.frame_id}")
+
+    def _on_color(self, msg: Image):
+        self._latest_rgb = self._bridge.imgmsg_to_cv2(msg, "bgr8")
+        self._latest_rgb_header = msg.header
+        self._process_frame()
+
+    def _on_depth(self, msg: Image):
+        self._latest_depth = self._bridge.imgmsg_to_cv2(msg, desired_encoding=msg.encoding)
+        if msg.encoding in ("32FC1",):
+            self._latest_depth = (self._latest_depth * 1000.0).astype(np.uint16)
+
+    def _process_frame(self):
+        if self._latest_rgb is None or self._latest_depth is None:
+            return
+        if self._cam_K is None:
+            return
+        if not self._sessions:
+            return
+
+        rgb = self._latest_rgb
+        depth = self._latest_depth
+        K = self._cam_K
+        stamp = self._latest_rgb_header.stamp
+
+        for sid, sess in list(self._sessions.items()):
+            try:
+                mask = sess.cutie.track(rgb)
+            except Exception:
+                mask = None
+
+            if mask is not None and mask.sum() > self._depth_min_valid:
+                sess.cutie_last_mask = mask
+                P_cam = mask_to_camera_point(mask, depth, K)
+                if P_cam is not None:
+                    self._publish_cutie(sess.object_name, P_cam, stamp,
+                                        sess.bbox_dims)
+
+            now = time.monotonic()
+            if (not sess.fp_pending and
+                    now - sess.last_fp_fired >= self._fp_interval):
+                sess.fp_pending = True
+                sess.last_fp_fired = now
+                self._fp_executor.submit(
+                    self._do_fp_track, sid, sess, rgb.copy(),
+                    depth.copy(), K.copy(), stamp)
+
+        self._publish_debug_mask(rgb, stamp)
+
+    # ------------------------------------------------------------
+    #  FP async tracking
+    # ------------------------------------------------------------
+
+    def _do_fp_track(self, sid: str, sess: ObjectSession,
+                     rgb: np.ndarray, depth: np.ndarray,
+                     K: np.ndarray, stamp):
+        try:
+            result = sess.fp_host.track_one(
+                sid, K, rgb, depth, None)
+        except Exception:
+            result = None
+
+        if result is not None:
+            sess.last_fp_pose = result
+            self._publish_target(sess.object_name, result, stamp,
+                                 sess.bbox_dims)
+
+        sess.fp_pending = False
+
+    # ------------------------------------------------------------
+    #  Init service
+    # ------------------------------------------------------------
+
+    def _init_callback(self, request, response):
+        rgb = self._latest_rgb
+        depth = self._latest_depth
+        K = self._cam_K
+        if rgb is None or depth is None or K is None:
+            response.success = False
+            response.message = "camera not ready (no frames yet)"
+            return response
+
+        depth_mm_val = depth.astype(np.uint16)
+        names = list(request.object_names)
+        bboxes = list(request.bboxes_xywh)
+        n = len(names)
+
+        if len(bboxes) != 4 * n:
+            response.success = False
+            response.message = f"mismatch: names={n}, bboxes={len(bboxes)//4}"
+            return response
+
+        for i in range(n):
+            name = names[i]
+            bbox_xywh = bboxes[i * 4:i * 4 + 4]
+
+            self.get_logger().info(f"[{name}] starting init pipeline...")
+
+            # 1. SAM-HQ
+            try:
+                mask = self._samhq.segment(rgb, bbox_xywh)
+            except Exception as e:
+                self.get_logger().warn(f"[{name}] SAM-HQ failed: {e}")
+                continue
+
+            # 2. Resolve mesh (dual-key cache: name + content hash)
+            try:
+                rgba_bytes = make_rgba_bytes(rgb, mask)
+                mesh_path, dims, cache_hit = resolve_mesh(rgba_bytes, name)
+
+                if not cache_hit:
+                    self.get_logger().info(f"[{name}] generating mesh (Hunyuan3D)...")
+                    glb_bytes = self._hunyuan3d.generate_with_progress(rgba_bytes)
+                    if glb_bytes is None:
+                        self.get_logger().warn(f"[{name}] Hunyuan3D failed")
+                        continue
+                    dims = glb_to_obj(glb_bytes, mesh_path)
+                    save_mesh_cache(rgba_bytes, name, mesh_path, dims)
+                else:
+                    self.get_logger().info(f"[{name}] mesh cache hit: {mesh_path}")
+            except Exception as e:
+                self.get_logger().warn(f"[{name}] mesh generation failed: {e}")
+                continue
+
+            # 3. FP register
+            sid = uuid.uuid4().hex[:12]
+            fp = FoundationPoseClient(self._fp_addr, self._fp_register_timeout)
+            try:
+                pose, _ = fp.register(sid, mesh_path, K, rgb, depth_mm_val, mask)
+            except Exception as e:
+                self.get_logger().warn(f"[{name}] FP register failed: {e}")
+                fp.close()
+                continue
+
+            # 4. Cutie initialize
+            cutie = CutieEngine(seg_threshold=self._cutie_threshold)
+            try:
+                cutie.initialize(rgb, mask)
+            except Exception as e:
+                self.get_logger().warn(f"[{name}] Cutie init failed: {e}")
+                fp.close()
+                fp.reset(sid)
+                continue
+
+            sess = ObjectSession(
+                object_name=name,
+                mesh_path=mesh_path,
+                fp_host=fp,
+                cutie=cutie,
+                last_fp_pose=pose,
+                bbox_dims=dims,
+            )
+            self._sessions[sid] = sess
+
+            self._publish_target(name, pose,
+                                 self._latest_rgb_header.stamp
+                                 if self._latest_rgb_header else None,
+                                 dims)
+            response.init_poses.extend(pose.flatten().tolist())
+            response.session_ids.append(sid)
+            self.get_logger().info(f"[{name}] init complete")
+
+        response.success = len(response.session_ids) > 0
+        response.message = f"initialized {len(response.session_ids)}/{n} objects"
+        self.get_logger().info(response.message)
+        return response
+
+    # ------------------------------------------------------------
+    #  Publishing
+    # ------------------------------------------------------------
+
+    def _publish_target(self, name: str, pose_4x4: np.ndarray, stamp,
+                        bbox_dims: Optional[list] = None):
+        msg = ObjectPoseArray()
+        msg.header.stamp = stamp if stamp else self.get_clock().now().to_msg()
+        msg.header.frame_id = self._camera_frame
+
+        obj = ObjectPose()
+        obj.item = name
+        obj.pose.position.x = float(pose_4x4[0, 3])
+        obj.pose.position.y = float(pose_4x4[1, 3])
+        obj.pose.position.z = float(pose_4x4[2, 3])
+
+        q = _rotmat_to_quat(pose_4x4[:3, :3])
+        obj.pose.orientation.x = q[0]
+        obj.pose.orientation.y = q[1]
+        obj.pose.orientation.z = q[2]
+        obj.pose.orientation.w = q[3]
+
+        if bbox_dims is not None and len(bbox_dims) >= 3:
+            obj.dimensions = [float(bbox_dims[0]), float(bbox_dims[1]),
+                              float(bbox_dims[2])]
+
+        msg.objects.append(obj)
+        self._target_pub.publish(msg)
+
+    def _publish_cutie(self, name: str, pos_cam: np.ndarray, stamp,
+                       bbox_dims: Optional[list] = None):
+        msg = ObjectPoseArray()
+        msg.header.stamp = stamp
+        msg.header.frame_id = self._camera_frame
+
+        obj = ObjectPose()
+        obj.item = name
+        obj.pose.position.x = float(pos_cam[0])
+        obj.pose.position.y = float(pos_cam[1])
+        obj.pose.position.z = float(pos_cam[2])
+        obj.pose.orientation.x = 0.0
+        obj.pose.orientation.y = 0.0
+        obj.pose.orientation.z = 0.0
+        obj.pose.orientation.w = 1.0
+
+        if bbox_dims is not None and len(bbox_dims) >= 3:
+            obj.dimensions = [float(bbox_dims[0]), float(bbox_dims[1]),
+                              float(bbox_dims[2])]
+
+        msg.objects.append(obj)
+        self._cutie_pub.publish(msg)
+
+    def _publish_debug_mask(self, rgb: np.ndarray, stamp):
+        if self._debug_pub.get_subscription_count() == 0:
+            return
+        if not self._sessions:
+            return
+
+        debug = rgb.copy()
+        colors = [(0, 255, 0), (255, 0, 0), (0, 0, 255),
+                  (255, 255, 0), (255, 0, 255), (0, 255, 255)]
+
+        for i, (sid, sess) in enumerate(self._sessions.items()):
+            mask = getattr(sess, 'cutie_last_mask', None)
+            if mask is None or mask.sum() == 0:
+                continue
+            color = colors[i % len(colors)]
+            contours, _ = cv2.findContours(
+                mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cv2.drawContours(debug, contours, -1, color, 2)
+            if contours:
+                cnt = max(contours, key=cv2.contourArea)
+                x, y, w, h = cv2.boundingRect(cnt)
+                cv2.rectangle(debug, (x, y), (x + w, y + h), color, 1)
+                cv2.putText(debug, sess.object_name, (x, y - 6),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
+
+        msg = self._bridge.cv2_to_imgmsg(debug, encoding="bgr8")
+        msg.header.stamp = stamp
+        self._debug_pub.publish(msg)
+
+    def destroy_node(self) -> bool:
+        for sess in self._sessions.values():
+            try:
+                sess.fp_host.close()
+            except Exception:
+                pass
+        self._fp_executor.shutdown(wait=False)
+        return super().destroy_node()
+
+
+def _rotmat_to_quat(R: np.ndarray) -> tuple:
+    R = np.asarray(R, dtype=np.float64)
+    tr = float(np.trace(R))
+    if tr > 0.0:
+        S = np.sqrt(tr + 1.0) * 2.0
+        qw = 0.25 * S
+        qx = (R[2, 1] - R[1, 2]) / S
+        qy = (R[0, 2] - R[2, 0]) / S
+        qz = (R[1, 0] - R[0, 1]) / S
+    elif R[0, 0] > R[1, 1] and R[0, 0] > R[2, 2]:
+        S = np.sqrt(1.0 + R[0, 0] - R[1, 1] - R[2, 2]) * 2.0
+        qw = (R[2, 1] - R[1, 2]) / S
+        qx = 0.25 * S
+        qy = (R[0, 1] + R[1, 0]) / S
+        qz = (R[0, 2] + R[2, 0]) / S
+    elif R[1, 1] > R[2, 2]:
+        S = np.sqrt(1.0 + R[1, 1] - R[0, 0] - R[2, 2]) * 2.0
+        qw = (R[0, 2] - R[2, 0]) / S
+        qx = (R[0, 1] + R[1, 0]) / S
+        qy = 0.25 * S
+        qz = (R[1, 2] + R[2, 1]) / S
+    else:
+        S = np.sqrt(1.0 + R[2, 2] - R[0, 0] - R[1, 1]) * 2.0
+        qw = (R[1, 0] - R[0, 1]) / S
+        qx = (R[0, 2] + R[2, 0]) / S
+        qy = (R[1, 2] + R[2, 1]) / S
+        qz = 0.25 * S
+    n = float(np.sqrt(qx * qx + qy * qy + qz * qz + qw * qw))
+    if n > 0.0:
+        qx, qy, qz, qw = qx / n, qy / n, qz / n, qw / n
+    return float(qx), float(qy), float(qz), float(qw)
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = FoundationPoseCoordinator()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

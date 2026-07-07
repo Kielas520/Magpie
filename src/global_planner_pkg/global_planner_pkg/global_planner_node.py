@@ -12,6 +12,7 @@ import threading
 import time
 import traceback
 
+import numpy as np
 import rclpy
 from rclpy.node import Node
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
@@ -28,7 +29,8 @@ from magpie_interfaces.srv import StopTracking
 from .task_parser import parse_task_json
 from .pose_manager import PoseManager
 from .constraint import Constraint
-from .axis_align import best_alignment_axis
+from .axis_align import (compute_approach_axis, check_grasp_feasibility,
+                          build_grip_pose, quaternion_to_axes)
 
 
 class State(enum.Enum):
@@ -50,6 +52,7 @@ class GlobalPlannerNode(Node):
         self._acts_lock = threading.RLock()
         self._acts: list[list] = []
         self._pending_acts: list[list] | None = None
+        self._obj_dims: dict[str, list] = {}
         self._act_index = 0
         self._current_target_name: str = ''
 
@@ -120,13 +123,15 @@ class GlobalPlannerNode(Node):
         self.declare_parameter('pose_topic', '/object_pose/predicted')
         self.declare_parameter('pose_topic_fallback', '/object_pose/target')
         self.declare_parameter('use_predicted_pose', True)
-        self.declare_parameter('track_safe_dist_obj', 0.28)
+        self.declare_parameter('local_approach_x', 0.0)
+        self.declare_parameter('local_approach_y', 0.05)
+        self.declare_parameter('local_approach_z', 0.28)
+        self.declare_parameter('grip_depth', 0.08)
+        self.declare_parameter('gripper_width', 0.14)
         self.declare_parameter('ee_is_close_dist_tol', 0.06)
         self.declare_parameter('ee_obj_grip_dist_tol', [0.19, 0.25])
         self.declare_parameter('grip_stall_timeout', 2.0)
         self.declare_parameter('lift_z_margin', 0.20)
-        self.declare_parameter('approach_x_offset', -0.0)
-        self.declare_parameter('approach_y_offset', 0.0)
         self.declare_parameter('use_dynamic_orientation', True)
         self.declare_parameter('orientation_change_threshold', 0.1)
         self.declare_parameter('pose_timeout_sec', 3.0)
@@ -139,10 +144,6 @@ class GlobalPlannerNode(Node):
         self.declare_parameter('debug_timing', False)
         self.declare_parameter('ur5_gohome_pose',
                                [0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0])
-        self.declare_parameter('ee_down_orientation_x', 0.0)
-        self.declare_parameter('ee_down_orientation_y', 1.0)
-        self.declare_parameter('ee_down_orientation_z', 0.0)
-        self.declare_parameter('ee_down_orientation_w', 0.0)
         self.declare_parameter('workspace_corners', [0.0] * 24)
         self.declare_parameter('gripper_topic', '/gripper')
         self.declare_parameter('gripper_status_topic', '/gripper_status')
@@ -152,13 +153,59 @@ class GlobalPlannerNode(Node):
         self.declare_parameter('state_topic', '/executor/state')
         self.declare_parameter('arm_cmd_topic', '/arm_cmd')
 
-    def _compute_align_axis(self) -> list[float]:
-        """Return the current alignment axis as a unit vector.
-        
-        For now, fixed to world Z-down [0, 0, -1] (gripper approaches from above).
-        Future: derive from best_alignment_axis + TCP orientation.
+    def _compute_approach(self, orientation: Quaternion):
+        """Return (approach_axis, grasp_x, feasible, reason).
+
+        Searches candidate axes, checks gripper width feasibility,
+        picks the first candidate that works. Falls back to Z-down if
+        no candidate passes the width check.
         """
-        return [0.0, 0.0, -1.0]
+        approach = compute_approach_axis(orientation)
+        dims = self._obj_dims.get(self._current_target_name)
+
+        if dims is not None and len(dims) >= 3:
+            feasible, grasp_x, reason = check_grasp_feasibility(
+                orientation, dims, approach, self.p('gripper_width'))
+            if feasible:
+                return approach, grasp_x, True, reason
+
+        # Fallback: Z-down with dummy grasp_x
+        fallback = np.array([0.0, 0.0, -1.0], dtype=np.float64)
+        return fallback, np.array([1.0, 0.0, 0.0]), False, "fallback Z-down"
+
+    def _build_track_pose(self, obj_pose: PoseStamped) -> PoseStamped:
+        target = PoseStamped()
+        target.header.frame_id = obj_pose.header.frame_id
+        target.header.stamp = obj_pose.header.stamp
+
+        obj = obj_pose.pose.position
+        orientation = obj_pose.pose.orientation
+
+        axes = quaternion_to_axes(orientation)
+        lx = self.p('local_approach_x')
+        ly = self.p('local_approach_y')
+        lz = self.p('local_approach_z')
+        local_offset = np.array([lx, ly, lz], dtype=np.float64)
+        world_offset = axes.T @ local_offset
+
+        target.pose.position.x = obj.x + world_offset[0]
+        target.pose.position.y = obj.y + world_offset[1]
+        target.pose.position.z = obj.z + world_offset[2]
+
+        if self.p('use_dynamic_orientation'):
+            approach, grasp_x, _, _ = self._compute_approach(orientation)
+            self._current_approach_axis = approach
+            _, quat = build_grip_pose(approach, grasp_x, np.zeros(3), 0.0)
+            target.pose.orientation.x = quat[0]
+            target.pose.orientation.y = quat[1]
+            target.pose.orientation.z = quat[2]
+            target.pose.orientation.w = quat[3]
+
+        return target
+
+    def _get_approach_axis(self):
+        return getattr(self, '_current_approach_axis',
+                       np.array([0.0, 0.0, -1.0], dtype=np.float64))
 
     def _setup_pub_sub(self):
         cb = MutuallyExclusiveCallbackGroup()
@@ -396,7 +443,7 @@ class GlobalPlannerNode(Node):
         target = self._build_track_pose(obj_pose)
 
         # 计算法平面内垂轴距离（以目标位姿为参考，包含 approach 偏移）
-        axis = self._compute_align_axis()
+        axis = self._get_approach_axis()
         with self._ee_lock:
             ee = self._ee_pose
         perp_dist = 0.0
@@ -491,98 +538,15 @@ class GlobalPlannerNode(Node):
                 self._advance_act()
                 return
 
-    def _calculate_dynamic_orientation(self, obj_quat: Quaternion, best_axis_idx: int) -> Quaternion:
-        """
-        计算动态抓取姿态：将机械臂的 Z-down 轴对齐到目标最佳抓取轴，并执行四元数突变保护。
-        """
-        # 1. 提取当前硬编码的 Z-down 基础姿态
-        base_q_list = [self.p('ee_down_orientation_x'), 
-                       self.p('ee_down_orientation_y'),
-                       self.p('ee_down_orientation_z'), 
-                       self.p('ee_down_orientation_w')]
-        
-        # 2. 提取物体姿态，转换为偏航角 (Yaw)
-        # 抓取时我们通常只关心物体在水平面上的旋转，忽略 Roll 和 Pitch 以防止姿态倾斜
-        obj_q_list = [obj_quat.x, obj_quat.y, obj_quat.z, obj_quat.w]
-        euler = tf_transformations.euler_from_quaternion(obj_q_list)
-        obj_yaw = euler[2] # 提取 Yaw
-
-        # 3. 根据 best_axis_idx 补偿旋转角度
-        # 假设：
-        # best_axis_idx == 0 (X轴对齐)
-        # best_axis_idx == 1 (Y轴对齐)
-        # best_axis_idx == 2 (Z轴对齐，如果是圆柱体，可能不需要额外旋转)
-        
-        # 这里需要根据你夹爪的实际安装方向和物体的定义来调整补偿角度。
-        # 以下为一个常见的补偿范例：如果最佳抓取轴是 Y 轴，则需要额外旋转 90 度
-        yaw_offset = 0.0
-        if best_axis_idx == 0:
-            yaw_offset = 0.0
-        elif best_axis_idx == 1:
-            yaw_offset = math.pi / 2.0
-            
-        final_yaw = obj_yaw + yaw_offset
-        
-        # 4. 生成修正后的目标四元数：基于基础 Z-down 姿态，额外叠加 Yaw 旋转
-        # 注意：四元数相乘代表连续旋转。q_result = q_base * q_yaw
-        q_yaw_rot = tf_transformations.quaternion_from_euler(0, 0, final_yaw)
-        target_q_list = tf_transformations.quaternion_multiply(base_q_list, q_yaw_rot)
-
+    def _calculate_dynamic_orientation(self, obj_quat: Quaternion) -> Quaternion:
+        approach, grasp_x, _, _ = self._compute_approach(obj_quat)
+        _, quat = build_grip_pose(approach, grasp_x, np.zeros(3), 0.0)
         target_q = Quaternion()
-        target_q.x = target_q_list[0]
-        target_q.y = target_q_list[1]
-        target_q.z = target_q_list[2]
-        target_q.w = target_q_list[3]
-
-        # ── 以下为四元数跳变保护拦截逻辑 (保持不变) ──
-        if hasattr(self, '_last_target_orientation'):
-            last_q = self._last_target_orientation
-            dot = (target_q.x * last_q.x + target_q.y * last_q.y + 
-                   target_q.z * last_q.z + target_q.w * last_q.w)
-            
-            if dot < 0.0:
-                target_q.x = -target_q.x
-                target_q.y = -target_q.y
-                target_q.z = -target_q.z
-                target_q.w = -target_q.w
-                dot = -dot
-                
-            threshold = 1.0 - self.p('orientation_change_threshold')
-            
-            if dot < threshold:
-                if self.p('debug_tracking'):
-                    self.get_logger().warning(
-                        f'姿态跳变拦截 (dot={dot:.3f} < {threshold:.3f})'
-                    )
-                target_q = last_q
-                
-        self._last_target_orientation = target_q
+        target_q.x = quat[0]; target_q.y = quat[1]
+        target_q.z = quat[2]; target_q.w = quat[3]
         return target_q
-    def _build_track_pose(self, obj_pose: PoseStamped) -> PoseStamped:
-        target = PoseStamped()
-        target.header.frame_id = 'base_link'
-        target.header.stamp = self.get_clock().now().to_msg()
-
-        axis = self._compute_align_axis()
-        obj = obj_pose.pose.position
-
-        target.pose.position.x = obj.x + self.p('approach_x_offset')
-        target.pose.position.y = obj.y + self.p('approach_y_offset')
-        # 沿对齐轴反方向（悬停在上方）偏移 track_safe_dist_obj
-        target.pose.position.z = obj.z - axis[2] * self.p('track_safe_dist_obj')
-
-        # 姿态控制分支
-        if self.p('use_dynamic_orientation'):
-            best_axis_idx = best_alignment_axis(obj_pose.pose.orientation)
-            target.pose.orientation = self._calculate_dynamic_orientation(
-                obj_pose.pose.orientation, best_axis_idx)
-        else:
-            target.pose.orientation.x = self.p('ee_down_orientation_x')
-            target.pose.orientation.y = self.p('ee_down_orientation_y')
-            target.pose.orientation.z = self.p('ee_down_orientation_z')
-            target.pose.orientation.w = self.p('ee_down_orientation_w')
-
-        return target
+    def _build_track_pose_old_removed(self):
+        pass  # Replaced by 6D version above
 
     def _publish_arm_cmd(self, mode: str, pose: PoseStamped):
         if mode != 'stop':
@@ -622,7 +586,6 @@ class GlobalPlannerNode(Node):
     # ── GRIPPING / RELEASING ────────────────────────────
 
     def _step_gripping(self):
-        axis = self._compute_align_axis()
         grip_tol = self.p('ee_obj_grip_dist_tol')
 
         if self._grip_phase == 0:
@@ -637,34 +600,38 @@ class GlobalPlannerNode(Node):
 
             obj = obj_pose.pose.position
 
-            # 组装目标姿态（水平 + 朝向）
             self._grip_target = PoseStamped()
             self._grip_target.header.frame_id = 'base_link'
             self._grip_target.header.stamp = self.get_clock().now().to_msg()
-            self._grip_target.pose.position.x = obj.x + self.p('approach_x_offset')
-            self._grip_target.pose.position.y = obj.y + self.p('approach_y_offset')
-            # 沿轴反方向（物体上方 grip_tol[0] 处），与 d_para 触发点一致
-            self._grip_target.pose.position.z = obj.z - axis[2] * grip_tol[0]
 
-            if self.p('use_dynamic_orientation'):
-                best_axis = best_alignment_axis(obj_pose.pose.orientation)
-                self._grip_target.pose.orientation = self._calculate_dynamic_orientation(
-                    obj_pose.pose.orientation, best_axis)
-            else:
-                self._grip_target.pose.orientation.x = self.p('ee_down_orientation_x')
-                self._grip_target.pose.orientation.y = self.p('ee_down_orientation_y')
-                self._grip_target.pose.orientation.z = self.p('ee_down_orientation_z')
-                self._grip_target.pose.orientation.w = self.p('ee_down_orientation_w')
+            orientation = obj_pose.pose.orientation
+            approach, grasp_x, _, _ = self._compute_approach(orientation)
+
+            grip_pos, grip_quat = build_grip_pose(
+                approach, grasp_x,
+                np.array([obj.x, obj.y, obj.z]),
+                self.p('grip_depth'))
+
+            self._grip_target.pose.position.x = grip_pos[0]
+            self._grip_target.pose.position.y = grip_pos[1]
+            self._grip_target.pose.position.z = grip_pos[2]
+            self._grip_target.pose.orientation.x = grip_quat[0]
+            self._grip_target.pose.orientation.y = grip_quat[1]
+            self._grip_target.pose.orientation.z = grip_quat[2]
+            self._grip_target.pose.orientation.w = grip_quat[3]
+
+            self._grip_approach_axis = approach
 
             with self._ee_lock:
                 ee = self._ee_pose
             if ee is not None:
                 self._grip_target = self._constraint.clamp_to_workspace(
                     self._grip_target, ee)
-                v = [ee.pose.position.x - obj.x, ee.pose.position.y - obj.y, ee.pose.position.z - obj.z]
-                d_para = abs(v[0]*axis[0] + v[1]*axis[1] + v[2]*axis[2])
+                v = [ee.pose.position.x - obj.x,
+                     ee.pose.position.y - obj.y,
+                     ee.pose.position.z - obj.z]
+                d_para = abs(v[0]*approach[0] + v[1]*approach[1] + v[2]*approach[2])
                 self._grip_start_d_para = d_para
-                # 抬升方向：从物体指向上一次记录的起点
                 norm = math.sqrt(v[0]**2 + v[1]**2 + v[2]**2)
                 if norm > 1e-6:
                     self._lift_direction = [v[0]/norm, v[1]/norm, v[2]/norm]
@@ -672,7 +639,8 @@ class GlobalPlannerNode(Node):
                     self._lift_direction = [0.0, 0.0, 1.0]
 
             self.get_logger().info(
-                f'Grip descend start: d_para={self._grip_start_d_para:.3f}m')
+                f'Grip descend start: d_para={self._grip_start_d_para:.3f}m, '
+                f'approach=({approach[0]:.2f},{approach[1]:.2f},{approach[2]:.2f})')
             self._grip_min_d_para = float('inf')
             self._grip_min_d_para_since = 0.0
             self._grip_phase = 1
@@ -690,6 +658,7 @@ class GlobalPlannerNode(Node):
                 return
 
             obj = obj_pose.pose.position
+            axis = getattr(self, '_grip_approach_axis', [0.0, 0.0, -1.0])
             v = [ee.pose.position.x - obj.x, ee.pose.position.y - obj.y, ee.pose.position.z - obj.z]
             d_para = abs(v[0]*axis[0] + v[1]*axis[1] + v[2]*axis[2])
 
@@ -789,7 +758,7 @@ class GlobalPlannerNode(Node):
                 ee = self._ee_pose
             if ee is None:
                 return
-            axis = self._compute_align_axis()
+            axis = self._get_approach_axis()
             margin = self.p('lift_z_margin')
             self._release_lift_target = PoseStamped()
             self._release_lift_target.header.frame_id = 'base_link'

@@ -12,10 +12,12 @@ foundationpose_pkg/
 ├── foundationpose_pkg/
 │   ├── fp_client.py                    # (已有) FP ZMQ 客户端
 │   ├── samhq_client.py                 # (已有) SAM-HQ HTTP 客户端
+│   ├── hunyuan3d_client.py             # (新增) Hunyuan3D HTTP 客户端
+│   ├── glb_utils.py                    # (新增) GLB→OBJ + rgba 生成
 │   ├── cutie_engine.py                 # (新增) Cutie 模型封装
 │   ├── foundation_pose_coordinator.py  # (新增) 主协调节点
-│   └── types.py                        # (新增) 数据类型 (可选)
-├── models/                             # (新增) Cutie 权重, 或符号链接指向 ~/foundationpose-plus-plus/Cutie/weights/
+├── meshes/                             # mesh 缓存 (.obj + 可选 .dims.json)
+├── models/                             # Cutie 权重
 ├── config/
 │   └── foundation_pose_coordinator.yaml
 ├── launch/
@@ -93,36 +95,51 @@ _init_callback(request):
   for i in range(len(object_names)):
     obj_name = object_names[i]
     bbox_xywh = bboxes_xywh[i*4 : i*4+4]
-    mesh_path = mesh_paths[i]
     
     1. SAM-HQ:
        mask = samhq_client.segment(rgb, bbox_xywh)
        if mask无效: 标记failed, 跳过该物体, continue
     
-    2. FP register:
-       pose_4x4 = fp_client.register(
+    2. 生成 rgba + mesh:
+       rgba_bytes = make_rgba(rgb, mask)          # 本地拼 RGBA PNG
+       cache_key = md5(rgba_bytes)[:16]           # 内容哈希
+       mesh_path = meshes_dir / f"{cache_key}.obj"
+       
+       if not mesh_path.exists():
+         glb_bytes = hunyuan3d_client.generate(rgba_bytes)  # ~2min
+         dims = glb_to_obj(glb_bytes, mesh_path)
+       else:
+         dims = trimesh.load(mesh_path).bounding_box.extents
+    
+    3. FP register:
+       pose_4x4, _ = fp_client.register(
          session_id=uuid,
-         mesh_path=mesh_path,
-         K=K,
-         rgb=rgb,
-         depth_mm=depth_mm,
-         mask=mask
+         mesh_path=str(mesh_path),               # 现在有 mesh 了
+         K=K, rgb=rgb, depth_mm=depth_mm, mask=mask
        )
        if 失败: 标记failed, continue
     
-    3. Cutie initialize:
+    4. Cutie initialize:
        cutie = CutieEngine()
        cutie.initialize(rgb, mask)
        if 失败: 标记failed, continue
     
-    4. 创建 ObjectSession, 加入 active_sessions
+    5. 创建 ObjectSession (bbox_dims=dims), 加入 active_sessions
        记录 init_pose, session_id
     
   返回所有成功注册的 init_poses + session_ids
-  
-  如果全部成功: success=True
-  如果部分成功: success=True, message说明哪些失败
-  如果全部失败: success=False
+```
+
+### 首帧耗时
+
+```
+SAM-HQ:      ~150ms  (远程 HTTP)
+Hunyuan3D:   ~2min   (远程 HTTP, 首次; 缓存命中跳过)
+GLB→OBJ:     ~1s     (本地 trimesh)
+FP register: ~2s     (远程 ZMQ)
+Cutie init:  ~200ms  (本地 GPU)
+
+首次总计: ~2.5min/物体  缓存命中: ~2.5s/物体
 ```
 
 ### 首帧耗时分析
@@ -367,6 +384,8 @@ foundationpose_coordinator
     # 远程服务
     samhq_url: "http://192.168.10.242:9003"
     fp_address: "tcp://192.168.10.242:5555"
+    hunyuan3d_url: "http://192.168.10.242:18081"
+    hunyuan3d_timeout: 180        # ~2min mesh 生成
     
     # Cutie
     cutie_model_path: ""         # 空=自动下载

@@ -1,6 +1,7 @@
 std_msgs/Header header
 string item                    # 目标物体名称
 geometry_msgs/Pose pose        # 3D 位姿
+float32[3] dimensions          # 物体包围盒 [dx, dy, dz] (m)
 
 # 示例（ObjectPoseArray 中的单个 ObjectPose）：
 #

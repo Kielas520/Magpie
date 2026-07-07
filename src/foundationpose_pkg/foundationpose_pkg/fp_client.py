@@ -108,6 +108,11 @@ class FoundationPoseClient:
         return base64.b64encode(buf.getvalue()).decode("utf-8")
 
     @staticmethod
+    def encode_mesh(mesh_path: str) -> str:
+        with open(mesh_path, 'rb') as f:
+            return base64.b64encode(f.read()).decode('utf-8')
+
+    @staticmethod
     def encode_K(K: np.ndarray) -> list:
         return K.tolist()
 
@@ -138,6 +143,7 @@ class FoundationPoseClient:
             "cmd": "register",
             "session_id": session_id,
             "mesh_path": mesh_path,
+            "mesh_data": self.encode_mesh(mesh_path),
             "K": self.encode_K(K),
             "rgb": self.encode_rgb(rgb),
             "depth": self.encode_depth(depth_mm),
@@ -206,7 +212,7 @@ class FoundationPoseClient:
             return False
 
     def preload_mesh(self, mesh_path: str) -> bool:
-        resp = self._send_recv({"cmd": "preload_mesh", "mesh_path": mesh_path}, timeout_ms=10000)
+        resp = self._send_recv({"cmd": "preload_mesh", "mesh_path": mesh_path, "mesh_data": self.encode_mesh(mesh_path)}, timeout_ms=10000)
         try:
             self._check_ok(resp, "preload_mesh")
             return True

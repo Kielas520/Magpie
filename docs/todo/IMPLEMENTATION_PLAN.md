@@ -7,11 +7,11 @@
 ## 一、整体拓扑
 
 ```
-VLM → /foundation_pose/init → coordinator (首帧: SAM-HQ + FP.register + Cutie.init)
+VLM → /foundation_pose/init → coordinator (首帧: SAM-HQ + Hunyuan3D→mesh + FP.register + Cutie.init)
                                     │
-                          ┌─────────┼─────────┐
-                          ▼         ▼         ▼
-                     cutie_engine  fp_client  samhq_client
+                          ┌─────────┼──────────┐
+                          ▼         ▼          ▼
+                     cutie_engine  fp_client  samhq_client  hunyuan3d_client  glb_utils
                           │         │         │
                           └────┬────┘         │
                                ▼               │
@@ -37,7 +37,9 @@ VLM → /foundation_pose/init → coordinator (首帧: SAM-HQ + FP.register + Cu
 |---|------|------|------|
 | 1 | **Cutie 引擎** | `cutie_engine.py` | 本地模型封装, 启动时预加载, 类级共享 |
 | 2 | **InitFoundationPose.srv** | `magpie_interfaces/srv/` | 首帧服务接口 |
-| 3 | **Coordinator 节点** | `foundation_pose_coordinator.py` | 首帧管线 + 跟踪循环, camera callback驱动 |
+| 3 | **Hunyuan3D Client** | `hunyuan3d_client.py` | 远程 mesh 生成 HTTP 客户端 |
+| 4 | **GLB Utils** | `glb_utils.py` | GLB→OBJ + rgba 生成 |
+| 5 | **Coordinator 节点** | `foundation_pose_coordinator.py` | 首帧管线(Hunyuan3D+FP) + 跟踪循环 |
 | 4 | **Axis Align** | `axis_align.py` | 多候选世界方向匹配, 输出下探轴 |
 | 5 | **Kalman6D** | `kalman6D.py` + `kalman_predictor_node.py` | 12D→15D, +update_xyz, 去前馈, 相机系滤波 |
 | 6 | **GlobalPlanner** | `global_planner_node.py` | 激活6D: 局部系offset, 动态抓取轴, 姿态对齐 |
@@ -50,7 +52,10 @@ VLM → /foundation_pose/init → coordinator (首帧: SAM-HQ + FP.register + Cu
 ```
 [1] cutie_engine ───────────────┐
 [2] InitFoundationPose.srv ─────┤
-                                ├──▶ [3] coordinator
+[3] hunyuan3d_client ──────────┤
+[4] glb_utils ─────────────────┤
+                                ├──▶ [5] coordinator
+[已有的 fp_client + samhq_client]─┘         │
 [已有的 fp_client + samhq_client]─┘         │
 [8] Server bbox ───── [fp_client 适配] ──────┤
                                             │ /cutie_pos + /target
@@ -146,19 +151,21 @@ register 返回新格式: `{"status":"ok", "pose":[[...]], "bbox":[dx,dy,dz]}`
 
 | 文件 | 状态 | 位置 |
 |------|------|------|
-| `cutie_engine.py` | **待实现** | `foundationpose_pkg/foundationpose_pkg/` |
+| `cutie_engine.py` | ✅ 已实现 | `foundationpose_pkg/foundationpose_pkg/` |
 | `InitFoundationPose.srv` | ✅ 已创建 | `magpie_interfaces/srv/` |
 | `magpie_interfaces/CMakeLists.txt` | ✅ 已更新 | |
-| `foundation_pose_coordinator.py` | **待实现** | `foundationpose_pkg/foundationpose_pkg/` |
+| `hunyuan3d_client.py` | **待实现** | `foundationpose_pkg/foundationpose_pkg/` |
+| `glb_utils.py` | **待实现** | `foundationpose_pkg/foundationpose_pkg/` |
+| `foundation_pose_coordinator.py` | ✅ 已实现 (待加 Hunyuan3D 步骤) | `foundationpose_pkg/foundationpose_pkg/` |
 | `fp_client.py` | ✅ 已实现 | `foundationpose_pkg/foundationpose_pkg/` |
 | `samhq_client.py` | ✅ 已实现 | `foundationpose_pkg/foundationpose_pkg/` |
-| `axis_align.py` | **待重写** | `global_planner_pkg/global_planner_pkg/` |
-| `kalman6D.py` | **待改造** | `kalman_predictor/kalman_predictor/` |
-| `kalman_predictor_node.py` | **待改造** | `kalman_predictor/kalman_predictor/` |
-| `global_planner_node.py` | **待改造** | `global_planner_pkg/global_planner_pkg/` |
-| `ObjectPose.msg` | **待修改** | `magpie_interfaces/msg/` |
-| Server 4 files | **待修改** | `magpie_srv/src/foundation_pose_server/` |
-| `magpie_inference.py` | **待小改** | `vlm_engine_pkg/vlm_engine_pkg/` |
+| `axis_align.py` | ✅ 已重写 | `global_planner_pkg/global_planner_pkg/` |
+| `kalman6D.py` | ✅ 已改造 | `kalman_predictor/kalman_predictor/` |
+| `kalman_predictor_node.py` | ✅ 已改造 | `kalman_predictor/kalman_predictor/` |
+| `global_planner_node.py` | ✅ 已改造 | `global_planner_pkg/global_planner_pkg/` |
+| `ObjectPose.msg` | ✅ 已修改 | `magpie_interfaces/msg/` |
+| Server bbox + Hunyuan3D | ✅ 已完成 | `magpie_srv/` |
+| `magpie_inference.py` | ✅ 已改造 | `vlm_engine_pkg/vlm_engine_pkg/` |
 | `cutie/` (源码) | ✅ 已内置 | `foundationpose_pkg/cutie/` |
 | `models/cutie/` (权重) | ⚠️ 需下载 | `foundationpose_pkg/models/cutie/` |
 | `.gitignore` | ✅ 已更新 | `**/models/` |

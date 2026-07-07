@@ -38,6 +38,7 @@ setup(
     entry_points={
         "console_scripts": [
             "foundation_pose_node = foundationpose_pkg.foundation_pose_node:main",
+            "foundation_pose_coordinator = foundationpose_pkg.foundation_pose_coordinator:main",
         ],
     },
 )
