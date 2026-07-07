@@ -41,7 +41,9 @@ VLM → /foundation_pose/init → coordinator (首帧: SAM-HQ + FP.register + Cu
 | 4 | **Axis Align** | `axis_align.py` | 多候选世界方向匹配, 输出下探轴 |
 | 5 | **Kalman6D** | `kalman6D.py` + `kalman_predictor_node.py` | 12D→15D, +update_xyz, 去前馈, 相机系滤波 |
 | 6 | **GlobalPlanner** | `global_planner_node.py` | 激活6D: 局部系offset, 动态抓取轴, 姿态对齐 |
-| 7 | **VLM 改装** | `magpie_inference.py` | `/tracking/start` → `/foundation_pose/init` |
+| 7 | **ObjectPose.msg** | `magpie_interfaces/msg/` | 新增 `float32[3] dimensions` |
+| 8 | **Server bbox** | `magpie_srv/` | register 返回 bbox |
+| 9 | **VLM 改装** | `magpie_inference.py` | `/tracking/start` → `/foundation_pose/init` |
 
 ## 三、依赖图与实施顺序
 
@@ -50,16 +52,18 @@ VLM → /foundation_pose/init → coordinator (首帧: SAM-HQ + FP.register + Cu
 [2] InitFoundationPose.srv ─────┤
                                 ├──▶ [3] coordinator
 [已有的 fp_client + samhq_client]─┘         │
+[8] Server bbox ───── [fp_client 适配] ──────┤
                                             │ /cutie_pos + /target
                                             ▼
                                     [5] kalman6D
-                                            │ /predicted (6D)
+                                 [7] ObjectPose+dimensions
+                                            │ /predicted (6D+dims)
                                             ▼
-                              [6] global_planner
+                              [6] global_planner + grasp_feasibility
                                     ▲
                               [4] axis_align
                                             
-[7] VLM改装 — 依赖 [3] 服务就绪, 最后改
+[9] VLM改装 — 依赖 [3] 服务就绪, 最后改
 ```
 
 ---
@@ -104,14 +108,34 @@ VLM → /foundation_pose/init → coordinator (首帧: SAM-HQ + FP.register + Cu
 ### 4.5 global_planner
 
 - `_compute_align_axis(R_obj)`: 替代硬编码 `[0,0,-1]`
-- `_compute_grip_orientation(R_obj, approach_axis)`: 新增
+- `_compute_grip_orientation(R_obj, approach_axis)`: 新增, 结合抓取可行性
+- `check_grasp_feasibility(R_obj, dims, approach_axis, gripper_width)`: 新增, 截面宽度检查
 - `_build_track_pose()`: offset 改局部系 `R_obj @ local_approach`
 - `_step_gripping()`: 下探沿 `approach_axis`
+- TCP yaw 限位: 选离当前末端最近的方向 (正/反 180°)
 - debug: `debug_draw_approach` RViz 箭头
-- 参数: `local_approach_x/y/z`, `grip_depth`, `fallback_approach_axis`
+- 参数: `local_approach_x/y/z`, `grip_depth`, `gripper_width`, `candidate_axes`
 - 不改: `pose_manager.py`, `constraint.py`, `task_parser.py`
 
-### 4.6 VLM
+### 4.6 ObjectPose 消息扩展
+
+- `ObjectPose.msg`: 新增 `float32[3] dimensions` — 物体包围盒 [dx,dy,dz]
+- coordinator init 时读 mesh bounds → 发布时附带 dims
+- Kalman 透传 dims (不做滤波, 纯缓存)
+- Planner 从 predicted 消息读取 dims
+
+### 4.7 服务端改动 (magpie_srv)
+
+| 文件 | 改动 |
+|------|------|
+| `mesh_cache.py` | 缓存 entry 加 `"bbox": mesh.bounding_box.extents` |
+| `session.py` | Session 存 bbox, `register()` 返回 `(pose, bbox)` |
+| `handler.py` | `_register()` response 加 bbox 字段 |
+| `schema.py` | `ok_response()` 加 bbox 可选参数 |
+
+register 返回新格式: `{"status":"ok", "pose":[[...]], "bbox":[dx,dy,dz]}`
+
+### 4.8 VLM
 
 - `magpie_inference.py`: `_start_tracking_batch` → 调用 `/foundation_pose/init`
 - 不再调 `/tracking/start` 和 `/kalman/stop`、`/object_pose/stop`
@@ -132,6 +156,8 @@ VLM → /foundation_pose/init → coordinator (首帧: SAM-HQ + FP.register + Cu
 | `kalman6D.py` | **待改造** | `kalman_predictor/kalman_predictor/` |
 | `kalman_predictor_node.py` | **待改造** | `kalman_predictor/kalman_predictor/` |
 | `global_planner_node.py` | **待改造** | `global_planner_pkg/global_planner_pkg/` |
+| `ObjectPose.msg` | **待修改** | `magpie_interfaces/msg/` |
+| Server 4 files | **待修改** | `magpie_srv/src/foundation_pose_server/` |
 | `magpie_inference.py` | **待小改** | `vlm_engine_pkg/vlm_engine_pkg/` |
 | `cutie/` (源码) | ✅ 已内置 | `foundationpose_pkg/cutie/` |
 | `models/cutie/` (权重) | ⚠️ 需下载 | `foundationpose_pkg/models/cutie/` |

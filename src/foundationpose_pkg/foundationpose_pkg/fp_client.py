@@ -133,7 +133,7 @@ class FoundationPoseClient:
         rgb: np.ndarray,
         depth_mm: np.ndarray,
         mask: np.ndarray,
-    ) -> np.ndarray:
+    ) -> tuple[np.ndarray, list]:
         msg = {
             "cmd": "register",
             "session_id": session_id,
@@ -146,7 +146,7 @@ class FoundationPoseClient:
             "mask": self.encode_mask(mask),
         }
         resp = self._check_ok(self._send_recv(msg), "register")
-        return self.decode_pose(resp["pose"])
+        return self.decode_pose(resp["pose"]), resp.get("bbox", None)
 
     def track_one(
         self,
