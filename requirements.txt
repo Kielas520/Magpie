@@ -32,6 +32,9 @@ pyserial                   # USB 串口通信
 
 # === FoundationPose 远程 6D 姿态 (foundationpose_pkg) ===
 pyzmq                      # ZMQ 与远程 FP 服务器通信
+requests                   # SAM-HQ HTTP 客户端
+hydra-core                 # Cutie 模型配置 (OmegaConf/Hydra)
+omegaconf                  # Cutie 模型配置
 
 # === UR5 RTDE 实时控制 (ur_rtde_control_pkg) ===
 ur-rtde                    # RTDE 实时控制接口 (C++ 扩展)

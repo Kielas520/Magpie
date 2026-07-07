@@ -1,3 +1,5 @@
+# DEPRECATED: 此文件协议不匹配 magpie_srv (init/update/release vs register/track_one)。
+# 请使用 fp_client.py 中的 FoundationPoseClient。
 import json
 import uuid
 from pathlib import Path

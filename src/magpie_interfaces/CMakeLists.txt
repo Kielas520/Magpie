@@ -37,6 +37,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/VlmCommand.srv"
   "srv/StartTracking.srv"
   "srv/StopTracking.srv"
+  "srv/InitFoundationPose.srv"
   DEPENDENCIES geometry_msgs std_msgs action_msgs sensor_msgs vision_msgs
 )
 

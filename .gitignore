@@ -11,3 +11,6 @@
 # Python cache
 __pycache__/
 *.pyc
+
+# Model weights (large files)
+**/models/

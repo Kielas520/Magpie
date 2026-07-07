@@ -1,3 +1,5 @@
+# DEPRECATED: 此文件使用 PUSH/SUB 双通道协议，不匹配 magpie_srv 的 REQ/REP 单通道。
+# 请使用 fp_client.py 中的 FoundationPoseClient。
 import zmq
 import threading
 import uuid
