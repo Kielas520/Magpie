@@ -29,14 +29,14 @@ from scipy.spatial.transform import Rotation
 # ============================================================
 CFG = {
     # 待转换的标定文件
-    "input":       "/home/tsingtech/Magpie/src/object_pose_pkg/json/2026-07-05_20-26-24_calibration.json",
+    "input":       "/home/zun/magpie/src/object_pose_pkg/json/2026-07-05_20-26-24_calibration.json",
     # 行为配置
     "use_standard": True,      # True=使用REP103固定旋转, False=从参考标定推导
     "rebuild":     False,      # use_standard=False 时, True=重新计算校正矩阵
     "output":      None,
     # 以下仅在 use_standard=False 时使用
-    "ref_raw":     "/home/tsingtech/Magpie/src/object_pose_pkg/json/2026-05-07_16-07-04_calibration.json",
-    "ref_cambase": "/home/tsingtech/Magpie/src/object_pose_pkg/json/2026-05-07_16-07-04_calibration_cambase.json",
+    "ref_raw":     "/home/zun/magpie/src/object_pose_pkg/json/2026-05-07_16-07-04_calibration.json",
+    "ref_cambase": "/home/zun/magpie/src/object_pose_pkg/json/2026-05-07_16-07-04_calibration_cambase.json",
     "cache":       "tools/json/_correction_matrix.json",
 }
 
