@@ -1,4 +1,9 @@
 {
+  "by_key": {
+    "902c4e8389d35df7": "tissue_box",
+    "b9f3edc17f653a1f": "corn",
+    "6b7693f4511392b4": "red_pepper"
+  },
   "tissue_box": {
     "key": "902c4e8389d35df7",
     "obj_path": "902c4e8389d35df7.obj",
@@ -8,8 +13,22 @@
       1.8099839687347412
     ]
   },
-  "by_key": {
-    "d56a14cab6bb63a5": "tissue_box",
-    "902c4e8389d35df7": "tissue_box"
+  "corn": {
+    "key": "b9f3edc17f653a1f",
+    "obj_path": "b9f3edc17f653a1f.obj",
+    "dims": [
+      1.9936569929122925,
+      0.7685820162296295,
+      0.8302950263023376
+    ]
+  },
+  "red_pepper": {
+    "key": "6b7693f4511392b4",
+    "obj_path": "6b7693f4511392b4.obj",
+    "dims": [
+      0.2004380002617836,
+      0.3261299878358841,
+      1.9945899844169617
+    ]
   }
 }

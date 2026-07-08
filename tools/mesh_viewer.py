@@ -3,7 +3,7 @@ from pathlib import Path
 import trimesh
 
 CONFIG = {
-    "mesh": "src/foundationpose_pkg/meshes/902c4e8389d35df7.obj",
+    "mesh": "src/foundationpose_pkg/meshes/6b7693f4511392b4.obj",
     "wireframe": False,
     "opacity": 1.0,
 }
