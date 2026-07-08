@@ -13,9 +13,14 @@ _CUTIE_SRC = Path(__file__).parent.parent / "cutie"
 _CUTIE_MODELS = Path(__file__).parent.parent / "models" / "cutie"
 
 if not _CUTIE_SRC.exists():
-    _WS_SRC = Path(__file__).parent.parent.parent.parent / "src" / "foundationpose_pkg"
-    _CUTIE_SRC = _WS_SRC / "cutie"
-    _CUTIE_MODELS = _WS_SRC / "models" / "cutie"
+    _p = Path(__file__).resolve().parent
+    for _ in range(10):
+        _p = _p.parent
+        _try = _p / "src" / "foundationpose_pkg" / "cutie"
+        if _try.exists():
+            _CUTIE_SRC = _try
+            _CUTIE_MODELS = _p / "src" / "foundationpose_pkg" / "models" / "cutie"
+            break
 
 if str(_CUTIE_SRC) not in __import__("sys").path:
     __import__("sys").path.insert(0, str(_CUTIE_SRC.parent))

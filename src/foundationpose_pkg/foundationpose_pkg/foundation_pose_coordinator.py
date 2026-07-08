@@ -156,7 +156,8 @@ class FoundationPoseCoordinator(Node):
         for sid, sess in list(self._sessions.items()):
             try:
                 mask = sess.cutie.track(rgb)
-            except Exception:
+            except Exception as e:
+                self.get_logger().warn(f"Cutie track failed: {e}", throttle_duration_sec=5.0)
                 mask = None
 
             if mask is not None and mask.sum() > self._depth_min_valid:
