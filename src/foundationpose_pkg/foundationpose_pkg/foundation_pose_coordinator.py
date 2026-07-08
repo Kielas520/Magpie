@@ -98,7 +98,8 @@ class FoundationPoseCoordinator(Node):
         self._samhq = SamHqClient(self._samhq_url)
         self._hunyuan3d = Hunyuan3DClient(
             self.get_parameter("hunyuan3d_url").value,
-            self.get_parameter("hunyuan3d_timeout").value)
+            self.get_parameter("hunyuan3d_timeout").value,
+            ros_logger=self.get_logger())
         self._fp_executor = ThreadPoolExecutor(max_workers=4)
 
         qos = QoSProfile(reliability=ReliabilityPolicy.RELIABLE,
