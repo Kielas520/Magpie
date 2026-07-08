@@ -9,12 +9,12 @@ tiktoken                   # Token 计数
 python-dotenv              # .env API Key 管理
 Pillow                     # 图像处理
 rich                       # CLI 格式化输出
+httpx                      # openai SDK HTTP 后端 (显式声明)
 looptick                   # 异步循环定时器
 
 # === 视觉追踪 (tracking_pkg) ===
-pyzmq                      # ZMQ 远程姿态服务
-torch                      # OSTrack PyTorch 推理
-timm                       # OSTrack ViT backbone
+torch>=2.0                 # OSTrack PyTorch 推理
+timm>=0.9                  # OSTrack ViT backbone
 easydict                   # OSTrack 配置系统
 tensorboardX               # OSTrack 兼容性依赖
 
@@ -31,14 +31,20 @@ minimalmodbus              # Robotiq 2F-140 夹爪 Modbus RTU
 pyserial                   # USB 串口通信
 
 # === FoundationPose 远程 6D 姿态 (foundationpose_pkg) ===
-pyzmq                      # ZMQ 与远程 FP 服务器通信
+pyzmq                      # ZMQ 远程姿态服务 / FP 通信
 requests                   # SAM-HQ HTTP 客户端
 hydra-core                 # Cutie 模型配置 (OmegaConf/Hydra)
 omegaconf                  # Cutie 模型配置
+trimesh                    # GLB/GLTF 3D 网格加载与渲染
+einops                     # Cutie ViT transformer (Rearrange)
+pycocotools                # Cutie mask 工具
+thinplate                  # Cutie TPS 数据增强 (训练用)
+tqdm                       # Cutie 训练/推理进度条
 
 # === UR5 RTDE 实时控制 (ur_rtde_control_pkg) ===
 ur-rtde                    # RTDE 实时控制接口 (C++ 扩展)
 ruckig                     # Ruckig 在线轨迹插值 (C++ 绑定)
+pyyaml                     # YAML 配置文件解析
 
 # === Piper/CAN 机械臂 (可选备选机械臂, tools/) ===
 # piper_sdk                # Piper 机械臂 CAN 通信 SDK
