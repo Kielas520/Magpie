@@ -2,6 +2,7 @@
 
 > 按顺序执行，每步验证通过后再往下走。
 > 本机路径: `~/magpie/`，旧机器: `~/Magpie/`
+> 最后更新: 2026-07-09 — GLB 纹理修复 + gravity_snap + debug_fp_bbox
 
 ---
 
@@ -93,9 +94,22 @@ ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
 - [ ] **VLM** (conda): `ros2 run vlm_engine_pkg vlm_engine`
   - 验证: `ros2 service list | grep vlm`
 
-- [ ] **Coordinator** (conda): `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True ros2 run foundationpose_pkg foundation_pose_coordinator --ros-args -p camera_frame:=rgb_camera_link -p samhq_url:=http://127.0.0.1:9004 -p fp_address:=tcp://192.168.10.242:5555 -p hunyuan3d_url:=http://127.0.0.1:18081 -p cutie_max_internal_size:=480`
-  - 验证: cutie mask debug: `ros2 run rqt_image_view rqt_image_view /foundation_pose/debug_mask`
+- [ ] **Coordinator** (conda): 
+  ```bash
+  PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True ros2 run foundationpose_pkg foundation_pose_coordinator --ros-args \
+    -p camera_frame:=rgb_camera_link \
+    -p samhq_url:=http://127.0.0.1:9004 \
+    -p fp_address:=tcp://192.168.10.242:5555 \
+    -p hunyuan3d_url:=http://127.0.0.1:18081 \
+    -p cutie_max_internal_size:=480 \
+    -p fp_register_timeout_ms:=300000 \
+    -p gravity_snap:=true
+  ```
+  - 验证 cutie mask: `ros2 run rqt_image_view rqt_image_view /foundation_pose/debug_mask`
+  - 验证 FP bbox 投影: `ros2 run rqt_image_view rqt_image_view /foundation_pose/debug_fp_bbox`
   - 注: `cutie_max_internal_size:=-1` 可用全分辨率（需 VRAM > 24G）
+  - 注: `fp_register_timeout_ms:=300000` 给 Hunyuan3D (~2min) + FP register (~1min) 留足时间
+  - 注: `gravity_snap:=true` 修正无纹理物体 scorer 误判的倾角（默认已开启）
 
 - [ ] **Kalman** (conda): `ros2 run kalman_predictor kalman_predictor_node --ros-args --params-file $(ros2 pkg prefix kalman_predictor)/share/kalman_predictor/config/kalman_predictor.yaml -p camera_frame:=rgb_camera_link`
   - 验证: `ros2 topic echo /object_pose/predicted --once` (无输出 = 正常，no targets yet)
@@ -128,7 +142,7 @@ ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
   [INFO] [red_cup] starting init pipeline...
   [INFO] [red_cup] generating mesh (Hunyuan3D ~2min)...   ← 首次
   或
-  [INFO] [red_cup] mesh cache hit: ...                     ← 缓存命中
+  [INFO] [red_cup] mesh cache hit: ...                     ← 缓存命中 (GLB 格式)
   [INFO] [red_cup] init complete
   ```
 
@@ -136,13 +150,20 @@ ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
   ```bash
   ros2 topic echo /object_pose/cutie_pos --once
   ```
-  应看到 `test` 物体的 3D 位置 (camera 系)
+  应看到物体的 3D 位置 (camera 系)
 
 - [ ] 验证 FP 跟踪:
   ```bash
   ros2 topic echo /object_pose/target --once
   ```
   应看到 6D 位姿 (camera 系)
+
+- [ ] **验证 FP 3D bbox 投影** (新增 debug):
+  ```bash
+  ros2 run rqt_image_view rqt_image_view /foundation_pose/debug_fp_bbox
+  ```
+  如果 bbox 线框准确包裹目标 → FP 跟踪正常。如果没有线框 → FP 还没出结果。
+  线框位置偏/倾角大 → 检查 `gravity_snap` 是否开启。
 
 ---
 
@@ -191,10 +212,13 @@ ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
 | bridge 崩溃 context invalid | 确认用的是 `/usr/bin/python3`，不是 conda python |
 | coordinator 无日志 | `ros2 topic hz /camera/color/image_raw` → 确认相机工作 |
 | init 卡在 Hunyuan3D | `curl http://127.0.0.1:18081/health` → backend=healthy? |
-| FP register 失败 | SSH 隧道正常? `bash ~/magpie_srv/scripts/...` 在 GPU 上测试 |
+| FP register 失败 / ZMQ timeout | 首次 init 需加大 `fp_register_timeout_ms:=300000`；或 SSH 隧道正常? |
+| 物体倾角大 (如 22°) | 无纹理物体 scorer 区分度不足 → 确认 `gravity_snap:=true` |
+| 物体纹理/颜色不对 | 旧版 OBJ 传输丢失纹理 → 已修复为 GLB，清除 meshes/ 缓存重试 |
 | Cutie 无输出 | coordinator 日志: cutie.initialize 成功? 权重存在? |
 | Kalman 无 predicted | 检查 `camera_frame` 参数, TF 树有 camera_base→base_link? |
 | Planner 不动 | 检查 `/arm_cmd` 话题, robot_ip 通不通 |
 | 抓取不够精准 | 调 `r_cutie_z` (深度噪声), `local_approach_x/y/z` (偏移) |
 | 多次 re-register | Hunyuan3D 生成 mesh 不准 → 用真实 mesh 文件替代自动生成 |
+| debug_fp_bbox 无显示 | 无 active session → 先 VLM 触发 init |
 | colcon build 失败 | 确认 conda kielas 已激活，清空 `build/` `install/` 重试 |

@@ -32,12 +32,10 @@ class KalmanPredictorNode(Node):
         self.declare_parameter("q_pos_z", 1e-3)
         self.declare_parameter("q_vel_xy", 0.1)
         self.declare_parameter("q_vel_z", 0.1)
-        self.declare_parameter("r_xy", 5e-3)
-        self.declare_parameter("r_z", 1e-2)
+        self.declare_parameter("r_fp_rot", 1e-2)
 
         self.declare_parameter("q_rot", 1e-2)
         self.declare_parameter("q_vel_rot", 0.1)
-        self.declare_parameter("r_rot", 1e-2)
 
         self.declare_parameter("r_cutie_xy", 3e-3)
         self.declare_parameter("r_cutie_z", 3e-2)
@@ -55,11 +53,9 @@ class KalmanPredictorNode(Node):
         self._q_pos_z = self.get_parameter("q_pos_z").value
         self._q_vel_xy = self.get_parameter("q_vel_xy").value
         self._q_vel_z = self.get_parameter("q_vel_z").value
-        self._r_xy = self.get_parameter("r_xy").value
-        self._r_z = self.get_parameter("r_z").value
+        self._r_fp_rot = self.get_parameter("r_fp_rot").value
         self._q_rot = self.get_parameter("q_rot").value
         self._q_vel_rot = self.get_parameter("q_vel_rot").value
-        self._r_rot = self.get_parameter("r_rot").value
         self._r_cutie_xy = self.get_parameter("r_cutie_xy").value
         self._r_cutie_z = self.get_parameter("r_cutie_z").value
         self._q_offset = self.get_parameter("q_offset").value
@@ -74,6 +70,7 @@ class KalmanPredictorNode(Node):
         self._last_predict_time: dict[str, float] = {}
         self._observed: set = set()
         self._dims_cache: dict[str, list] = {}
+        self._quat_cache: dict[str, np.ndarray] = {}
         self._innovation_big_count: dict[str, int] = {}
 
         self._stopped = False
@@ -128,6 +125,8 @@ class KalmanPredictorNode(Node):
         self._last_obs_time.clear()
         self._last_predict_time.clear()
         self._observed.clear()
+        self._quat_cache.clear()
+        self._dims_cache.clear()
         self._stopped = True
         self._stop_time = _time.monotonic()
         response.success = True
@@ -172,32 +171,10 @@ class KalmanPredictorNode(Node):
                               dtype=np.float64)
 
             if name not in self._trackers:
-                self._init_new_tracker(name, z_pos, z_quat)
+                self._init_new_tracker(name, z_pos)
                 self._innovation_big_count[name] = 0
-            else:
-                kf = self._trackers[name]
-                dist = np.linalg.norm(z_pos - kf.X[np.array([0, 2, 4])])
-                self._check_innovation_recovery(name, kf, dist)
-                if dist > self._max_jump:
-                    self.get_logger().warning(
-                        f"Jump rejected: [{name}] {dist:.3f}m > {self._max_jump}m. "
-                        f"Skipping update.",
-                        throttle_duration_sec=2.0)
-                else:
-                    dt = now - self._last_predict_time.get(name, now)
-                    if dt > 0.0:
-                        kf.predict(dt,
-                                   pos_noise_xy=self._q_pos_xy,
-                                   pos_noise_z=self._q_pos_z,
-                                   vel_noise_xy=self._q_vel_xy,
-                                   vel_noise_z=self._q_vel_z,
-                                   rot_noise=self._q_rot,
-                                   rot_vel_noise=self._q_vel_rot,
-                                   offset_noise=self._q_offset)
-                    kf.update_6d(z_pos, z_quat,
-                                 meas_noise_xy=self._r_xy,
-                                 meas_noise_z=self._r_z,
-                                 meas_noise_rot=self._r_rot)
+
+            self._quat_cache[name] = z_quat
 
             self._last_predict_time[name] = now
             self._last_obs_time[name] = now
@@ -281,7 +258,8 @@ class KalmanPredictorNode(Node):
                                offset_noise=self._q_offset)
                     self._last_predict_time[name] = now
 
-            pos_cam, quat_cam = kf.get_state()
+            pos_cam, _ = kf.get_state()
+            quat_cam = self._quat_cache.get(name, np.array([0.0, 0.0, 0.0, 1.0]))
 
             if camera_tf is not None:
                 pos_out, quat_out = self._transform(camera_tf, pos_cam, quat_cam)
@@ -306,29 +284,79 @@ class KalmanPredictorNode(Node):
 
             arr.objects.append(obj_pose)
 
-            marker = Marker()
-            marker.header = arr.header
-            marker.ns = "kalman_prediction"
-            marker.id = abs(hash(name)) % 2147483647
-            marker.type = Marker.SPHERE
-            marker.action = Marker.ADD
-            marker.pose = obj_pose.pose
-            marker.scale.x = marker.scale.y = marker.scale.z = 0.1
-            marker.color.r = 0.0; marker.color.g = 1.0; marker.color.b = 0.0
-            marker.color.a = 0.8
-            marker.lifetime.sec = int(self._lost_timeout) + 1
-            marker_arr.markers.append(marker)
+            bid = abs(hash(name)) % 1000000
+
+            box = Marker()
+            box.header = arr.header
+            box.ns = "kalman_bbox"
+            box.id = bid
+            box.type = Marker.CUBE
+            box.action = Marker.ADD
+            box.pose = obj_pose.pose
+            if name in self._dims_cache:
+                dims = self._dims_cache[name]
+                box.scale.x = float(dims[0])
+                box.scale.y = float(dims[1])
+                box.scale.z = float(dims[2])
+            else:
+                box.scale.x = box.scale.y = box.scale.z = 0.05
+            box.color.r = 0.0; box.color.g = 1.0; box.color.b = 0.0
+            box.color.a = 0.5
+            box.lifetime.sec = int(self._lost_timeout) + 1
+            marker_arr.markers.append(box)
+
+            for axis, ax_color, q_rot in [
+                (0, (1.0, 0.0, 0.0), np.array([0.0, 0.0, 0.0, 1.0])),
+                (1, (0.0, 1.0, 0.0), np.array([0.0, 0.0, 0.70710678, 0.70710678])),
+                (2, (0.0, 0.0, 1.0), np.array([0.0, -0.70710678, 0.0, 0.70710678])),
+            ]:
+                arrow = Marker()
+                arrow.header = arr.header
+                arrow.ns = f"kalman_axis_{axis}"
+                arrow.id = bid + 100000 * (axis + 1)
+                arrow.type = Marker.ARROW
+                arrow.action = Marker.ADD
+                arrow.pose.position = obj_pose.pose.position
+                q_axis = _quat_multiply(
+                    np.array([obj_pose.pose.orientation.x, obj_pose.pose.orientation.y,
+                              obj_pose.pose.orientation.z, obj_pose.pose.orientation.w]),
+                    q_rot)
+                arrow.pose.orientation.x = float(q_axis[0])
+                arrow.pose.orientation.y = float(q_axis[1])
+                arrow.pose.orientation.z = float(q_axis[2])
+                arrow.pose.orientation.w = float(q_axis[3])
+                arrow.scale.x = 0.08
+                arrow.scale.y = 0.01
+                arrow.scale.z = 0.02
+                arrow.color.r = ax_color[0]
+                arrow.color.g = ax_color[1]
+                arrow.color.b = ax_color[2]
+                arrow.color.a = 0.9
+                arrow.lifetime.sec = int(self._lost_timeout) + 1
+                marker_arr.markers.append(arrow)
+
+            box = None
+            arrow = None
 
         for name in to_remove:
-            dm = Marker()
-            dm.header = arr.header
-            dm.ns = "kalman_prediction"
-            dm.id = abs(hash(name)) % 2147483647
-            dm.action = Marker.DELETE
-            marker_arr.markers.append(dm)
+            bid = abs(hash(name)) % 1000000
+            for ns, mid in [
+                ("kalman_bbox", bid),
+                ("kalman_axis_0", bid + 100000),
+                ("kalman_axis_1", bid + 200000),
+                ("kalman_axis_2", bid + 300000),
+            ]:
+                dm = Marker()
+                dm.header = arr.header
+                dm.ns = ns
+                dm.id = mid
+                dm.action = Marker.DELETE
+                marker_arr.markers.append(dm)
             self._trackers.pop(name, None)
             self._last_predict_time.pop(name, None)
             self._last_obs_time.pop(name, None)
+            self._quat_cache.pop(name, None)
+            self._dims_cache.pop(name, None)
 
         if arr.objects:
             self._pub.publish(arr)
@@ -357,8 +385,8 @@ class KalmanPredictorNode(Node):
                 f"[{name}] innovation recovery: {dist:.3f}m x{cnt}, P inflated {inflate:.1f}x",
                 throttle_duration_sec=2.0)
 
-    def _init_new_tracker(self, name, z_pos, z_quat):
-        self._trackers[name] = Kalman6D(init_pos=z_pos, init_quat=z_quat)
+    def _init_new_tracker(self, name, z_pos):
+        self._trackers[name] = Kalman6D(init_pos=z_pos, init_quat=np.array([0.0, 0.0, 0.0, 1.0]))
         self._innovation_big_count[name] = 0
 
     def _lookup_tf(self, stamp):

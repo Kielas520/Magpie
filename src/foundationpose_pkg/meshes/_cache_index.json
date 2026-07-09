@@ -1,17 +1,33 @@
 {
   "chili": {
-    "key": "c066bad53c380b27",
-    "obj_path": "339a118d68f9ff25.obj",
+    "key": "a0702a79b4eb4154",
+    "mesh_path": "70cc75fe876d8447.glb",
     "dims": [
-      0.020088775910398878,
-      0.02231738744998782,
-      0.11867952219512526
+      0.044194040820002556,
+      0.029533686116337776,
+      0.1539851874113083
     ]
   },
   "by_key": {
-    "339a118d68f9ff25": "chili",
-    "8aef5c9c682819d8": "chili",
-    "c15be60b12f6fde7": "chili",
-    "c066bad53c380b27": "chili"
+    "70cc75fe876d8447": "chili",
+    "fece87bf1c5a22ac": "chili",
+    "e8a6754a431f6666": "chili",
+    "289d0bfd8906c894": "cardboard_box",
+    "2310279dfb584f73": "cardboard_box",
+    "a1ff537806500fd3": "cardboard_box",
+    "4cc7a8ec2dd499b1": "chili",
+    "fb443c9cb9107c06": "chili",
+    "2142d0e86e8f9d16": "chili",
+    "0183496700cd9f11": "chili",
+    "a0702a79b4eb4154": "chili"
+  },
+  "cardboard_box": {
+    "key": "a1ff537806500fd3",
+    "mesh_path": "289d0bfd8906c894.glb",
+    "dims": [
+      0.104151651263237,
+      0.10959747061133385,
+      0.15488047897815704
+    ]
   }
 }

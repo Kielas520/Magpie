@@ -104,30 +104,28 @@ class Kalman6D:
         _fast_ekf_predict(self.X, self.P, self.F, self.Q)
 
     # ---------------------------------------------------------------
-    #  Update — FoundationPose 6D
+    #  Update — FoundationPose rotation only (RPY)
     # ---------------------------------------------------------------
 
-    def update_6d(self, z_pos: np.ndarray, z_quat: np.ndarray,
-                  meas_noise_xy: float = 5e-3, meas_noise_z: float = 1e-2,
-                  meas_noise_rot: float = 1e-2):
+    def update_rotation(self, z_quat: np.ndarray, meas_noise_rot: float = 1e-2):
         z_euler = self.quat_to_euler(z_quat)
-        Z = np.array([z_pos[0], z_pos[1], z_pos[2],
-                      z_euler[0], z_euler[1], z_euler[2]], dtype=np.float64)
+        Z = np.array([z_euler[0], z_euler[1], z_euler[2]], dtype=np.float64)
 
-        self.R_6d.fill(0.0)
-        self.R_6d[0, 0] = self.R_6d[1, 1] = meas_noise_xy ** 2
-        self.R_6d[2, 2] = meas_noise_z ** 2
-        self.R_6d[3, 3] = self.R_6d[4, 4] = self.R_6d[5, 5] = meas_noise_rot ** 2
+        H_rot = np.zeros((3, 15), dtype=np.float64)
+        H_rot[0, 6] = 1.0
+        H_rot[1, 8] = 1.0
+        H_rot[2, 10] = 1.0
 
-        Y = Z - self.H_6d @ self.X
-        for i in range(3, 6):
+        R_rot = (meas_noise_rot ** 2) * np.eye(3, dtype=np.float64)
+
+        Y = Z - H_rot @ self.X
+        for i in range(3):
             while Y[i] > np.pi:
                 Y[i] -= 2.0 * np.pi
             while Y[i] < -np.pi:
                 Y[i] += 2.0 * np.pi
 
-        _fast_ekf_update_inplace(self.X, self.P, self.H_6d,
-                                 self.R_6d, Y, self.I_15)
+        _fast_ekf_update_inplace(self.X, self.P, H_rot, R_rot, Y, self.I_15)
 
     # ---------------------------------------------------------------
     #  Update — Cutie 3D position  (x+ox, y+oy, z+oz)

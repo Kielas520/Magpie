@@ -1,6 +1,7 @@
 # 启动指南 (FoundationPose 6D 架构)
 
 > 架构版本：v3 — FoundationPose 6D + Cutie 2D 跟踪 + 双源 Kalman 融合。
+> 最后更新: 2026-07-09 — GLB 纹理修复 + gravity_snap + debug_fp_bbox
 
 ---
 
@@ -26,6 +27,11 @@ bash /home/tsingtech/magpie_srv/scripts/deploy_foundation_pose.sh test
 bash /home/tsingtech/magpie_srv/scripts/deploy_sam_hq.sh test
 bash /home/tsingtech/magpie_srv/scripts/deploy_hunyuan3d.sh test
 ```
+
+> **服务端配置优化**: 注册耗时较长时，可降低 `register_iterations`:
+> ```bash
+> # 编辑 /data1/bodyai2/magpie_srv/config/foundation_pose.yaml
+> # register_iterations: 10   (默认 25，降低可加速注册 ~2x)
 
 ### SSH 隧道 (防火墙绕过)
 
@@ -181,15 +187,25 @@ ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand "{command: 
 ### 3. FoundationPose Coordinator
 
 ```bash
-ros2 run foundationpose_pkg foundation_pose_coordinator --ros-args \
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True ros2 run foundationpose_pkg foundation_pose_coordinator --ros-args \
   -p samhq_url:="http://192.168.10.242:9003" \
   -p fp_address:="tcp://192.168.10.242:5555" \
   -p hunyuan3d_url:="http://192.168.10.242:18081" \
-  -p camera_frame:=rgb_camera_link
+  -p camera_frame:=rgb_camera_link \
+  -p cutie_max_internal_size:=480 \
+  -p fp_register_timeout_ms:=300000 \
+  -p gravity_snap:=true
 # 有 SSH 隧道时:
 #   -p samhq_url:="http://127.0.0.1:9004" \
 #   -p hunyuan3d_url:="http://127.0.0.1:18081"
 ```
+
+| 关键新参数 | 默认 | 说明 |
+|-----------|------|------|
+| `fp_register_timeout_ms` | `60000` | **注册超时 (ms)**，首次 init 含 Hunyuan3D 生成需设 300000 |
+| `gravity_snap` | `true` | **重力修正**: 将最近垂直的 mesh 轴 Snap 到世界 Z 轴，修正无纹理物体 scorer 误导的倾角 |
+| `gravity_snap_threshold_deg` | `30.0` | Snap 触发的最大偏离角 (度)，超过则不修正 |
+| `cutie_max_internal_size` | `480` | Cutie 内部分辨率，`-1` 用原生 (需 VRAM > 24G) |
 
 ### 4. Kalman
 
@@ -256,7 +272,8 @@ ros2 run ur_rtde_control_pkg workspace_visualizer --ros-args \
 ```bash
 # 1. Coordinator 服务在线
 ros2 service call /foundation_pose/init magpie_interfaces/srv/InitFoundationPose \
-  "{object_names: [], bboxes_xywh: [], mesh_paths: [], frame: {}}" 
+  "{object_names: [], bboxes_xywh: []}" 
+# 注: 正常由 VLM 触发，手动调仅为连通性验证
 
 # 2. 相机帧到达
 ros2 topic hz /camera/color/image_raw
@@ -265,17 +282,21 @@ ros2 topic hz /camera/color/image_raw
 ros2 topic echo /object_pose/cutie_pos --once   # 需要先有跟踪目标
 ros2 topic echo /object_pose/target --once
 
-# 3. Cutie mask 轮廓 (debug)
+# 4. Cutie mask 轮廓 (debug)
 ros2 run rqt_image_view rqt_image_view /foundation_pose/debug_mask
 
-# 4. Kalman 预测输出 (等待 init 完成后才有)
+# 5. FP 3D bbox 投影到画面 (debug) — 新版
+ros2 run rqt_image_view rqt_image_view /foundation_pose/debug_fp_bbox
+# 或: ros2 run image_view image_view image:=/foundation_pose/debug_fp_bbox
+
+# 6. Kalman 预测输出 (等待 init 完成后才有)
 ros2 topic echo /object_pose/predicted --once
 
-# 5. Planner 状态
+# 7. Planner 状态
 ros2 topic echo /executor/state --once
 # 应显示: IDLE
 
-# 6. VLM 可用
+# 8. VLM 可用
 ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '画面中有什么物体'}"
 ```
@@ -287,7 +308,10 @@ ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
 | 参数 | 默认 | 说明 |
 |------|------|------|
 | `fp_interval` | `0.2` | FP track_one 调用间隔 (s) = 5Hz |
+| `fp_register_timeout_ms` | `60000` | **注册超时 (ms)**，首次 init 含 Hunyuan3D 建议 300000 |
 | `hunyuan3d_timeout` | `180` | 首次 mesh 生成超时 (s) |
+| `gravity_snap` | `true` | 重力修正: 修正无纹理物体的倾角 |
+| `gravity_snap_threshold_deg` | `30.0` | Snap 触发最大偏离角 (度) |
 | `gripper_width` | `0.14` | Robotiq 2F-140 最大开口 (m) |
 | `local_approach_z` | `0.28` | 悬停高度 (m) |
 | `grip_depth` | `0.08` | 下探深度 (m) |
@@ -298,8 +322,12 @@ ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
 
 | 现象 | 原因 | 解决 |
 |------|------|------|
-| `/foundation_pose/init` 无服务 | coordinator 未启动 | `ros2 run foundationpose_pkg foundation_pose_coordinator` |
-| init 超时 | Hunyuan3D 未启动 | `bash deploy_hunyuan3d.sh start` |
+| `/foundation_pose/init` 无服务 | coordinator 未启动 | 确认 coordinator 节点运行 |
+| init 超时 / "ZMQ recv timeout" | FP register 耗时 > `fp_register_timeout_ms` | 加大 `-p fp_register_timeout_ms:=300000` |
+| init 超时 (Hunyuan3D) | Hunyuan3D 未启动 | `bash deploy_hunyuan3d.sh start` |
+| 物体倾角偏大 (如 22°) | 无纹理物体 scorer 区分度不足 | 开启 `gravity_snap:=true`；或服务端降低 `register_iterations` |
+| 物体纹理/颜色不对 | 旧版 OBJ 传输丢失纹理 | 已修复为 GLB 格式，清缓存重试 |
 | cutie_engine 加载失败 | 权重未下载 | 下载至 `models/cutie/` |
 | Kalman 无输出 | 话题名/坐标系不匹配 | 检查 `camera_frame` 参数 |
 | 状态机卡在 GOHOME | UR5 未连接或 gohome 位姿不对 | 检查 robot_ip 和 tcp_pose |
+| debug_fp_bbox 无画面 | 无 active session | 先 VLM 触发 init 创建 session |

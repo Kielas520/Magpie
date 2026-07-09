@@ -15,6 +15,8 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, HistoryPolicy, ReliabilityPolicy
 from sensor_msgs.msg import Image, CameraInfo
 from cv_bridge import CvBridge
+from tf2_ros import Buffer, TransformListener
+from scipy.spatial.transform import Rotation as R
 
 from magpie_interfaces.srv import InitFoundationPose
 from magpie_interfaces.msg import ObjectPoseArray, ObjectPose
@@ -36,10 +38,13 @@ class ObjectSession:
     fp_host: FoundationPoseClient
     cutie: CutieEngine
     cutie_last_mask: Optional[np.ndarray] = None
+    cutie_last_pos: Optional[np.ndarray] = None
+    cutie_pos_at_last_fp: Optional[np.ndarray] = None
     fp_pending: bool = False
     last_fp_fired: float = 0.0
     last_fp_pose: Optional[np.ndarray] = None
     bbox_dims: Optional[list] = None
+    fp_divergence_count: int = 0
 
 
 def mask_to_camera_point(mask: np.ndarray, depth_mm: np.ndarray,
@@ -70,7 +75,7 @@ class FoundationPoseCoordinator(Node):
         self.declare_parameter("samhq_url", "http://192.168.10.242:9003")
         self.declare_parameter("fp_address", "tcp://192.168.10.242:5555")
         self.declare_parameter("fp_interval", 0.2)
-        self.declare_parameter("fp_register_timeout_ms", 15000)
+        self.declare_parameter("fp_register_timeout_ms", 60000)
         self.declare_parameter("hunyuan3d_url", "http://192.168.10.242:18081")
         self.declare_parameter("hunyuan3d_timeout", 600.0)
         self.declare_parameter("cutie_seg_threshold", 0.1)
@@ -83,6 +88,11 @@ class FoundationPoseCoordinator(Node):
         self.declare_parameter("target_topic", "/object_pose/target")
         self.declare_parameter("cutie_pose_topic", "/object_pose/cutie_pos")
         self.declare_parameter("debug_mask_topic", "/foundation_pose/debug_mask")
+        self.declare_parameter("debug_fp_bbox_topic", "/foundation_pose/debug_fp_bbox")
+        self.declare_parameter("gravity_snap", True)
+        self.declare_parameter("gravity_frame", "base_link")
+        self.declare_parameter("gravity_direction", [0.0, 0.0, 1.0])
+        self.declare_parameter("gravity_snap_threshold_deg", 30.0)
 
         self._samhq_url = self.get_parameter("samhq_url").value
         self._fp_addr = self.get_parameter("fp_address").value
@@ -93,6 +103,12 @@ class FoundationPoseCoordinator(Node):
         self.get_logger().info(f"cutie_max_internal_size={self._cutie_max_internal_size}")
         self._depth_min_valid = self.get_parameter("depth_min_valid_pixels").value
         self._camera_frame = self.get_parameter("camera_frame").value
+        self._gravity_snap = self.get_parameter("gravity_snap").value
+        self._gravity_frame = self.get_parameter("gravity_frame").value
+        self._gravity_dir = np.array(
+            self.get_parameter("gravity_direction").value, dtype=np.float64)
+        self._gravity_snap_threshold = np.deg2rad(
+            self.get_parameter("gravity_snap_threshold_deg").value)
 
         self._cam_K: Optional[np.ndarray] = None
         self._latest_rgb: Optional[np.ndarray] = None
@@ -121,6 +137,9 @@ class FoundationPoseCoordinator(Node):
         self._init_srv = self.create_service(
             InitFoundationPose, "/foundation_pose/init", self._init_callback)
 
+        self._tf_buffer = Buffer()
+        self._tf_listener = TransformListener(self._tf_buffer, self)
+
         self._target_pub = self.create_publisher(
             ObjectPoseArray, self.get_parameter("target_topic").value, 10)
         self._cutie_pub = self.create_publisher(
@@ -128,6 +147,8 @@ class FoundationPoseCoordinator(Node):
 
         self._debug_pub = self.create_publisher(
             Image, self.get_parameter("debug_mask_topic").value, 1)
+        self._debug_fp_bbox_pub = self.create_publisher(
+            Image, self.get_parameter("debug_fp_bbox_topic").value, 1)
 
         if torch.cuda.is_available():
             self.get_logger().info(
@@ -200,20 +221,33 @@ class FoundationPoseCoordinator(Node):
                 sess.cutie_last_mask = mask
                 P_cam = mask_to_camera_point(mask, depth, K)
                 if P_cam is not None:
+                    sess.cutie_last_pos = P_cam
                     fp_rot = sess.last_fp_pose[:3, :3] if sess.last_fp_pose is not None else None
                     self._publish_cutie(sess.object_name, P_cam, stamp,
                                         sess.bbox_dims, orientation=fp_rot)
 
             now = time.monotonic()
-            if (not sess.fp_pending and
+            if sess.fp_divergence_count >= 5 and not sess.fp_pending:
+                self.get_logger().warn(
+                    f"[{sess.object_name}] FP diverged ({sess.fp_divergence_count}x), "
+                    f"triggering re-register")
+                sess.fp_pending = True
+                sess.fp_divergence_count = 0
+                self._fp_executor.submit(
+                    self._do_fp_recover, sid, sess, rgb.copy(),
+                    depth.copy(), K.copy(), stamp, sess.cutie_last_mask.copy()
+                    if sess.cutie_last_mask is not None else None)
+            elif (not sess.fp_pending and
                     now - sess.last_fp_fired >= self._fp_interval):
                 sess.fp_pending = True
                 sess.last_fp_fired = now
+                cutie_snap = sess.cutie_last_pos.copy() if sess.cutie_last_pos is not None else None
                 self._fp_executor.submit(
                     self._do_fp_track, sid, sess, rgb.copy(),
-                    depth.copy(), K.copy(), stamp)
+                    depth.copy(), K.copy(), stamp, cutie_snap)
 
         self._publish_debug_mask(rgb, stamp)
+        self._publish_debug_fp_bbox(rgb, stamp)
         for sid in dead:
             self._remove_session(sid)
 
@@ -223,19 +257,55 @@ class FoundationPoseCoordinator(Node):
 
     def _do_fp_track(self, sid: str, sess: ObjectSession,
                      rgb: np.ndarray, depth: np.ndarray,
-                     K: np.ndarray, stamp):
+                     K: np.ndarray, stamp,
+                     cutie_snapshot: Optional[np.ndarray] = None):
+        cutie_now = cutie_snapshot
+        init_pose = None
+        if sess.last_fp_pose is not None and sess.cutie_pos_at_last_fp is not None \
+                and cutie_now is not None:
+            delta = cutie_now - sess.cutie_pos_at_last_fp
+            init_pose = sess.last_fp_pose.copy()
+            init_pose[:3, 3] += delta
+
         try:
             result = sess.fp_host.track_one(
-                sid, K, rgb, depth, None)
+                sid, K, rgb, depth, init_pose)
         except Exception:
             result = None
 
         if result is not None:
             sess.last_fp_pose = result
+            sess.cutie_pos_at_last_fp = cutie_now
             self._publish_target(sess.object_name, result, stamp,
                                  sess.bbox_dims)
+            if cutie_now is not None:
+                fp_pos = result[:3, 3]
+                dist = np.linalg.norm(fp_pos - cutie_now)
+                if dist > 0.10:
+                    sess.fp_divergence_count += 1
+                else:
+                    sess.fp_divergence_count = max(0, sess.fp_divergence_count - 1)
 
         sess.fp_pending = False
+
+    def _do_fp_recover(self, sid: str, sess: ObjectSession,
+                       rgb: np.ndarray, depth: np.ndarray,
+                       K: np.ndarray, stamp,
+                       mask: Optional[np.ndarray]):
+        try:
+            depth_mm = depth.astype(np.uint16)
+            pose, _ = sess.fp_host.register(
+                sid, sess.mesh_path, K, rgb, depth_mm, mask)
+            sess.last_fp_pose = pose
+            sess.cutie_pos_at_last_fp = sess.cutie_last_pos
+            sess.fp_divergence_count = 0
+            self._publish_target(sess.object_name, pose, stamp,
+                                 sess.bbox_dims)
+            self.get_logger().info(f"[{sess.object_name}] FP re-register succeeded")
+        except Exception as e:
+            self.get_logger().warn(f"[{sess.object_name}] FP re-register failed: {e}")
+        finally:
+            sess.fp_pending = False
 
     # ------------------------------------------------------------
     #  Init service
@@ -260,11 +330,13 @@ class FoundationPoseCoordinator(Node):
             response.message = f"mismatch: names={n}, bboxes={len(bboxes)//4}"
             return response
 
+        for sid in list(self._sessions.keys()):
+            self._remove_session(sid)
+
         for i in range(n):
             name = names[i]
             bbox_xywh = bboxes[i * 4:i * 4 + 4]
 
-            self._remove_session_by_name(name)
             self.get_logger().info(f"[{name}] starting init pipeline...")
 
             # 1. SAM-HQ
@@ -360,8 +432,64 @@ class FoundationPoseCoordinator(Node):
     #  Publishing
     # ------------------------------------------------------------
 
+    def _get_cam_to_gravity_rot(self) -> Optional[np.ndarray]:
+        try:
+            t = self._tf_buffer.lookup_transform(
+                self._gravity_frame, self._camera_frame, rclpy.time.Time())
+            q = t.transform.rotation
+            return R.from_quat(
+                [q.x, q.y, q.z, q.w]).as_matrix().astype(np.float64).T
+        except Exception:
+            return None
+
+    def _apply_gravity_snap(self, pose_4x4: np.ndarray) -> np.ndarray:
+        R_cam_to_grav = self._get_cam_to_gravity_rot()
+        if R_cam_to_grav is None:
+            return pose_4x4
+
+        R_obj_in_cam = pose_4x4[:3, :3]
+        R_obj_in_grav = R_cam_to_grav @ R_obj_in_cam
+
+        g = self._gravity_dir / np.linalg.norm(self._gravity_dir)
+
+        best_idx = None
+        best_dot = -1.0
+        for i in range(3):
+            d = abs(np.dot(R_obj_in_grav[:, i], g))
+            if d > best_dot:
+                best_dot = d
+                best_idx = i
+
+        deviation = np.arccos(np.clip(best_dot, 0.0, 1.0))
+        if deviation > self._gravity_snap_threshold:
+            return pose_4x4
+
+        obj_up = R_obj_in_grav[:, best_idx]
+        sign = 1.0 if np.dot(obj_up, g) > 0 else -1.0
+
+        v = np.cross(obj_up, sign * g)
+        s = np.linalg.norm(v)
+        c = np.dot(obj_up, sign * g)
+        if s < 1e-10:
+            return pose_4x4
+
+        vx = np.array([[0, -v[2], v[1]],
+                       [v[2], 0, -v[0]],
+                       [-v[1], v[0], 0]])
+        R_correction = np.eye(3) + vx + vx @ vx * (1 - c) / (s * s)
+
+        R_obj_in_grav_corrected = R_correction @ R_obj_in_grav
+        R_obj_in_cam_corrected = R_cam_to_grav.T @ R_obj_in_grav_corrected
+
+        result = pose_4x4.copy()
+        result[:3, :3] = R_obj_in_cam_corrected
+        return result
+
     def _publish_target(self, name: str, pose_4x4: np.ndarray, stamp,
                         bbox_dims: Optional[list] = None):
+        if self._gravity_snap:
+            pose_4x4 = self._apply_gravity_snap(pose_4x4)
+
         msg = ObjectPoseArray()
         msg.header.stamp = stamp if stamp else self.get_clock().now().to_msg()
         msg.header.frame_id = self._camera_frame
@@ -444,6 +572,54 @@ class FoundationPoseCoordinator(Node):
         msg = self._bridge.cv2_to_imgmsg(debug, encoding="bgr8")
         msg.header.stamp = stamp
         self._debug_pub.publish(msg)
+
+    def _publish_debug_fp_bbox(self, rgb: np.ndarray, stamp):
+        if self._debug_fp_bbox_pub.get_subscription_count() == 0:
+            return
+        if not self._sessions:
+            return
+
+        debug = rgb.copy()
+        K = self._cam_K
+        colors = [(0, 255, 0), (255, 0, 0), (0, 0, 255),
+                  (255, 255, 0), (255, 0, 255), (0, 255, 255)]
+
+        for i, (sid, sess) in enumerate(self._sessions.items()):
+            pose = getattr(sess, 'last_fp_pose', None)
+            if pose is None:
+                continue
+            dims = sess.bbox_dims
+            if dims is None or len(dims) < 3:
+                continue
+
+            dx, dy, dz = dims[0] / 2.0, dims[1] / 2.0, dims[2] / 2.0
+            corners = np.array([
+                [-dx, -dy, -dz], [dx, -dy, -dz], [dx, dy, -dz], [-dx, dy, -dz],
+                [-dx, -dy,  dz], [dx, -dy,  dz], [dx, dy,  dz], [-dx, dy,  dz],
+            ], dtype=np.float64)
+
+            R = pose[:3, :3]
+            t = pose[:3, 3]
+            pts_cam = (R @ corners.T).T + t
+
+            pts_2d = (K @ pts_cam.T).T
+            pts_2d = pts_2d[:, :2] / pts_2d[:, 2:3]
+
+            color = colors[i % len(colors)]
+            edges = [(0,1),(1,2),(2,3),(3,0), (4,5),(5,6),(6,7),(7,4),
+                     (0,4),(1,5),(2,6),(3,7)]
+            for a, b in edges:
+                pa = tuple(int(x) for x in pts_2d[a])
+                pb = tuple(int(x) for x in pts_2d[b])
+                cv2.line(debug, pa, pb, color, 2)
+
+            cx, cy = int(pts_2d[:, 0].mean()), int(pts_2d[:, 1].mean())
+            cv2.putText(debug, sess.object_name, (cx - 20, cy - 10),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
+
+        msg = self._bridge.cv2_to_imgmsg(debug, encoding="bgr8")
+        msg.header.stamp = stamp
+        self._debug_fp_bbox_pub.publish(msg)
 
     def _remove_session(self, sid: str) -> None:
         sess = self._sessions.pop(sid, None)

@@ -10,16 +10,14 @@
     q_vel_xy: 0.2
     q_vel_z: 0.2
 
-    # FP 6D 观测噪声
-    r_xy: 0.005
-    r_z: 0.015
-    r_rot: 0.01
+    # FP 观测噪声 — 仅做 RPY 修正（不参与位置估计）
+    r_fp_rot: 0.01
 
     # 旋转过程噪声
     q_rot: 0.05
     q_vel_rot: 0.2
 
-    # Cutie 3D 观测噪声
+    # Cutie 3D 观测噪声 — 位置主要滤波来源 (低噪声=高权重)
     r_cutie_xy: 0.003
     r_cutie_z: 0.03
 

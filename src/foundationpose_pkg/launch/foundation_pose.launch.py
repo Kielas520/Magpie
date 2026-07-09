@@ -100,7 +100,7 @@ def generate_launch_description():
                     "hunyuan3d_url": LaunchConfiguration("hunyuan3d_url"),
                     "camera_frame": LaunchConfiguration("camera_frame"),
                     "fp_interval": 0.2,
-                    "fp_register_timeout_ms": 15000,
+                    "fp_register_timeout_ms": 300000,
                     "hunyuan3d_timeout": 600.0,
                     "cutie_seg_threshold": 0.1,
                     "cutie_max_internal_size": ParameterValue(
@@ -112,6 +112,10 @@ def generate_launch_description():
                     "camera_info_topic": "/camera/color/camera_info",
                     "target_topic": "/object_pose/target",
                     "cutie_pose_topic": "/object_pose/cutie_pos",
+                    "gravity_snap": True,
+                    "gravity_frame": "base_link",
+                    "gravity_direction": [0.0, 0.0, 1.0],
+                    "gravity_snap_threshold_deg": 30.0,
                 }
             ],
         ),
