@@ -8,7 +8,7 @@ Magpie 是一个端到端的机器人操作系统。用户输入自然语言指�
 
 系统运行在单台 Ubuntu 22.04 工作站上。感知由 Azure Kinect DK 提供同步 RGB-D，决策层由 `global_planner_pkg` 通过纯 Topic 驱动状态机实现，机械臂通过 RTDE（500Hz servoL/moveL）直连控制，无需 MoveIt 和 `ur_robot_driver`。内置 6 维 CV Kalman 预测器补偿感知到执行的延迟，ConvexHull 工作空间约束保障安全。
 
-支持多目标动态跟踪重规划、Robotiq 2F-140 夹爪控制、语音指令入口（ASR 开发中）、FoundationPose 6-DoF 位姿估计（实验性）。
+支持多目标动态跟踪重规划、Robotiq 2F-140 夹爪控制、FoundationPose 6-DoF 位姿估计（主流程 v3）。
 
 ## 快速开始
 
@@ -88,10 +88,9 @@ ros2 topic pub /executor/task_json std_msgs/msg/String \
 | [object_pose_pkg](src/object_pose_pkg/) | 2D bbox + 深度 → base_link 下 3D 位姿 |
 | [kalman_predictor](src/kalman_predictor/README.md) | 6 维 CV Kalman 滤波 + 前馈预测 |
 | [global_planner_pkg](src/global_planner_pkg/) | 核心，Topic 驱动状态机（抓取/释放全流程） |
-| [ur_rtde_control_pkg](src/ur_rtde_control_pkg/README.md) | UR5 RTDE 笛卡尔控制（servoL/moveL，100Hz） |
+| [ur_rtde_control_pkg](src/ur_rtde_control_pkg/README.md) | UR5 RTDE 笛卡尔/关节控制（servoL/moveL/servoJ，500Hz） |
 | [gripper_pkg](src/gripper_pkg/README.md) | Robotiq 2F-140 夹爪串口控制 |
-| [voice_command_pkg](src/voice_command_pkg/README.md) | 语音指令桥接（ASR 待接入） |
-| [foundationpose_pkg](src/foundationpose_pkg/README.md) | FoundationPose 6-DoF 客户端（实验性，未接入主流程） |
+| [foundationpose_pkg](src/foundationpose_pkg/README.md) | FoundationPose 6-DoF 管线（Coordinator + Cutie + 双源 Kalman，v3 主流程） |
 
 ## 文档索引
 
@@ -106,11 +105,9 @@ ros2 topic pub /executor/task_json std_msgs/msg/String \
 
 | 文档 | 内容 |
 |------|------|
-| [数据链路](docs/architecture/data_pipeline.md) | 端到端数据流（相机→机械臂） |
-| [技术栈](docs/architecture/tech_stack.md) | 完整技术栈与依赖 |
-| [控制原理](docs/architecture/arm_control_principles.md) | 笛卡尔/关节空间、速度控制 |
-| [常见问题](docs/architecture/faq.md) | 故障排查 FAQ |
-| [FoundationPose 服务](docs/architecture/server.md) | 远端 FP 推理服务部署 |
+| [数据链路](docs/architecture/data_pipeline.md) | 端到端数据流（v2 深度投影 + v3 FoundationPose 6D） |
+| [全栈架构](docs/architecture/full_stack.md) | 完整技术栈与架构版本 |
+| [FoundationPose 6D 管线](docs/architecture/foundationpose_pipeline.md) | v3 主流程：Coordinator + Cutie + 双源 Kalman 融合 |
 
 ### 设计文档
 
@@ -126,19 +123,19 @@ ros2 topic pub /executor/task_json std_msgs/msg/String \
 
 | 文档 | 内容 |
 |------|------|
-| [启动指南](docs/startup/bringup.md) | 启动流程、参数、逐节点调试 |
-| [UR5 操作指南](docs/startup/using_the_ur5.md) | RTDE 配置、控制参数、故障排查 |
-| [Piper 操作指南](docs/startup/using_the_piper.md) | Piper 机械臂实操与安全规范 |
+| [启动指南](docs/startup/bringup.md) | FoundationPose 6D 架构启动流程、逐节点调试 |
+| [端到端 Checklist](docs/startup/e2e_checklist.md) | FoundationPose 全链路 6 阶段验证清单 |
 | [变更日志](docs/dev_log/CHANGELOG.md) | 完整变更记录 |
 
 ### 问题复盘
 
 | 文档 | 内容 |
 |------|------|
-| [下探与抓取缺陷](docs/trouble/global_planner_issues_rev2.md) | 当前已知问题跟踪 |
+| [下探与抓取缺陷](docs/trouble/global_planner_issues_rev2.md) | Global Planner 已知问题跟踪 |
 | [相机延迟排查](docs/trouble/camera_latency_debug.md) | DDS + 平滑参数优化 |
 | [Z 轴偏差调查](docs/trouble/objpose_z_offset_investigation.md) | 深度测量偏差溯源 |
-| [包审计](docs/trouble/package_audit_all.md) | 全功能包审计（2026-06-08） |
+| [包审计](docs/trouble/package_audit_all.md) | 全功能包审计 |
+| [Setup 记录](docs/trouble/setup-record.md) | 环境迁移记录 |
 
 归档文档见 [`docs/archive/`](docs/archive/)。
 

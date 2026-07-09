@@ -1,6 +1,66 @@
 # 开发变更日志
 
-> 最近更新：2026-06-26
+> 最近更新: 2026-07-09
+
+---
+
+## 2026-07-09 — FoundationPose 6D 全管线集成 + Cutie 2D 跟踪 + Kalman 15D 双源融合
+
+### FoundationPose Coordinator 节点
+
+- **新增 `foundation_pose_coordinator.py`**: 替代 tracking_pkg + object_pose_pkg 的 v3 管线协调器
+  - 首帧管线: VLM bbox → SAM-HQ 分割 → Hunyuan3D mesh 生成 → FP register → Cutie init → Kalman 融合
+  - 跟踪循环: Cutie 30Hz 2D mask + FP 5Hz 异步 6D
+  - 多物体支持: 每个物体独立 `ObjectSession`，共享 Cutie 单例模型
+  - `/foundation_pose/init` 服务供 VLM 触发
+
+### 客户端模块
+
+- **`fp_client.py`**: FP ZMQ REQ/REP 客户端 (ping/register/track_one/track_seq/reset)
+- **`samhq_client.py`**: SAM-HQ HTTP /segment 客户端，bbox prompt 分割
+- **`hunyuan3d_client.py`**: Hunyuan3D 异步网格生成 + 轮询进度，180s 超时
+- **`glb_utils.py`**: GLB mesh 缓存 (MD5 去重)、GLB→OBJ 转换 (trimesh)、尺寸估算、缩放
+- **`cutie_engine.py`**: Cutie VOS 模型封装，单例共享，BGR→RGB，可配置内部分辨率
+
+### Kalman 15D 升级
+
+- **`kalman6D.py`**: 状态从 12D 升级到 15D，新增 `ox, oy, oz` offset 学习
+  - 双测量源: `update_6d()` (FP 位姿) + `update_xyz()` (Cutie 位置)
+  - 新增噪声参数: `r_cutie_xy`, `r_cutie_z`, `q_offset`
+  - numba JIT 加速，滤波在 camera_frame 系执行
+- **`kalman_predictor_node.py`**: 双源订阅 + 双源融合逻辑
+  - 订阅 `/object_pose/target` (FP 6D) + `/object_pose/cutie_pos` (Cutie 3D)
+  - 移除 feedforward prediction (`get_future_pose`, `predict_mode`, `manual_predict_time`)
+
+### GlobalPlanner 6D
+
+- **`axis_align.py`**: 新增动态抓取轴计算
+  - 从物体 6D 朝向多候选匹配 approach axis
+  - 抓取可行性检查 (mesh 截面 vs gripper_width)
+  - 构建 6D grip pose (rotation matrix → quaternion)
+- **`global_planner_node.py`**: `use_dynamic_orientation` 参数控制 6D 抓取
+
+### 其他
+
+- **gravity_snap**: 自动修正无纹理物体 scorer 倾角 (默认开启, 阈值 30°)
+- **debug_fp_bbox**: FP 3D bbox 投影到图像的点调试话题
+- **`foundation_pose_bridge.py`**: 标记为 deprecated 的 PUSH/SUB bridge
+- 新版 `meshes/` 分布式 mesh 缓存 (按物体名 + 内容哈希)
+- **`magpie_inference.py`**: 新增 `/foundation_pose/init` 服务调用 (VLM 检测后自动触发 6D 管线)
+
+### 退役 (v2 回退仍可用)
+
+- `local_tracking_node` (OSTrack)、`object_pose_node` (深度投影) 在 v3 中不再运行
+- `action_executor_pkg`、`voice_command_pkg` 已从源码树中移除
+
+### 受影响文件
+
+- 新增: `foundation_pose_coordinator.py`, `cutie_engine.py`, `fp_client.py`, `samhq_client.py`, `hunyuan3d_client.py`, `glb_utils.py`
+- 重写: `kalman6D.py`, `kalman_predictor_node.py`, `kalman_predictor.yaml`
+- 修改: `magpie_inference.py`, `global_planner_node.py`, `axis_align.py`, `global_planner.yaml`, `magpie_interfaces/msg/ObjectPose.msg`
+- 废弃: `foundation_pose_bridge.py` (deprecated), `remote_foundation_pose_client.py`
+- 移除: `action_executor_pkg/`, `voice_command_pkg/`
+- 文档: 新增 `docs/architecture/foundationpose_pipeline.md`
 
 ---
 
