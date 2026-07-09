@@ -118,3 +118,48 @@ def glb_to_obj(glb_bytes: bytes, output_path: str) -> list:
     logger.info("GLB→OBJ saved: %s, dims=[%.3f, %.3f, %.3f]",
                 output_path, dims[0], dims[1], dims[2])
     return dims
+
+
+def estimate_real_size(mask: np.ndarray, depth_mm: np.ndarray,
+                       K: np.ndarray) -> float:
+    """Estimate real-world object extent from mask + depth + intrinsics.
+
+    Uses mask pixel span and median depth to compute approximate physical size.
+    Returns the longest dimension in meters.
+    """
+    rows, cols = np.where(mask > 0)
+    if len(rows) < 4:
+        return 0.1
+    h_px = float(rows.ptp())
+    w_px = float(cols.ptp())
+    z_vals = depth_mm[mask > 0]
+    z_vals = z_vals[z_vals > 0]
+    if len(z_vals) == 0:
+        return 0.1
+    z_m = np.median(z_vals) / 1000.0
+    if z_m <= 0.001:
+        return 0.1
+    fx = K[0, 0]
+    fy = K[1, 1]
+    real_h = h_px * z_m / fy
+    real_w = w_px * z_m / fx
+    raw_size = float(max(real_w, real_h))
+    return max(raw_size, 0.02)
+
+
+def scale_mesh(mesh_path: str, target_size_m: float) -> list:
+    """Scale mesh so its longest dimension equals target_size_m. Returns new dims [dx,dy,dz]."""
+    mesh = trimesh.load(mesh_path)
+    extents = mesh.bounding_box.extents
+    max_dim = float(max(extents))
+    if max_dim <= 0 or target_size_m <= 0:
+        return extents.tolist()
+    scale = target_size_m / max_dim
+    if 0.9 < scale < 1.1:
+        return extents.tolist()
+    mesh.apply_scale(scale)
+    mesh.export(mesh_path)
+    new_dims = mesh.bounding_box.extents.tolist()
+    logger.info("mesh scaled %.3fx (%.3fm → %.3fm) dims=%s → %s saved to %s",
+                scale, max_dim, target_size_m, extents.tolist(), new_dims, mesh_path)
+    return new_dims

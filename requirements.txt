@@ -17,9 +17,15 @@ torch>=2.0                 # OSTrack PyTorch 推理
 timm>=0.9                  # OSTrack ViT backbone
 easydict                   # OSTrack 配置系统
 tensorboardX               # OSTrack 兼容性依赖
+typing_extensions          # torch 2.x 运行时依赖 (未声明的隐式依赖)
+fsspec                     # torch 2.x 运行时依赖
+jpeg4py==0.1.4             # OSTrack 高帧率 JPEG 解码
+cffi                       # jpeg4py 的 CFFI 绑定依赖
+requests                   # modelscope/huggingface 下载权重
 
 # === 位姿估计 (object_pose_pkg) ===
 numpy<2                    # 数值计算 (低通滤波、TF 变换)
+# 注意: 实际环境中 numpy==2.2.6 也能正常工作，<2 约束为保守策略
 opencv-python              # cv2 图像处理
 scipy                      # 四元数/欧拉角转换
 
@@ -38,7 +44,7 @@ omegaconf                  # Cutie 模型配置
 trimesh                    # GLB/GLTF 3D 网格加载与渲染
 einops                     # Cutie ViT transformer (Rearrange)
 pycocotools                # Cutie mask 工具
-thinplate                  # Cutie TPS 数据增强 (训练用)
+# thinplate                # Cutie TPS 数据增强 (训练用, PyPI 上不存在, 需从源码安装)
 tqdm                       # Cutie 训练/推理进度条
 
 # === UR5 RTDE 实时控制 (ur_rtde_control_pkg) ===

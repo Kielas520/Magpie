@@ -74,6 +74,7 @@ class KalmanPredictorNode(Node):
         self._last_predict_time: dict[str, float] = {}
         self._observed: set = set()
         self._dims_cache: dict[str, list] = {}
+        self._innovation_big_count: dict[str, int] = {}
 
         self._stopped = False
         self._stop_time = 0.0
@@ -172,14 +173,16 @@ class KalmanPredictorNode(Node):
 
             if name not in self._trackers:
                 self._init_new_tracker(name, z_pos, z_quat)
+                self._innovation_big_count[name] = 0
             else:
                 kf = self._trackers[name]
                 dist = np.linalg.norm(z_pos - kf.X[np.array([0, 2, 4])])
+                self._check_innovation_recovery(name, kf, dist)
                 if dist > self._max_jump:
                     self.get_logger().warning(
-                        f"Jump rejected: [{name}] {dist:.3f}m > {self._max_jump}m. Resetting."
-                    )
-                    self._init_new_tracker(name, z_pos, z_quat)
+                        f"Jump rejected: [{name}] {dist:.3f}m > {self._max_jump}m. "
+                        f"Skipping update.",
+                        throttle_duration_sec=2.0)
                 else:
                     dt = now - self._last_predict_time.get(name, now)
                     if dt > 0.0:
@@ -215,6 +218,9 @@ class KalmanPredictorNode(Node):
             kf = self._trackers[name]
             z_pos = np.array([obj.pose.position.x, obj.pose.position.y,
                               obj.pose.position.z], dtype=np.float64)
+
+            dist = np.linalg.norm(z_pos - kf.X[np.array([0, 2, 4])])
+            self._check_innovation_recovery(name, kf, dist)
 
             dt = now - self._last_predict_time.get(name, now)
             if dt > 0.0:
@@ -335,8 +341,25 @@ class KalmanPredictorNode(Node):
     #  Helpers
     # ------------------------------------------------------------
 
+    def _check_innovation_recovery(self, name: str, kf, dist: float, threshold: float = 0.3):
+        cnt = self._innovation_big_count.get(name, 0)
+        if dist > threshold:
+            cnt = min(cnt + 1, 10)
+        else:
+            cnt = max(cnt - 1, 0)
+        self._innovation_big_count[name] = cnt
+
+        if cnt >= 3:
+            inflate = min(10.0, 1.0 + cnt * 3.0)
+            kf.P[0, 0] *= inflate; kf.P[2, 2] *= inflate; kf.P[4, 4] *= inflate
+            kf.P[1, 1] *= inflate; kf.P[3, 3] *= inflate; kf.P[5, 5] *= inflate
+            self.get_logger().info(
+                f"[{name}] innovation recovery: {dist:.3f}m x{cnt}, P inflated {inflate:.1f}x",
+                throttle_duration_sec=2.0)
+
     def _init_new_tracker(self, name, z_pos, z_quat):
         self._trackers[name] = Kalman6D(init_pos=z_pos, init_quat=z_quat)
+        self._innovation_big_count[name] = 0
 
     def _lookup_tf(self, stamp):
         if not self._has_tf:

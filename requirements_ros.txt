@@ -1,6 +1,11 @@
 # ──────────────────────────────────────────────────────────────────
 # Magpie — ROS 2 Humble 系统依赖 (apt)
 # 一键安装: xargs -a requirements_ros.txt sudo apt install -y
+#
+# 推荐直接安装 ros-humble-desktop 一步到位, 会包含下面绝大部分包:
+#   sudo apt install -y ros-humble-desktop python3-colcon-common-extensions
+#
+# 以下为精细控制的最小 / 补充依赖列表
 # ──────────────────────────────────────────────────────────────────
 
 # === 构建工具链 (所有包都需要) ===
@@ -48,7 +53,8 @@ ros-humble-message-filters
 ros-humble-vision-opencv
 
 # === Azure Kinect 相机驱动 (magpie_bringup exec_depend) ===
-ros-humble-azure-kinect-ros-driver
+# ros-humble-azure-kinect-ros-driver   # 包可能不存在于 apt, 改用 pyk4a + 手动安装 libk4a SDK
+# libk4a 安装见 docs/setup-record.md
 
 # === Python 系统包 (package.xml exec_depend) ===
 python3-zmq

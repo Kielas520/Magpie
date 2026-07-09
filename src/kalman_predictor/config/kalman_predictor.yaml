@@ -1,14 +1,14 @@
 /kalman_predictor_node:
   ros__parameters:
     # 生命周期
-    lost_timeout_sec: 1.0
+    lost_timeout_sec: 3.0
     publish_rate: 60.0
 
     # 平移过程噪声
-    q_pos_xy: 0.001
-    q_pos_z: 0.001
-    q_vel_xy: 0.1
-    q_vel_z: 0.1
+    q_pos_xy: 0.01
+    q_pos_z: 0.01
+    q_vel_xy: 0.2
+    q_vel_z: 0.2
 
     # FP 6D 观测噪声
     r_xy: 0.005
@@ -16,18 +16,18 @@
     r_rot: 0.01
 
     # 旋转过程噪声
-    q_rot: 0.01
-    q_vel_rot: 0.1
+    q_rot: 0.05
+    q_vel_rot: 0.2
 
     # Cutie 3D 观测噪声
     r_cutie_xy: 0.003
     r_cutie_z: 0.03
 
     # offset 过程噪声 (极小 → offset 几乎不变)
-    q_offset: 0.000001
+    q_offset: 0.0001
 
-    # 异常跳变阈值
-    max_jump_dist: 0.15
+    # 异常跳变阈值 (FP和Cutie测的是物体不同点，需容忍系统偏差)
+    max_jump_dist: 1.0
 
     # 坐标系
     camera_frame: "camera_color_optical_frame"

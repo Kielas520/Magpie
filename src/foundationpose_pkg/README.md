@@ -18,16 +18,31 @@ FoundationPose 6-DoF 位姿估计 — 通过 ZMQ 协议与远程 FoundationPose 
 | `/camera/color/image_raw` | `Image` | Sub | 彩色图像 |
 | `/camera/depth/image_raw` | `Image` | Sub | 深度图像 |
 | `/camera/color/camera_info` | `CameraInfo` | Sub | 相机内参 |
-| `/foundation_pose/pose` | `PoseStamped` | Pub | 估计的 6-DoF 位姿 |
-| TF | `TransformStamped` | Pub | 物体位姿 TF (可选) |
+| `/foundation_pose/init` | `InitFoundationPose` | Srv | 初始化物体跟踪 |
+| `/object_pose/target` | `ObjectPoseArray` | Pub | FoundationPose 估计的 6-DoF 位姿 |
+| `/object_pose/cutie_pos` | `ObjectPoseArray` | Pub | Cutie 2D 跟踪 + 深度投影位置 |
 
 ## Usage
 
 ```bash
-ros2 run foundationpose_pkg foundation_pose_node \
-  --ros-args -p zmq_server:=tcp://192.168.1.100:5555 \
-              -p text_prompt:="yellow cup" \
-              -p mesh_path:=/path/to/mesh.obj
+# Coordinator 模式（推荐）
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True ros2 run foundationpose_pkg foundation_pose_coordinator \
+  --ros-args -p camera_frame:=rgb_camera_link \
+             -p samhq_url:=http://192.168.10.242:9003 \
+             -p fp_address:=tcp://192.168.10.242:5555 \
+             -p hunyuan3d_url:=http://192.168.10.242:18081 \
+             -p cutie_max_internal_size:=480
+
+# 全分辨率模式 (VRAM > 24G 时可用)
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True ros2 run foundationpose_pkg foundation_pose_coordinator \
+  --ros-args -p camera_frame:=rgb_camera_link \
+             -p samhq_url:=http://192.168.10.242:9003 \
+             -p fp_address:=tcp://192.168.10.242:5555 \
+             -p hunyuan3d_url:=http://192.168.10.242:18081 \
+             -p cutie_max_internal_size:=-1
+
+# Launch 模式（一键启动全流程）
+ros2 launch foundationpose_pkg foundation_pose.launch.py
 ```
 
 ## ZMQ 通信协议
@@ -42,11 +57,13 @@ ros2 run foundationpose_pkg foundation_pose_node \
 
 | 参数 | 默认值 | 说明 |
 |------|--------|------|
-| `zmq_server` | `tcp://127.0.0.1:5555` | FoundationPose 服务端地址 |
-| `text_prompt` | "" | 初始化文本提示 |
-| `mesh_path` | "" | 物体 .obj 网格文件路径 |
-| `pose_frame_id` | `camera_link` | 输出位姿 frame_id |
-| `publish_tf` | false | 是否发布 TF |
+| `fp_address` | `tcp://192.168.10.242:5555` | FoundationPose ZMQ 地址 |
+| `samhq_url` | `http://192.168.10.242:9003` | SAM-HQ HTTP 地址 |
+| `hunyuan3d_url` | `http://192.168.10.242:18081` | Hunyuan3D HTTP 地址 |
+| `camera_frame` | `rgb_camera_link` | 相机坐标系名称 |
+| `cutie_max_internal_size` | `480` | Cutie 内部缩放尺寸 (-1 = 原始分辨率) |
+| `cutie_seg_threshold` | `0.1` | Cutie 分割阈值 |
+| `fp_interval` | `0.2` | FoundationPose 跟踪间隔 (秒) |
 
 ## 与 object_pose_pkg 的区别
 
@@ -62,9 +79,14 @@ ros2 run foundationpose_pkg foundation_pose_node \
 ```
 foundationpose_pkg/
 ├── foundationpose_pkg/
-│   ├── foundation_pose_node.py               # 主 ROS 节点
-│   └── remote_foundation_pose_client.py      # ZMQ 客户端
-└── wsh_fdt_client/                            # 离线测试客户端 (不依赖 ROS)
-    ├── remote_client.py
-    └── run_client.py
+│   ├── foundation_pose_coordinator.py     # 主 ROS 协调节点 (Cutie + FP)
+│   ├── cutie_engine.py                    # Cutie VOS 跟踪引擎
+│   ├── fp_client.py                       # FoundationPose ZMQ 客户端
+│   ├── samhq_client.py                    # SAM-HQ HTTP 客户端
+│   ├── hunyuan3d_client.py                # Hunyuan3D HTTP 客户端
+│   └── glb_utils.py                       # Mesh 缓存/转换工具
+├── cutie/                                 # Cutie 模型 (上游库)
+├── launch/
+│   └── foundation_pose.launch.py          # 全流程 launch 文件
+└── meshes/                                # Mesh 缓存目录
 ```

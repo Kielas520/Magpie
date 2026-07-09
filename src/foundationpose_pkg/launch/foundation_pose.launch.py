@@ -15,7 +15,7 @@
 import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -28,6 +28,7 @@ def generate_launch_description():
     )
 
     return LaunchDescription([
+        SetEnvironmentVariable("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True"),
         DeclareLaunchArgument("robot_ip", default_value="192.168.10.174",
                               description="UR5 控制柜 IP"),
         DeclareLaunchArgument("gripper_port", default_value="/dev/ttyUSB0",
@@ -44,6 +45,8 @@ def generate_launch_description():
                               description="Hunyuan3D HTTP 地址"),
         DeclareLaunchArgument("camera_frame", default_value="rgb_camera_link",
                               description="相机坐标系名称"),
+        DeclareLaunchArgument("cutie_max_internal_size", default_value="480",
+                              description="Cutie internal resize (reduces VRAM, -1 for native)"),
 
         # ── 0. Kinect ────────────────────────────────────────────────
         Node(
@@ -100,6 +103,9 @@ def generate_launch_description():
                     "fp_register_timeout_ms": 15000,
                     "hunyuan3d_timeout": 600.0,
                     "cutie_seg_threshold": 0.1,
+                    "cutie_max_internal_size": ParameterValue(
+                        LaunchConfiguration("cutie_max_internal_size"),
+                        value_type=int),
                     "depth_min_valid_pixels": 5,
                     "color_topic": "/camera/color/image_raw",
                     "depth_topic": "/camera/depth/image_raw",

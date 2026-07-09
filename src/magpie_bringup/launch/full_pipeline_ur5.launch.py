@@ -21,7 +21,7 @@
 import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, ExecuteProcess
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -31,6 +31,9 @@ def generate_launch_description():
         get_package_share_directory('object_pose_pkg'),
         'json/2026-07-05_20-26-24_calibration_cambase.json'
     )
+
+    magpie_root = os.path.join(
+        get_package_share_directory('magpie_bringup'), '..', '..', '..')
 
     return LaunchDescription([
         DeclareLaunchArgument('robot_ip', default_value='192.168.10.174',
@@ -44,22 +47,13 @@ def generate_launch_description():
         DeclareLaunchArgument('timeout_sec', default_value='30.0',
                               description='单次 moveTo 超时 (s)'),
 
-        # ── 0. Kinect ────────────────────────────────────────────────
-        Node(
-            package='azure_kinect_ros_driver',
-            executable='node',
+        # ── 0. Kinect (pyk4a bridge, must use system python) ──────────
+        ExecuteProcess(
+            cmd=['/usr/bin/python3',
+                 os.path.join(os.path.expanduser('~'),
+                              'pyk4a_ros2_bridge', 'pyk4a_ros2_bridge', 'bridge.py'),
+                 '--ros-args', '-p', 'color_resolution:=1080P', '-p', 'fps:=30'],
             output='screen',
-            parameters=[{
-                'depth_enabled': True, 'depth_unit': '32FC1', 'color_enabled': True,
-                'color_format': 'bgra', 'color_resolution': '1080P',
-                'fps': 30, 'point_cloud': False, 'rgb_point_cloud': False,
-            }],
-            remappings=[
-                ('rgb/image_raw',   '/camera/color/image_raw'),
-                ('rgb/camera_info', '/camera/color/camera_info'),
-                ('depth_to_rgb/image_raw', '/camera/depth/image_raw'),
-                ('depth_to_rgb/camera_info', '/camera/depth/camera_info'),
-            ],
         ),
 
         # ── 1. 标定可视化 ────────────────────────────────────────────

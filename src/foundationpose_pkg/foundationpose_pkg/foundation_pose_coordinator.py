@@ -1,4 +1,5 @@
 import logging
+import gc
 import time
 import uuid
 from collections import deque
@@ -8,6 +9,7 @@ from typing import Optional
 
 import numpy as np
 import cv2
+import torch
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, HistoryPolicy, ReliabilityPolicy
@@ -21,7 +23,8 @@ from .fp_client import FoundationPoseClient, ServiceError
 from .samhq_client import SamHqClient
 from .cutie_engine import CutieEngine
 from .hunyuan3d_client import Hunyuan3DClient
-from .glb_utils import make_rgba_bytes, resolve_mesh, save_mesh_cache, glb_to_obj
+from .glb_utils import (make_rgba_bytes, resolve_mesh, save_mesh_cache,
+                         glb_to_obj, estimate_real_size, scale_mesh)
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +74,7 @@ class FoundationPoseCoordinator(Node):
         self.declare_parameter("hunyuan3d_url", "http://192.168.10.242:18081")
         self.declare_parameter("hunyuan3d_timeout", 600.0)
         self.declare_parameter("cutie_seg_threshold", 0.1)
+        self.declare_parameter("cutie_max_internal_size", 480)
         self.declare_parameter("depth_min_valid_pixels", 5)
         self.declare_parameter("camera_frame", "rgb_camera_link")
         self.declare_parameter("color_topic", "/camera/color/image_raw")
@@ -85,6 +89,8 @@ class FoundationPoseCoordinator(Node):
         self._fp_interval = self.get_parameter("fp_interval").value
         self._fp_register_timeout = self.get_parameter("fp_register_timeout_ms").value
         self._cutie_threshold = self.get_parameter("cutie_seg_threshold").value
+        self._cutie_max_internal_size = int(self.get_parameter("cutie_max_internal_size").value)
+        self.get_logger().info(f"cutie_max_internal_size={self._cutie_max_internal_size}")
         self._depth_min_valid = self.get_parameter("depth_min_valid_pixels").value
         self._camera_frame = self.get_parameter("camera_frame").value
 
@@ -123,7 +129,13 @@ class FoundationPoseCoordinator(Node):
         self._debug_pub = self.create_publisher(
             Image, self.get_parameter("debug_mask_topic").value, 1)
 
-        self.get_logger().info("FoundationPoseCoordinator started")
+        if torch.cuda.is_available():
+            self.get_logger().info(
+                f"FoundationPoseCoordinator started. "
+                f"GPU: allocated={torch.cuda.memory_allocated()/1024**3:.2f}G "
+                f"reserved={torch.cuda.memory_reserved()/1024**3:.2f}G")
+        else:
+            self.get_logger().info("FoundationPoseCoordinator started")
 
     def _on_camera_info(self, msg: CameraInfo):
         if self._cam_K is not None:
@@ -154,9 +166,32 @@ class FoundationPoseCoordinator(Node):
         K = self._cam_K
         stamp = self._latest_rgb_header.stamp
 
+        dead = []
         for sid, sess in list(self._sessions.items()):
+            if not sess.cutie.is_initialized:
+                dead.append(sid)
+                continue
+
             try:
                 mask = sess.cutie.track(rgb)
+            except RuntimeError as e:
+                self.get_logger().warn(f"Cutie track failed: {e}", throttle_duration_sec=5.0)
+                mask = None
+                if "out of memory" in str(e).lower() or "OOM" in str(e):
+                    if torch.cuda.is_available():
+                        alloc = torch.cuda.memory_allocated() / 1024**3
+                        reserved = torch.cuda.memory_reserved() / 1024**3
+                        self.get_logger().error(
+                            f"OOM for {sess.object_name} "
+                            f"({alloc:.2f}G alloc / {reserved:.2f}G reserv), "
+                            f"resetting Cutie",
+                            throttle_duration_sec=5.0)
+                    try:
+                        sess.cutie.reset()
+                        if torch.cuda.is_available():
+                            torch.cuda.empty_cache()
+                    except Exception:
+                        pass
             except Exception as e:
                 self.get_logger().warn(f"Cutie track failed: {e}", throttle_duration_sec=5.0)
                 mask = None
@@ -165,8 +200,9 @@ class FoundationPoseCoordinator(Node):
                 sess.cutie_last_mask = mask
                 P_cam = mask_to_camera_point(mask, depth, K)
                 if P_cam is not None:
+                    fp_rot = sess.last_fp_pose[:3, :3] if sess.last_fp_pose is not None else None
                     self._publish_cutie(sess.object_name, P_cam, stamp,
-                                        sess.bbox_dims)
+                                        sess.bbox_dims, orientation=fp_rot)
 
             now = time.monotonic()
             if (not sess.fp_pending and
@@ -178,6 +214,8 @@ class FoundationPoseCoordinator(Node):
                     depth.copy(), K.copy(), stamp)
 
         self._publish_debug_mask(rgb, stamp)
+        for sid in dead:
+            self._remove_session(sid)
 
     # ------------------------------------------------------------
     #  FP async tracking
@@ -226,6 +264,7 @@ class FoundationPoseCoordinator(Node):
             name = names[i]
             bbox_xywh = bboxes[i * 4:i * 4 + 4]
 
+            self._remove_session_by_name(name)
             self.get_logger().info(f"[{name}] starting init pipeline...")
 
             # 1. SAM-HQ
@@ -247,12 +286,22 @@ class FoundationPoseCoordinator(Node):
                         self.get_logger().warn(f"[{name}] Hunyuan3D failed")
                         continue
                     dims = glb_to_obj(glb_bytes, mesh_path)
-                    save_mesh_cache(rgba_bytes, name, mesh_path, dims)
-                else:
-                    self.get_logger().info(f"[{name}] mesh cache hit: {mesh_path}")
+
+                # 2.5 Scale mesh to real-world size (Hunyuan3D normalises to ~2m)
+                real_size = estimate_real_size(mask, depth_mm_val, K)
+                self.get_logger().info(
+                    f"[{name}] estimated real object size: {real_size:.3f}m")
+                dims = scale_mesh(mesh_path, real_size)
+
             except Exception as e:
                 self.get_logger().warn(f"[{name}] mesh generation failed: {e}")
                 continue
+
+            # Save/re-save cache with corrected dims
+            try:
+                save_mesh_cache(rgba_bytes, name, mesh_path, dims)
+            except Exception:
+                pass
 
             # 3. FP register
             sid = uuid.uuid4().hex[:12]
@@ -265,7 +314,16 @@ class FoundationPoseCoordinator(Node):
                 continue
 
             # 4. Cutie initialize
-            cutie = CutieEngine(seg_threshold=self._cutie_threshold)
+            def _gpu_mem():
+                if not torch.cuda.is_available():
+                    return "N/A"
+                alloc = torch.cuda.memory_allocated() / 1024**3
+                reserved = torch.cuda.memory_reserved() / 1024**3
+                return f"{alloc:.2f}G allocated / {reserved:.2f}G reserved"
+
+            self.get_logger().info(f"[{name}] GPU before Cutie init: {_gpu_mem()}")
+            cutie = CutieEngine(seg_threshold=self._cutie_threshold,
+                                 max_internal_size=self._cutie_max_internal_size)
             try:
                 cutie.initialize(rgb, mask)
             except Exception as e:
@@ -273,6 +331,7 @@ class FoundationPoseCoordinator(Node):
                 fp.close()
                 fp.reset(sid)
                 continue
+            self.get_logger().info(f"[{name}] GPU after Cutie init: {_gpu_mem()}")
 
             sess = ObjectSession(
                 object_name=name,
@@ -327,7 +386,8 @@ class FoundationPoseCoordinator(Node):
         self._target_pub.publish(msg)
 
     def _publish_cutie(self, name: str, pos_cam: np.ndarray, stamp,
-                       bbox_dims: Optional[list] = None):
+                       bbox_dims: Optional[list] = None,
+                       orientation: Optional[np.ndarray] = None):
         msg = ObjectPoseArray()
         msg.header.stamp = stamp
         msg.header.frame_id = self._camera_frame
@@ -337,10 +397,17 @@ class FoundationPoseCoordinator(Node):
         obj.pose.position.x = float(pos_cam[0])
         obj.pose.position.y = float(pos_cam[1])
         obj.pose.position.z = float(pos_cam[2])
-        obj.pose.orientation.x = 0.0
-        obj.pose.orientation.y = 0.0
-        obj.pose.orientation.z = 0.0
-        obj.pose.orientation.w = 1.0
+        if orientation is not None:
+            q = _rotmat_to_quat(orientation)
+            obj.pose.orientation.x = q[0]
+            obj.pose.orientation.y = q[1]
+            obj.pose.orientation.z = q[2]
+            obj.pose.orientation.w = q[3]
+        else:
+            obj.pose.orientation.x = 0.0
+            obj.pose.orientation.y = 0.0
+            obj.pose.orientation.z = 0.0
+            obj.pose.orientation.w = 1.0
 
         if bbox_dims is not None and len(bbox_dims) >= 3:
             obj.dimensions = [float(bbox_dims[0]), float(bbox_dims[1]),
@@ -378,13 +445,39 @@ class FoundationPoseCoordinator(Node):
         msg.header.stamp = stamp
         self._debug_pub.publish(msg)
 
+    def _remove_session(self, sid: str) -> None:
+        sess = self._sessions.pop(sid, None)
+        if sess is None:
+            return
+        try:
+            sess.fp_host.close()
+        except Exception:
+            pass
+        try:
+            sess.cutie.reset()
+        except Exception:
+            pass
+
+    def _remove_session_by_name(self, name: str) -> None:
+        for sid, sess in list(self._sessions.items()):
+            if sess.object_name == name:
+                self.get_logger().info(f"[{name}] replacing existing session {sid}")
+                self._remove_session(sid)
+
     def destroy_node(self) -> bool:
         for sess in self._sessions.values():
             try:
                 sess.fp_host.close()
             except Exception:
                 pass
+            try:
+                sess.cutie.reset()
+            except Exception:
+                pass
         self._fp_executor.shutdown(wait=False)
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        gc.collect()
         return super().destroy_node()
 
 
