@@ -11,7 +11,7 @@ def generate_launch_description():
     default_yaml = os.path.join(pkg_share, "config", "object_pose.yaml")
     calib_json = os.path.join(
         get_package_share_directory('object_pose_pkg'),
-        'json/2026-06-09_22-18-43_calibration_cambase.json'
+        'json/2026-06-09_22-18-43_calibration.json'
     )
     params_file_arg = DeclareLaunchArgument(
         "params_file",

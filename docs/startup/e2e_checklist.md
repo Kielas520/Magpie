@@ -87,7 +87,7 @@ ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
   - 验证: `ros2 topic hz /camera/color/image_raw` → ~30Hz
   - 或简化为 720P 测试: `-p color_resolution:=720P -p fps:=15`
 
-- [ ] **标定** (conda): `ros2 run object_pose_pkg calibration_visualizer --ros-args -p calibration_json:="$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/json/2026-07-05_20-26-24_calibration_cambase.json" -p camera_frame:=rgb_camera_link`
+- [ ] **标定** (conda): `ros2 run object_pose_pkg calibration_visualizer --ros-args -p calibration_json:="$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/json/2026-07-05_20-26-24_calibration.json" -p camera_frame:=rgb_camera_link`
   - 验证: `ros2 run tf2_tools view_frames` → camera_base → base_link 连线存在
 
 - [ ] **VLM** (conda): `ros2 run vlm_engine_pkg vlm_engine`

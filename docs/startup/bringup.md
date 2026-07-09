@@ -163,7 +163,7 @@ ros2 topic hz /camera/depth/image_raw
 ```bash
 ros2 run object_pose_pkg calibration_visualizer --ros-args \
   --params-file "$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/config/object_pose.yaml" \
-  -p calibration_json:="$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/json/2026-07-05_20-26-24_calibration_cambase.json" \
+  -p calibration_json:="$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/json/2026-07-05_20-26-24_calibration.json" \
   -p camera_frame:=rgb_camera_link
 ```
 
