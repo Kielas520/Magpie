@@ -70,6 +70,8 @@ class FoundationPoseClient:
         self.close()
 
     def _send_recv(self, msg: dict, timeout_ms: Optional[int] = None) -> dict:
+        if self._sock is None:
+            raise ServiceError("socket closed")
         if timeout_ms is not None:
             self._sock.setsockopt(zmq.RCVTIMEO, timeout_ms)
         try:

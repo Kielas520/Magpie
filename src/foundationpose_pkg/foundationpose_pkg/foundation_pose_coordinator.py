@@ -18,7 +18,7 @@ from cv_bridge import CvBridge
 from tf2_ros import Buffer, TransformListener
 from scipy.spatial.transform import Rotation as R
 
-from magpie_interfaces.srv import InitFoundationPose
+from magpie_interfaces.srv import InitFoundationPose, StopTracking
 from magpie_interfaces.msg import ObjectPoseArray, ObjectPose
 
 from .fp_client import FoundationPoseClient, ServiceError
@@ -149,6 +149,9 @@ class FoundationPoseCoordinator(Node):
 
         self._init_srv = self.create_service(
             InitFoundationPose, "/foundation_pose/init", self._init_callback)
+
+        self._stop_srv = self.create_service(
+            StopTracking, "/foundation_pose/stop", self._stop_callback)
 
         self._tf_buffer = Buffer()
         self._tf_listener = TransformListener(self._tf_buffer, self)
@@ -296,6 +299,8 @@ class FoundationPoseCoordinator(Node):
     def _do_fp_track(self, sid: str, sess: ObjectSession,
                      rgb: np.ndarray, depth: np.ndarray,
                      K: np.ndarray, stamp):
+        if getattr(sess.fp_host, '_sock', None) is None:
+            return
         init_pose = sess.last_fp_pose
         cutie_pos = sess.cutie_last_pos.copy() if sess.cutie_last_pos is not None else None
 
@@ -311,9 +316,6 @@ class FoundationPoseCoordinator(Node):
             result = None
 
         if result is not None:
-            if cutie_pos is not None:
-                result = result.copy()
-                result[:3, 3] = cutie_pos
             sess.last_fp_pose = result
             timing = getattr(sess.fp_host, "_last_timing", {})
             self.get_logger().info(
@@ -485,6 +487,14 @@ class FoundationPoseCoordinator(Node):
         response.success = len(response.session_ids) > 0
         response.message = f"initialized {len(response.session_ids)}/{n} objects"
         self.get_logger().info(response.message)
+        return response
+
+    def _stop_callback(self, request, response):
+        for sid in list(self._sessions.keys()):
+            self._remove_session(sid)
+        self.get_logger().info(f"FoundationPose stop: removed all sessions")
+        response.success = True
+        response.message = "all sessions removed"
         return response
 
     # ------------------------------------------------------------
@@ -758,8 +768,5 @@ def main(args=None):
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
-
-
 if __name__ == "__main__":
     main()

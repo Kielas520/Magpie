@@ -70,15 +70,27 @@
     "49975e00abfce621": "cardboard_box",
     "9f456da0ef52c942": "cardboard_box",
     "1b96014b772275c1": "cardboard_box",
-    "7f3f9c5a356cd5c9": "cardboard_box"
+    "7f3f9c5a356cd5c9": "cardboard_box",
+    "76fd10e472d64164": "cardboard_box",
+    "fd615f08be9bf53f": "cardboard_box",
+    "e202f51c69d5c5ec": "cardboard_box",
+    "5034df907a6d8be2": "cardboard_box",
+    "b3818039b0616c49": "cardboard_box",
+    "10694270f1441f91": "cardboard_box",
+    "e2be9ec22ddff43b": "cardboard_box",
+    "842843efa4141d8a": "cardboard_box",
+    "cbddc924cabf05bd": "cardboard_box",
+    "831ff81a57aa3f25": "cardboard_box",
+    "03999a0f677156e5": "cardboard_box",
+    "9283a8fc6c481501": "cardboard_box"
   },
   "cardboard_box": {
-    "key": "7f3f9c5a356cd5c9",
+    "key": "9283a8fc6c481501",
     "mesh_path": "289d0bfd8906c894.glb",
     "dims": [
-      0.11146501079201698,
-      0.11729323491454124,
-      0.16575594246387482
+      0.09643776342272758,
+      0.10148024931550026,
+      0.14340941607952118
     ]
   }
 }

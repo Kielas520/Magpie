@@ -611,10 +611,6 @@ def main(args=None) -> None:
             node.destroy_node()
         except Exception:  # noqa: BLE001
             pass
-        try:
-            rclpy.shutdown()
-        except Exception:  # noqa: BLE001
-            pass
 
 
 if __name__ == "__main__":

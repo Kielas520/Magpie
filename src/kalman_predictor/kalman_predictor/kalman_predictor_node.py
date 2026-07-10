@@ -76,7 +76,7 @@ class KalmanPredictorNode(Node):
 
         self._stopped = False
         self._stop_time = 0.0
-        self._stop_resume_timeout = 3.0
+        self._stop_resume_timeout = 0.0
         self._pred_log_cnt = 0
 
         qos = QoSProfile(reliability=ReliabilityPolicy.RELIABLE,
@@ -206,7 +206,8 @@ class KalmanPredictorNode(Node):
             z_pos = np.array([obj.pose.position.x, obj.pose.position.y,
                               obj.pose.position.z], dtype=np.float64)
 
-            dist = np.linalg.norm(z_pos - kf.X[np.array([0, 2, 4])])
+            pred = z_pos - (kf.X[np.array([0, 2, 4])] + kf.X[np.array([12, 13, 14])])
+            dist = np.linalg.norm(pred)
             self._check_innovation_recovery(name, kf, dist)
 
             dt = now - self._last_predict_time.get(name, now)
@@ -458,8 +459,5 @@ def main(args=None):
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
-
-
 if __name__ == "__main__":
     main()

@@ -121,14 +121,12 @@ class VlmRobotNode(Node):
         preset_pose_msg = String()
         preset_pose_msg.data = "grasp_pose"
         self.preset_pose_pub.publish(preset_pose_msg)
-        time.sleep(2)
 
         prompt = request.command
         self.get_logger().info(f"收到指令: {prompt}\n")
 
         #机器人进入抓取姿态
         self.get_logger().info("指令解析中...")
-        time.sleep(1)
 
         # 将当前帧编码为 Base64
         _, buffer = cv2.imencode('.jpg', self.current_frame)
@@ -169,28 +167,31 @@ class VlmRobotNode(Node):
         self.image_pub.publish(debug_msg)
         self.get_logger().info("已发布调试图像到 /vlm/debug_image")
 
-        if objs and len(objs) > 0:
-            self._init_foundation_pose(objs)
-        # 先构造并返回 /vlm/task_command 的响应（让调用方尽快拿到 LLM 结果）
         response.success = True
         response.result_json = result_json_str
         response.message = ''
 
-        # foundation_pose init 完成后才发送任务到 planner，保证 planner 的 warmup 有真实数据
-        self.executor_task_pub.publish(String(data=result_json_str))
-        self.get_logger().info("已发送任务到 /executor/task_json")
+        if objs and len(objs) > 0:
+            self._init_foundation_pose_async(objs, result_json_str)
+        else:
+            self.executor_task_pub.publish(String(data=result_json_str))
+            self.get_logger().info("已发送任务到 /executor/task_json")
 
         return response
 
     def _on_executor_state(self, msg: String):
         self.get_logger().info(f'[Executor 状态] {msg.data}')
 
-    def _init_foundation_pose(self, objs):
+    def _init_foundation_pose_async(self, objs, task_json_str):
         if not self.fp_init_client.wait_for_service(timeout_sec=2.0):
-            self.get_logger().warning("FoundationPose init 服务不可用")
+            self.get_logger().warning("FoundationPose init 服务不可用, 直接发送任务")
+            self.executor_task_pub.publish(String(data=task_json_str))
+            self.get_logger().info("已发送任务到 /executor/task_json")
             return
         if self.current_frame_msg is None:
-            self.get_logger().warning("没有可用帧")
+            self.get_logger().warning("没有可用帧, 直接发送任务")
+            self.executor_task_pub.publish(String(data=task_json_str))
+            self.get_logger().info("已发送任务到 /executor/task_json")
             return
 
         h, w = self.current_frame.shape[:2]
@@ -225,20 +226,24 @@ class VlmRobotNode(Node):
         request.frame = self.current_frame_msg
         request.object_names = object_names
         request.bboxes_xywh = bboxes_flat
-        request.mesh_paths = [""] * len(object_names)  # TODO: mesh mapping
+        request.mesh_paths = [""] * len(object_names)
 
         self.get_logger().info(f"发起 FoundationPose 初始化: {len(object_names)} 对象")
         future = self.fp_init_client.call_async(request)
-        rclpy.spin_until_future_complete(self, future, timeout_sec=120.0)
+        future.add_done_callback(lambda fut: self._on_fp_init_done(fut, task_json_str))
+
+    def _on_fp_init_done(self, future, task_json_str):
         try:
             resp = future.result()
             if resp is not None and resp.success:
                 self.get_logger().info(f"FoundationPose init OK: {resp.message}")
             else:
-                msg = resp.message if resp is not None else "timeout"
+                msg = resp.message if resp is not None else "unknown"
                 self.get_logger().warning(f"FoundationPose init failed: {msg}")
         except Exception as e:
             self.get_logger().warning(f"FoundationPose init error: {e}")
+        self.executor_task_pub.publish(String(data=task_json_str))
+        self.get_logger().info("已发送任务到 /executor/task_json")
 
 def main(args=None):
     rclpy.init(args=args)
@@ -251,7 +256,3 @@ def main(args=None):
         pass
     finally:
         node.destroy_node()
-        try:
-            rclpy.shutdown()
-        except Exception:
-            pass

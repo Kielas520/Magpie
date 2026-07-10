@@ -331,6 +331,8 @@ class GlobalPlannerNode(Node):
             StopTracking, '/kalman/stop')
         self._object_pose_stop_client = self.create_client(
             StopTracking, '/object_pose/stop')
+        self._fp_stop_client = self.create_client(
+            StopTracking, '/foundation_pose/stop')
 
         self._task_sub = self.create_subscription(
             String, self.p('task_json_topic'), self._on_task, 10,
@@ -407,6 +409,13 @@ class GlobalPlannerNode(Node):
             req_o.session_id = ''
             future_o = self._object_pose_stop_client.call_async(req_o)
             future_o.add_done_callback(self._on_object_pose_stopped)
+
+        if self._fp_stop_client.service_is_ready():
+            req_f = StopTracking.Request()
+            req_f.session_id = ''
+            future_f = self._fp_stop_client.call_async(req_f)
+        else:
+            self.get_logger().debug('FP stop service not available, skip')
 
     def _on_tracking_stopped(self, future):
         try:
@@ -975,6 +984,9 @@ class GlobalPlannerNode(Node):
             self._set_state(State.GRIPPING)
         elif action_type == 'release':
             self._set_state(State.RELEASING)
+        elif action_type == 'moveOut':
+            self.get_logger().info(f'moveOut: skip (no target)')
+            self._advance_act()
         else:
             self.get_logger().warning(f'Unknown act: {action_type}, skip')
             self._advance_act()
@@ -1003,10 +1015,8 @@ class GlobalPlannerNode(Node):
         self._gohome_pub_count = 0
         
         # 3. Immediately transition to GOHOME state to stop current movement and go home.
-        #    Always stop tracking here — with FoundationPose coordinator, VLM calls
-        #    /foundation_pose/init (async), so stale Kalman data must be cleared for
-        #    warmup to wait for fresh coordinator output.
-        self._set_state(State.GOHOME, stop_tracking=True)
+        #    Don't stop tracking — the new task needs the Kalman/FP to keep running.
+        self._set_state(State.GOHOME, stop_tracking=False)
 
     def _on_gripper_status(self, msg: String):
         m = re.search(r'位置=(\d+)', msg.data)
@@ -1090,8 +1100,5 @@ def main(args=None):
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
-
-
 if __name__ == '__main__':
     main()
