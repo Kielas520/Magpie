@@ -138,6 +138,7 @@ class FoundationPoseClient:
         rgb: np.ndarray,
         depth_mm: np.ndarray,
         mask: np.ndarray,
+        register_iterations: int = 10,
     ) -> tuple[np.ndarray, list]:
         msg = {
             "cmd": "register",
@@ -150,6 +151,7 @@ class FoundationPoseClient:
             "depth_h": depth_mm.shape[0],
             "depth_w": depth_mm.shape[1],
             "mask": self.encode_mask(mask),
+            "register_iterations": register_iterations,
         }
         resp = self._check_ok(self._send_recv(msg), "register")
         return self.decode_pose(resp["pose"]), resp.get("bbox", None)

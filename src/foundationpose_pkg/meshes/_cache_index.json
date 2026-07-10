@@ -19,15 +19,19 @@
     "fb443c9cb9107c06": "chili",
     "2142d0e86e8f9d16": "chili",
     "0183496700cd9f11": "chili",
-    "a0702a79b4eb4154": "chili"
+    "a0702a79b4eb4154": "chili",
+    "abf553757fe253cf": "cardboard_box",
+    "76d0a0fa04313bbb": "cardboard_box",
+    "55a1a6e70bd2177f": "cardboard_box",
+    "1752dc0861e801df": "cardboard_box"
   },
   "cardboard_box": {
-    "key": "a1ff537806500fd3",
+    "key": "1752dc0861e801df",
     "mesh_path": "289d0bfd8906c894.glb",
     "dims": [
-      0.104151651263237,
-      0.10959747061133385,
-      0.15488047897815704
+      0.11565057188272476,
+      0.12169764563441277,
+      0.17198015004396439
     ]
   }
 }

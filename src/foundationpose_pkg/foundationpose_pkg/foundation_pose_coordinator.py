@@ -45,6 +45,7 @@ class ObjectSession:
     last_fp_pose: Optional[np.ndarray] = None
     bbox_dims: Optional[list] = None
     fp_divergence_count: int = 0
+    fp_track_count: int = 0
 
 
 def mask_to_camera_point(mask: np.ndarray, depth_mm: np.ndarray,
@@ -75,7 +76,10 @@ class FoundationPoseCoordinator(Node):
         self.declare_parameter("samhq_url", "http://192.168.10.242:9003")
         self.declare_parameter("fp_address", "tcp://192.168.10.242:5555")
         self.declare_parameter("fp_interval", 0.2)
+        self.declare_parameter("fp_divergence_threshold_m", 0.15)
+        self.declare_parameter("fp_divergence_max_count", 8)
         self.declare_parameter("fp_register_timeout_ms", 60000)
+        self.declare_parameter("fp_register_iterations", 10)
         self.declare_parameter("hunyuan3d_url", "http://192.168.10.242:18081")
         self.declare_parameter("hunyuan3d_timeout", 600.0)
         self.declare_parameter("cutie_seg_threshold", 0.1)
@@ -93,11 +97,16 @@ class FoundationPoseCoordinator(Node):
         self.declare_parameter("gravity_frame", "base_link")
         self.declare_parameter("gravity_direction", [0.0, 0.0, 1.0])
         self.declare_parameter("gravity_snap_threshold_deg", 30.0)
+        self.declare_parameter("fp_warmup_ping_retries", 20)
+        self.declare_parameter("fp_warmup_ping_interval", 3.0)
 
         self._samhq_url = self.get_parameter("samhq_url").value
         self._fp_addr = self.get_parameter("fp_address").value
         self._fp_interval = self.get_parameter("fp_interval").value
+        self._fp_divergence_threshold = self.get_parameter("fp_divergence_threshold_m").value
+        self._fp_divergence_max = int(self.get_parameter("fp_divergence_max_count").value)
         self._fp_register_timeout = self.get_parameter("fp_register_timeout_ms").value
+        self._fp_register_iterations = int(self.get_parameter("fp_register_iterations").value)
         self._cutie_threshold = self.get_parameter("cutie_seg_threshold").value
         self._cutie_max_internal_size = int(self.get_parameter("cutie_max_internal_size").value)
         self.get_logger().info(f"cutie_max_internal_size={self._cutie_max_internal_size}")
@@ -109,6 +118,8 @@ class FoundationPoseCoordinator(Node):
             self.get_parameter("gravity_direction").value, dtype=np.float64)
         self._gravity_snap_threshold = np.deg2rad(
             self.get_parameter("gravity_snap_threshold_deg").value)
+        self._fp_warmup_ping_retries = self.get_parameter("fp_warmup_ping_retries").value
+        self._fp_warmup_ping_interval = self.get_parameter("fp_warmup_ping_interval").value
 
         self._cam_K: Optional[np.ndarray] = None
         self._latest_rgb: Optional[np.ndarray] = None
@@ -227,7 +238,7 @@ class FoundationPoseCoordinator(Node):
                                         sess.bbox_dims, orientation=fp_rot)
 
             now = time.monotonic()
-            if sess.fp_divergence_count >= 5 and not sess.fp_pending:
+            if sess.fp_divergence_count >= self._fp_divergence_max and not sess.fp_pending:
                 self.get_logger().warn(
                     f"[{sess.object_name}] FP diverged ({sess.fp_divergence_count}x), "
                     f"triggering re-register")
@@ -242,6 +253,11 @@ class FoundationPoseCoordinator(Node):
                 sess.fp_pending = True
                 sess.last_fp_fired = now
                 cutie_snap = sess.cutie_last_pos.copy() if sess.cutie_last_pos is not None else None
+                if sess.fp_track_count % 30 == 0:
+                    self.get_logger().info(
+                        f"[{sess.object_name}] FP track #{sess.fp_track_count} "
+                        f"(cutie_snap={'yes' if cutie_snap is not None else 'no'})")
+                sess.fp_track_count += 1
                 self._fp_executor.submit(
                     self._do_fp_track, sid, sess, rgb.copy(),
                     depth.copy(), K.copy(), stamp, cutie_snap)
@@ -270,7 +286,8 @@ class FoundationPoseCoordinator(Node):
         try:
             result = sess.fp_host.track_one(
                 sid, K, rgb, depth, init_pose)
-        except Exception:
+        except Exception as e:
+            self.get_logger().error(f"[{sess.object_name}] FP track_one error: {e}", throttle_duration_sec=5.0)
             result = None
 
         if result is not None:
@@ -281,7 +298,7 @@ class FoundationPoseCoordinator(Node):
             if cutie_now is not None:
                 fp_pos = result[:3, 3]
                 dist = np.linalg.norm(fp_pos - cutie_now)
-                if dist > 0.10:
+                if dist > self._fp_divergence_threshold:
                     sess.fp_divergence_count += 1
                 else:
                     sess.fp_divergence_count = max(0, sess.fp_divergence_count - 1)
@@ -295,7 +312,8 @@ class FoundationPoseCoordinator(Node):
         try:
             depth_mm = depth.astype(np.uint16)
             pose, _ = sess.fp_host.register(
-                sid, sess.mesh_path, K, rgb, depth_mm, mask)
+                sid, sess.mesh_path, K, rgb, depth_mm, mask,
+                register_iterations=self._fp_register_iterations)
             sess.last_fp_pose = pose
             sess.cutie_pos_at_last_fp = sess.cutie_last_pos
             sess.fp_divergence_count = 0
@@ -375,11 +393,34 @@ class FoundationPoseCoordinator(Node):
             except Exception:
                 pass
 
-            # 3. FP register
+            # 3. FP register (wait for server to be ready first)
             sid = uuid.uuid4().hex[:12]
+
+            fp_ready = False
+            for attempt in range(self._fp_warmup_ping_retries):
+                fp = FoundationPoseClient(self._fp_addr, timeout_ms=2000)
+                try:
+                    if fp.ping():
+                        self.get_logger().info(
+                            f"[{name}] FP server ready after {attempt + 1} ping(s)")
+                        fp_ready = True
+                        break
+                except Exception:
+                    pass
+                fp.close()
+                self.get_logger().info(
+                    f"[{name}] waiting for FP server... ({attempt + 1}/{self._fp_warmup_ping_retries})",
+                    throttle_duration_sec=5)
+                time.sleep(self._fp_warmup_ping_interval)
+            if not fp_ready:
+                self.get_logger().warn(
+                    f"[{name}] FP server not reachable after {self._fp_warmup_ping_retries} pings")
+                continue
+
             fp = FoundationPoseClient(self._fp_addr, self._fp_register_timeout)
             try:
-                pose, _ = fp.register(sid, mesh_path, K, rgb, depth_mm_val, mask)
+                pose, _ = fp.register(sid, mesh_path, K, rgb, depth_mm_val, mask,
+                                       register_iterations=self._fp_register_iterations)
             except Exception as e:
                 self.get_logger().warn(f"[{name}] FP register failed: {e}")
                 fp.close()

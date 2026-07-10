@@ -169,7 +169,6 @@ class VlmRobotNode(Node):
         self.image_pub.publish(debug_msg)
         self.get_logger().info("已发布调试图像到 /vlm/debug_image")
 
-        # 如果检测到对象，单次调用 tracking 服务，传入本批全部对象（服务端会先关掉上次全部追踪器再创建本次的）
         if objs and len(objs) > 0:
             self._init_foundation_pose(objs)
         # 先构造并返回 /vlm/task_command 的响应（让调用方尽快拿到 LLM 结果）

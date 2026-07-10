@@ -74,6 +74,7 @@ _init_callback(object_names, bboxes_xywh)
     ├── _do_samhq(session): SAM-HQ 分割 → mask
     ├── _do_hunyuan3d(session): 检查缓存 → 生成/加载 mesh
     ├── _do_glb_convert(session): GLB → OBJ + 缩放
+    ├── _do_fp_warmup(session): Ping 轮询等待 FP 服务就绪 (最多 20 次, 间隔 3s)
     ├── _do_fp_register(session): FP register → 6D pose
     ├── _do_gravity_snap(session): 重力修正 (可选)
     ├── _do_cutie_init(session): Cutie 初始化
@@ -94,6 +95,8 @@ _init_callback(object_names, bboxes_xywh)
 | `cutie_max_internal_size` | `480` | Cutie 内部分辨率 |
 | `gravity_snap` | `true` | 是否重力修正 |
 | `gravity_snap_threshold_deg` | `30.0` | Snap 最大偏离角 |
+| `fp_warmup_ping_retries` | `20` | 预热 ping 最大尝试次数 |
+| `fp_warmup_ping_interval` | `3.0` | 预热 ping 间隔 (s) |
 
 ### 2.4 发布的 Topics
 
@@ -117,3 +120,4 @@ _init_callback(object_names, bboxes_xywh)
 3. **代码重复**: `wsh_fdt_client/remote_client.py` 与 `remote_foundation_pose_client.py` 功能重复
 4. **无 VLM 跟踪质量评估**: CLAUDE.md 原始设计中描述的 VLM-based tracking quality check 未实现
 5. **无自动重连**: ZMQ 断连后无 exponential backoff 重连机制
+6. **FP 服务器预热问题**: FP 服务器启动后端口就绪但模型加载中，首帧 register 超时 → 已在 register 前增加 ping 轮询等待 (2026-07-10)

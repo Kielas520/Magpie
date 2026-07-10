@@ -1,6 +1,25 @@
 # 开发变更日志
 
-> 最近更新: 2026-07-09
+> 最近更新: 2026-07-10
+
+---
+
+## 2026-07-10 — FP 预热等待机制
+
+### FoundationPose Coordinator
+
+- **预热 Ping 轮询**：`_init_callback` 中 register 前新增 `fp_warmup_ping_retries` 次 ping 轮询（默认 20 次，间隔 3 秒）
+  - 用 2 秒超时的 `fp.ping()` 检测服务器就绪，避免服务器预热期间直接进入 5 分钟 register 超时
+  - 日志带 `throttle_duration_sec` 限流，避免刷屏
+  - 全部 ping 失败后跳过该物体而非卡死
+- **新增参数**：
+  - `fp_warmup_ping_retries`（默认 20）：预热 ping 最大尝试次数
+  - `fp_warmup_ping_interval`（默认 3.0）：ping 间隔（秒）
+
+### 受影响文件
+
+- 修改：`foundation_pose_coordinator.py`、`foundation_pose.yaml`
+- 文档：更新 `CLAUDE.md`（参数表、生命周期、已知问题）
 
 ---
 

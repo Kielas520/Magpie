@@ -28,7 +28,7 @@
     max_jump_dist: 1.0
 
     # 坐标系
-    camera_frame: "camera_color_optical_frame"
+    camera_frame: "rgb_camera_link"
     base_frame: "base_link"
 
     # 话题

@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>k4a_ros2_bridge</name>
+  <version>0.1.0</version>
+  <description>Azure Kinect DK → ROS 2 bridge (C++, native K4A SDK)</description>
+  <maintainer email="zun@example.com">zun</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>libopencv-dev</depend>
+  <depend>libk4a1.4-dev</depend>
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
