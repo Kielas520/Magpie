@@ -10,7 +10,8 @@
     q_vel_xy: 0.2
     q_vel_z: 0.2
 
-    # FP 观测噪声 — 仅做 RPY 修正（不参与位置估计）
+    # FP 6D 观测噪声 — 位置 + 旋转 (位置为 Cutie offset 提供锚点)
+    r_fp_xyz: 0.01
     r_fp_rot: 0.01
 
     # 旋转过程噪声

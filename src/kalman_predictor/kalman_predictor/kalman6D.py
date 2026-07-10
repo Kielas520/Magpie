@@ -30,6 +30,7 @@ class Kalman6D:
 
     Measurement sources:
       update_6d(pos, quat)  — FoundationPose 6D pose (camera frame)
+      update_rotation(quat) — FoundationPose rotation only (camera frame)
       update_xyz(pos)       — Cutie+mask+depth 3D point (camera frame)
     """
 
@@ -126,6 +127,31 @@ class Kalman6D:
                 Y[i] += 2.0 * np.pi
 
         _fast_ekf_update_inplace(self.X, self.P, H_rot, R_rot, Y, self.I_15)
+
+    # ---------------------------------------------------------------
+    #  Update — FoundationPose 6D (pos + rot)
+    #    FP measures mesh origin, no offset involved
+    # ---------------------------------------------------------------
+
+    def update_6d(self, z_pos: np.ndarray, z_quat: np.ndarray,
+                  meas_noise_xyz: float = 0.01,
+                  meas_noise_rot: float = 0.01):
+        z_euler = self.quat_to_euler(z_quat)
+        Z = np.array([z_pos[0], z_pos[1], z_pos[2],
+                      z_euler[0], z_euler[1], z_euler[2]], dtype=np.float64)
+
+        self.R_6d.fill(0.0)
+        self.R_6d[0, 0] = self.R_6d[1, 1] = self.R_6d[2, 2] = meas_noise_xyz ** 2
+        self.R_6d[3, 3] = self.R_6d[4, 4] = self.R_6d[5, 5] = meas_noise_rot ** 2
+
+        Y = Z - self.H_6d @ self.X
+        for i in range(3, 6):
+            while Y[i] > np.pi:
+                Y[i] -= 2.0 * np.pi
+            while Y[i] < -np.pi:
+                Y[i] += 2.0 * np.pi
+
+        _fast_ekf_update_inplace(self.X, self.P, self.H_6d, self.R_6d, Y, self.I_15)
 
     # ---------------------------------------------------------------
     #  Update — Cutie 3D position  (x+ox, y+oy, z+oz)

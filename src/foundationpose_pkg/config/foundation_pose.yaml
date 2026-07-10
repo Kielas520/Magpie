@@ -16,5 +16,8 @@
     fp_warmup_ping_interval: 3.0
 
     cutie_max_internal_size: 480
+    cutie_fast: false
+    debug_timing: true
+    debug_display: true
     gravity_snap: true
     gravity_snap_threshold_deg: 30.0

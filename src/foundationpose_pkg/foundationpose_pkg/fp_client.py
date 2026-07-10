@@ -1,6 +1,7 @@
 import base64
 import json
 import logging
+import time
 from io import BytesIO
 from typing import Optional
 
@@ -39,6 +40,7 @@ class FoundationPoseClient:
         self._ctx = zmq.Context.instance()
         self._sock: Optional[zmq.Socket] = None
         self._sock_timeout_ms = timeout_ms
+        self._last_timing: dict = {}
         self._connect()
 
     def _connect(self) -> None:
@@ -164,6 +166,7 @@ class FoundationPoseClient:
         depth_mm: np.ndarray,
         init_pose: Optional[np.ndarray] = None,
     ) -> np.ndarray:
+        t0 = time.perf_counter()
         msg = {
             "cmd": "track_one",
             "session_id": session_id,
@@ -175,7 +178,14 @@ class FoundationPoseClient:
         }
         if init_pose is not None:
             msg["init_pose"] = self.encode_pose(init_pose)
+        t_encode = time.perf_counter() - t0
         resp = self._check_ok(self._send_recv(msg, timeout_ms=5000), "track_one")
+        t_total = time.perf_counter() - t0
+        self._last_timing = {
+            "encode_ms": t_encode * 1000,
+            "zmq_ms": (t_total - t_encode) * 1000,
+            "total_ms": t_total * 1000,
+        }
         return self.decode_pose(resp["pose"])
 
     def track_seq(

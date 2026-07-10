@@ -23,15 +23,33 @@
     "abf553757fe253cf": "cardboard_box",
     "76d0a0fa04313bbb": "cardboard_box",
     "55a1a6e70bd2177f": "cardboard_box",
-    "1752dc0861e801df": "cardboard_box"
+    "1752dc0861e801df": "cardboard_box",
+    "0229b771cae7d4b9": "cardboard_box",
+    "fb884c81ee659057": "cardboard_box",
+    "86cfce33ad3c6f99": "cardboard_box",
+    "0b33bab93447a318": "cardboard_box",
+    "ce44ca5c3d13bfd6": "cardboard_box",
+    "9751ee88fd51fbb2": "cardboard_box",
+    "6f40e465c73b637c": "cardboard_box",
+    "c6c61184e19e9c38": "cardboard_box",
+    "8983a9428625b25b": "cardboard_box",
+    "ae6339e0873fa29f": "cardboard_box",
+    "584dcb2bf90373b9": "cardboard_box",
+    "cb797bfe572c84f8": "cardboard_box",
+    "e110385949db5fb4": "cardboard_box",
+    "d98d30c1b919a927": "cardboard_box",
+    "fed90eb4142f0f65": "cardboard_box",
+    "568e2e08622f4ae9": "cardboard_box",
+    "9359a5fc9ded9243": "cardboard_box",
+    "2052fc86cf1b0567": "cardboard_box"
   },
   "cardboard_box": {
-    "key": "1752dc0861e801df",
+    "key": "2052fc86cf1b0567",
     "mesh_path": "289d0bfd8906c894.glb",
     "dims": [
-      0.11565057188272476,
-      0.12169764563441277,
-      0.17198015004396439
+      0.09708955511450768,
+      0.10216612368822098,
+      0.1443786770105362
     ]
   }
 }

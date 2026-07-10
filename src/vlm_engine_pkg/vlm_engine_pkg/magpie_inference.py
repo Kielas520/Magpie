@@ -176,7 +176,7 @@ class VlmRobotNode(Node):
         response.result_json = result_json_str
         response.message = ''
 
-        # fire-and-forget 发布到 global_planner
+        # foundation_pose init 完成后才发送任务到 planner，保证 planner 的 warmup 有真实数据
         self.executor_task_pub.publish(String(data=result_json_str))
         self.get_logger().info("已发送任务到 /executor/task_json")
 
@@ -229,18 +229,16 @@ class VlmRobotNode(Node):
 
         self.get_logger().info(f"发起 FoundationPose 初始化: {len(object_names)} 对象")
         future = self.fp_init_client.call_async(request)
-
-        def _done(fut):
-            try:
-                resp = fut.result()
-                if resp.success:
-                    self.get_logger().info(f"FoundationPose init OK: {resp.message}")
-                else:
-                    self.get_logger().warning(f"FoundationPose init failed: {resp.message}")
-            except Exception as e:
-                self.get_logger().warning(f"FoundationPose init error: {e}")
-
-        future.add_done_callback(_done)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=120.0)
+        try:
+            resp = future.result()
+            if resp is not None and resp.success:
+                self.get_logger().info(f"FoundationPose init OK: {resp.message}")
+            else:
+                msg = resp.message if resp is not None else "timeout"
+                self.get_logger().warning(f"FoundationPose init failed: {msg}")
+        except Exception as e:
+            self.get_logger().warning(f"FoundationPose init error: {e}")
 
 def main(args=None):
     rclpy.init(args=args)

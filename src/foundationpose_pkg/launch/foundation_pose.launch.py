@@ -46,7 +46,13 @@ def generate_launch_description():
         DeclareLaunchArgument("camera_frame", default_value="rgb_camera_link",
                               description="相机坐标系名称"),
         DeclareLaunchArgument("cutie_max_internal_size", default_value="480",
-                              description="Cutie internal resize (reduces VRAM, -1 for native)"),
+                               description="Cutie internal resize (reduces VRAM, -1 for native)"),
+        DeclareLaunchArgument("cutie_fast", default_value="false",
+                               description="Cutie fast mode: fewer mem frames, lower top_k"),
+        DeclareLaunchArgument("debug_timing", default_value="true",
+                              description="Log per-frame timing breakdown every 30 frames"),
+        DeclareLaunchArgument("debug_display", default_value="true",
+                              description="Publish debug mask and FP bbox overlay images"),
 
         # ── 0. Kinect ────────────────────────────────────────────────
         Node(
@@ -106,6 +112,15 @@ def generate_launch_description():
                     "cutie_max_internal_size": ParameterValue(
                         LaunchConfiguration("cutie_max_internal_size"),
                         value_type=int),
+                    "cutie_fast": ParameterValue(
+                        LaunchConfiguration("cutie_fast"),
+                        value_type=bool),
+                    "debug_timing": ParameterValue(
+                        LaunchConfiguration("debug_timing"),
+                        value_type=bool),
+                    "debug_display": ParameterValue(
+                        LaunchConfiguration("debug_display"),
+                        value_type=bool),
                     "depth_min_valid_pixels": 5,
                     "color_topic": "/camera/color/image_raw",
                     "depth_topic": "/camera/depth/image_raw",

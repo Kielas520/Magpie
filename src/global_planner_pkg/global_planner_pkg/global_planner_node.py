@@ -946,9 +946,11 @@ class GlobalPlannerNode(Node):
         # 2. Reset the gohome publish count so we re-publish the gohome target
         self._gohome_pub_count = 0
         
-        # 3. Immediately transition to GOHOME state to stop current movement and go home
-        # Do not stop tracking here because VLM node has just started tracking the new objects!
-        self._set_state(State.GOHOME, stop_tracking=False)
+        # 3. Immediately transition to GOHOME state to stop current movement and go home.
+        #    Always stop tracking here — with FoundationPose coordinator, VLM calls
+        #    /foundation_pose/init (async), so stale Kalman data must be cleared for
+        #    warmup to wait for fresh coordinator output.
+        self._set_state(State.GOHOME, stop_tracking=True)
 
     def _on_gripper_status(self, msg: String):
         m = re.search(r'位置=(\d+)', msg.data)

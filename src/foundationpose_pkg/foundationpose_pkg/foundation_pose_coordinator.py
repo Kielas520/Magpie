@@ -84,6 +84,9 @@ class FoundationPoseCoordinator(Node):
         self.declare_parameter("hunyuan3d_timeout", 600.0)
         self.declare_parameter("cutie_seg_threshold", 0.1)
         self.declare_parameter("cutie_max_internal_size", 480)
+        self.declare_parameter("cutie_fast", False)
+        self.declare_parameter("debug_timing", False)
+        self.declare_parameter("debug_display", True)
         self.declare_parameter("depth_min_valid_pixels", 5)
         self.declare_parameter("camera_frame", "rgb_camera_link")
         self.declare_parameter("color_topic", "/camera/color/image_raw")
@@ -109,6 +112,9 @@ class FoundationPoseCoordinator(Node):
         self._fp_register_iterations = int(self.get_parameter("fp_register_iterations").value)
         self._cutie_threshold = self.get_parameter("cutie_seg_threshold").value
         self._cutie_max_internal_size = int(self.get_parameter("cutie_max_internal_size").value)
+        self._cutie_fast = self.get_parameter("cutie_fast").value
+        self._debug_timing = self.get_parameter("debug_timing").value
+        self._debug_display = self.get_parameter("debug_display").value
         self.get_logger().info(f"cutie_max_internal_size={self._cutie_max_internal_size}")
         self._depth_min_valid = self.get_parameter("depth_min_valid_pixels").value
         self._camera_frame = self.get_parameter("camera_frame").value
@@ -161,6 +167,10 @@ class FoundationPoseCoordinator(Node):
         self._debug_fp_bbox_pub = self.create_publisher(
             Image, self.get_parameter("debug_fp_bbox_topic").value, 1)
 
+        self._processing = False
+        self._new_frame = False
+        self._process_timer = self.create_timer(0.033, self._on_timer)
+
         if torch.cuda.is_available():
             self.get_logger().info(
                 f"FoundationPoseCoordinator started. "
@@ -178,14 +188,25 @@ class FoundationPoseCoordinator(Node):
     def _on_color(self, msg: Image):
         self._latest_rgb = self._bridge.imgmsg_to_cv2(msg, "bgr8")
         self._latest_rgb_header = msg.header
-        self._process_frame()
+        self._new_frame = True
 
     def _on_depth(self, msg: Image):
         self._latest_depth = self._bridge.imgmsg_to_cv2(msg, desired_encoding=msg.encoding)
         if msg.encoding in ("32FC1",):
             self._latest_depth = (self._latest_depth * 1000.0).astype(np.uint16)
 
+    def _on_timer(self):
+        if self._processing or not self._new_frame:
+            return
+        self._new_frame = False
+        self._processing = True
+        try:
+            self._process_frame()
+        finally:
+            self._processing = False
+
     def _process_frame(self):
+        t0 = time.perf_counter()
         if self._latest_rgb is None or self._latest_depth is None:
             return
         if self._cam_K is None:
@@ -198,12 +219,15 @@ class FoundationPoseCoordinator(Node):
         K = self._cam_K
         stamp = self._latest_rgb_header.stamp
 
+        t_cutie_total = 0.0
+        t_post_total = 0.0
         dead = []
         for sid, sess in list(self._sessions.items()):
             if not sess.cutie.is_initialized:
                 dead.append(sid)
                 continue
 
+            t_cutie = time.perf_counter()
             try:
                 mask = sess.cutie.track(rgb)
             except RuntimeError as e:
@@ -227,7 +251,9 @@ class FoundationPoseCoordinator(Node):
             except Exception as e:
                 self.get_logger().warn(f"Cutie track failed: {e}", throttle_duration_sec=5.0)
                 mask = None
+            t_cutie_total += time.perf_counter() - t_cutie
 
+            t_post = time.perf_counter()
             if mask is not None and mask.sum() > self._depth_min_valid:
                 sess.cutie_last_mask = mask
                 P_cam = mask_to_camera_point(mask, depth, K)
@@ -236,6 +262,7 @@ class FoundationPoseCoordinator(Node):
                     fp_rot = sess.last_fp_pose[:3, :3] if sess.last_fp_pose is not None else None
                     self._publish_cutie(sess.object_name, P_cam, stamp,
                                         sess.bbox_dims, orientation=fp_rot)
+            t_post_total += time.perf_counter() - t_post
 
             now = time.monotonic()
             if sess.fp_divergence_count >= self._fp_divergence_max and not sess.fp_pending:
@@ -262,10 +289,22 @@ class FoundationPoseCoordinator(Node):
                     self._do_fp_track, sid, sess, rgb.copy(),
                     depth.copy(), K.copy(), stamp, cutie_snap)
 
-        self._publish_debug_mask(rgb, stamp)
-        self._publish_debug_fp_bbox(rgb, stamp)
+        t_debug = time.perf_counter()
+        if self._debug_display:
+            self._publish_debug_mask(rgb, stamp)
+            self._publish_debug_fp_bbox(rgb, stamp)
+        t_debug = time.perf_counter() - t_debug
         for sid in dead:
             self._remove_session(sid)
+
+        if self._debug_timing:
+            t_total = time.perf_counter() - t0
+            self._frame_count = getattr(self, "_frame_count", 0) + 1
+            if self._frame_count % 30 == 0:
+                self.get_logger().info(
+                    f"frame #{self._frame_count} total={t_total*1e3:.1f}ms "
+                    f"cutie={t_cutie_total*1e3:.1f}ms post={t_post_total*1e3:.1f}ms "
+                    f"debug={t_debug*1e3:.1f}ms")
 
     # ------------------------------------------------------------
     #  FP async tracking
@@ -275,6 +314,7 @@ class FoundationPoseCoordinator(Node):
                      rgb: np.ndarray, depth: np.ndarray,
                      K: np.ndarray, stamp,
                      cutie_snapshot: Optional[np.ndarray] = None):
+        t0 = time.perf_counter()
         cutie_now = cutie_snapshot
         init_pose = None
         if sess.last_fp_pose is not None and sess.cutie_pos_at_last_fp is not None \
@@ -293,6 +333,11 @@ class FoundationPoseCoordinator(Node):
         if result is not None:
             sess.last_fp_pose = result
             sess.cutie_pos_at_last_fp = cutie_now
+            timing = getattr(sess.fp_host, "_last_timing", {})
+            self.get_logger().info(
+                f"[{sess.object_name}] FP track_one total={timing.get('total_ms', 0):.0f}ms "
+                f"encode={timing.get('encode_ms', 0):.0f}ms "
+                f"zmq(net+infer)={timing.get('zmq_ms', 0):.0f}ms")
             self._publish_target(sess.object_name, result, stamp,
                                  sess.bbox_dims)
             if cutie_now is not None:
@@ -396,9 +441,9 @@ class FoundationPoseCoordinator(Node):
             # 3. FP register (wait for server to be ready first)
             sid = uuid.uuid4().hex[:12]
 
+            fp = FoundationPoseClient(self._fp_addr, self._fp_register_timeout)
             fp_ready = False
             for attempt in range(self._fp_warmup_ping_retries):
-                fp = FoundationPoseClient(self._fp_addr, timeout_ms=2000)
                 try:
                     if fp.ping():
                         self.get_logger().info(
@@ -407,17 +452,16 @@ class FoundationPoseCoordinator(Node):
                         break
                 except Exception:
                     pass
-                fp.close()
                 self.get_logger().info(
                     f"[{name}] waiting for FP server... ({attempt + 1}/{self._fp_warmup_ping_retries})",
                     throttle_duration_sec=5)
                 time.sleep(self._fp_warmup_ping_interval)
             if not fp_ready:
+                fp.close()
                 self.get_logger().warn(
                     f"[{name}] FP server not reachable after {self._fp_warmup_ping_retries} pings")
                 continue
 
-            fp = FoundationPoseClient(self._fp_addr, self._fp_register_timeout)
             try:
                 pose, _ = fp.register(sid, mesh_path, K, rgb, depth_mm_val, mask,
                                        register_iterations=self._fp_register_iterations)
@@ -436,7 +480,8 @@ class FoundationPoseCoordinator(Node):
 
             self.get_logger().info(f"[{name}] GPU before Cutie init: {_gpu_mem()}")
             cutie = CutieEngine(seg_threshold=self._cutie_threshold,
-                                 max_internal_size=self._cutie_max_internal_size)
+                                 max_internal_size=self._cutie_max_internal_size,
+                                 fast=self._cutie_fast)
             try:
                 cutie.initialize(rgb, mask)
             except Exception as e:

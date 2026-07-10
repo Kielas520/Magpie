@@ -1,5 +1,4 @@
 import logging
-import warnings
 from pathlib import Path
 from typing import Optional
 
@@ -26,15 +25,15 @@ if str(_CUTIE_SRC) not in __import__("sys").path:
     __import__("sys").path.insert(0, str(_CUTIE_SRC.parent))
 
 
-def _build_eval_cfg() -> DictConfig:
+def _build_eval_cfg(fast: bool = False) -> DictConfig:
     cfg = OmegaConf.create({
         "mem_every": 5,
-        "stagger_updates": 5,
+        "stagger_updates": 10 if fast else 5,
         "chunk_size": -1,
         "max_internal_size": -1,
         "flip_aug": False,
-        "max_mem_frames": 5,
-        "top_k": 30,
+        "max_mem_frames": 3 if fast else 5,
+        "top_k": 10 if fast else 30,
         "save_aux": False,
         "use_long_term": False,
         "amp": False,
@@ -110,14 +109,17 @@ def _build_eval_cfg() -> DictConfig:
 
 
 class CutieEngine:
-    _model = None
-    _model_cfg = None
+    _models = {}
+    _configs = {}
     _device = "cuda" if torch.cuda.is_available() else "cpu"
 
-    def __init__(self, seg_threshold: float = 0.1, max_internal_size: int = 480):
+    def __init__(self, seg_threshold: float = 0.1, max_internal_size: int = 480,
+                 fast: bool = False):
         from cutie.inference.inference_core import InferenceCore
 
-        model, cfg = self._get_model()
+        self._fast = fast
+        model, cfg = self._get_model(fast)
+        self._model = model
         self._processor = InferenceCore(model, cfg=cfg)
         self._processor.max_internal_size = max_internal_size
         self._max_internal_size = max_internal_size
@@ -125,15 +127,18 @@ class CutieEngine:
         self._initialized = False
 
     @classmethod
-    def _get_model(cls):
-        if cls._model is None:
+    def _get_model(cls, fast: bool = False):
+        key = "fast" if fast else "base"
+        if key not in cls._models:
             from cutie.model.cutie import CUTIE
 
-            cfg = _build_eval_cfg()
-            cls._model_cfg = cfg
+            cfg = _build_eval_cfg(fast=fast)
+            if fast:
+                logger.info("fast mode ON: max_mem=3, top_k=10, stagger_updates=10")
+            cls._configs[key] = cfg
 
-            logger.info("loading Cutie model...")
-            cls._model = CUTIE(cfg).to(cls._device).eval()
+            logger.info("loading Cutie model (%s)...", key)
+            model = CUTIE(cfg).to(cls._device).eval()
 
             logger.info("Cutie model instantiated on %s", cls._device)
             if torch.cuda.is_available():
@@ -149,18 +154,19 @@ class CutieEngine:
                 )
             model_weights = torch.load(str(weights_path), map_location=cls._device,
                                        weights_only=False)
-            cls._model.load_weights(model_weights)
+            model.load_weights(model_weights)
             logger.info("Cutie model loaded (%.1fM params)",
-                        sum(p.numel() for p in cls._model.parameters()) / 1e6)
+                        sum(p.numel() for p in model.parameters()) / 1e6)
             if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-                logger.info("CUDA cache cleared after model load "
-                            "(allocated=%.2fG reserved=%.2fG)",
+                logger.info("GPU memory after model load: "
+                            "allocated=%.2fG reserved=%.2fG",
                             torch.cuda.memory_allocated() / 1024**3,
                             torch.cuda.memory_reserved() / 1024**3)
             del model_weights
 
-        return cls._model, cls._model_cfg
+            cls._models[key] = model
+
+        return cls._models[key], cls._configs[key]
 
     # ----------------------------------------------------------------
     #  Public API
@@ -178,8 +184,6 @@ class CutieEngine:
                 prob, segment_threshold=self._seg_threshold
             )
         self._initialized = True
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
         return mask_out.cpu().numpy().astype(np.uint8)
 
     def track(self, image_bgr: np.ndarray) -> Optional[np.ndarray]:
@@ -200,8 +204,6 @@ class CutieEngine:
     def reset(self) -> None:
         self._processor.clear_memory()
         self._initialized = False
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
 
     @property
     def is_initialized(self) -> bool:
