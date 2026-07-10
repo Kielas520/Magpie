@@ -18,7 +18,7 @@
 
     # ── 抓取: 下探 → 夹紧 → 抬升 ──
     gripper_width: 0.14               # Robotiq 2F-140 最大开口 (m)
-    ee_obj_grip_dist_tol: [0.17, 0.24]  # TCP→bbox表面欧氏距离触发范围 [min, max] (m)
+    ee_obj_grip_dist_tol: [0.22, 0.24]  # TCP→bbox表面欧氏距离触发范围 [min, max] (m)
     grip_stall_timeout: 0.5           # hit_max 时 d_surface 无新低后等待时间 (s)
     grip_target_overshoot: 0.5        # 下探目标超调量，workspace 会截停 (m)
 

@@ -196,25 +196,14 @@ class GlobalPlannerNode(Node):
         else:
             if is_on_table(obj_pos, dims, self.p('table_z')):
                 approach_dir = np.array([0.0, 0.0, -1.0], dtype=np.float64)
-                grasp_line_dir, min_width = grasp_from_bbox_projection(
+                grasp_line_dir, _ = grasp_from_bbox_projection(
                     orientation, dims, approach_dir)
-                if min_width > self.p('gripper_width'):
-                    self.get_logger().error(
-                        f'Grasp infeasible for {self._current_target_name}: '
-                        f'min hull width {min_width:.3f}m > gripper {self.p("gripper_width"):.3f}m')
-                    self._set_state(State.GOHOME)
-                    return None
             else:
                 approach_dir, _ = compute_approach_dir(
                     orientation, obj_pos, tcp_pos,
                     self.p('max_approach_tilt_deg'))
-
-                feasible, grasp_line_dir, reason = check_grasp_feasibility(
+                _, grasp_line_dir, _ = check_grasp_feasibility(
                     orientation, dims, approach_dir, self.p('gripper_width'))
-                if not feasible:
-                    self.get_logger().error(f'Grasp infeasible for {self._current_target_name}: {reason}')
-                    self._set_state(State.GOHOME)
-                    return None
 
             hit = ray_bbox_intersection(tcp_pos, obj_pos, orientation, dims)
             if hit is not None:
@@ -238,8 +227,8 @@ class GlobalPlannerNode(Node):
         approach_axis_idx = self.p('approach_axis_idx')
         if approach_axis_idx == gripper_axis:
             self.get_logger().error(
-                f'approach_axis_idx({approach_axis_idx}) must differ from gripper_axis({gripper_axis})')
-            self._set_state(State.GOHOME)
+                f'approach_axis_idx({approach_axis_idx}) must differ from gripper_axis({gripper_axis}), skip')
+            self._advance_act()
             return None
 
         grip_pos, grip_quat = build_grip_pose(
@@ -750,6 +739,23 @@ class GlobalPlannerNode(Node):
                 self._set_state(State.GOHOME)
                 return
             obj_pos, orientation, dims = result
+
+            if dims is not None and len(dims) >= 3:
+                if is_on_table(obj_pos, dims, self.p('table_z')):
+                    _, min_width = grasp_from_bbox_projection(orientation, dims, approach_dir)
+                    if min_width > self.p('gripper_width'):
+                        self.get_logger().error(
+                            f'Grasp infeasible for {self._current_target_name}: '
+                            f'min hull width {min_width:.3f}m > gripper {self.p("gripper_width"):.3f}m, skip')
+                        self._advance_act()
+                        return
+                else:
+                    feasible, _, reason = check_grasp_feasibility(
+                        orientation, dims, approach_dir, self.p('gripper_width'))
+                    if not feasible:
+                        self.get_logger().error(f'Grasp infeasible for {self._current_target_name}: {reason}, skip')
+                        self._advance_act()
+                        return
 
             with self._ee_lock:
                 ee = self._ee_pose
