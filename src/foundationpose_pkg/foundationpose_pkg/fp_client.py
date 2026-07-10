@@ -37,7 +37,7 @@ class FoundationPoseClient:
 
     def __init__(self, address: str = "tcp://127.0.0.1:5555", timeout_ms: int = 15000):
         self.address = address
-        self._ctx = zmq.Context.instance()
+        self._ctx = zmq.Context()
         self._sock: Optional[zmq.Socket] = None
         self._sock_timeout_ms = timeout_ms
         self._last_timing: dict = {}
@@ -62,6 +62,10 @@ class FoundationPoseClient:
             except Exception:
                 pass
             self._sock = None
+        try:
+            self._ctx.destroy(linger=0)
+        except Exception:
+            pass
 
     def __enter__(self):
         return self

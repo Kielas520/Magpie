@@ -1,5 +1,6 @@
 import logging
 import gc
+import os
 import time
 import uuid
 from collections import deque
@@ -723,7 +724,7 @@ class FoundationPoseCoordinator(Node):
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
         gc.collect()
-        return super().destroy_node()
+        os._exit(0)
 
 
 def _rotmat_to_quat(R: np.ndarray) -> tuple:
