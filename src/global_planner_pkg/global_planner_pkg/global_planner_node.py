@@ -32,7 +32,8 @@ from .constraint import Constraint
 from .axis_align import (compute_approach_dir,
                           check_grasp_feasibility, build_grip_pose,
                           quaternion_to_axes, ray_bbox_intersection,
-                          is_on_table, _quat_multiply)
+                          is_on_table, _quat_multiply,
+                          grasp_from_bbox_projection)
 
 
 class State(enum.Enum):
@@ -193,16 +194,27 @@ class GlobalPlannerNode(Node):
             grasp_line_dir = np.array([1.0, 0.0, 0.0], dtype=np.float64)
             contact_point = obj_pos
         else:
-            approach_dir, _ = compute_approach_dir(
-                orientation, obj_pos, tcp_pos,
-                self.p('max_approach_tilt_deg'))
+            if is_on_table(obj_pos, dims, self.p('table_z')):
+                approach_dir = np.array([0.0, 0.0, -1.0], dtype=np.float64)
+                grasp_line_dir, min_width = grasp_from_bbox_projection(
+                    orientation, dims, approach_dir)
+                if min_width > self.p('gripper_width'):
+                    self.get_logger().error(
+                        f'Grasp infeasible for {self._current_target_name}: '
+                        f'min hull width {min_width:.3f}m > gripper {self.p("gripper_width"):.3f}m')
+                    self._set_state(State.GOHOME)
+                    return None
+            else:
+                approach_dir, _ = compute_approach_dir(
+                    orientation, obj_pos, tcp_pos,
+                    self.p('max_approach_tilt_deg'))
 
-            feasible, grasp_line_dir, reason = check_grasp_feasibility(
-                orientation, dims, approach_dir, self.p('gripper_width'))
-            if not feasible:
-                self.get_logger().error(f'Grasp infeasible for {self._current_target_name}: {reason}')
-                self._set_state(State.GOHOME)
-                return None
+                feasible, grasp_line_dir, reason = check_grasp_feasibility(
+                    orientation, dims, approach_dir, self.p('gripper_width'))
+                if not feasible:
+                    self.get_logger().error(f'Grasp infeasible for {self._current_target_name}: {reason}')
+                    self._set_state(State.GOHOME)
+                    return None
 
             hit = ray_bbox_intersection(tcp_pos, obj_pos, orientation, dims)
             if hit is not None:

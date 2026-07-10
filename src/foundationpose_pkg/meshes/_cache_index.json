@@ -82,15 +82,21 @@
     "cbddc924cabf05bd": "cardboard_box",
     "831ff81a57aa3f25": "cardboard_box",
     "03999a0f677156e5": "cardboard_box",
-    "9283a8fc6c481501": "cardboard_box"
+    "9283a8fc6c481501": "cardboard_box",
+    "1798df43c5289d52": "cardboard_box",
+    "80ed626b74388a6f": "cardboard_box",
+    "b0977bb57c9e42d9": "cardboard_box",
+    "53750d1d389027b7": "cardboard_box",
+    "039b5ff427655f30": "cardboard_box",
+    "8f72aa84ae74e2b0": "cardboard_box"
   },
   "cardboard_box": {
-    "key": "9283a8fc6c481501",
+    "key": "8f72aa84ae74e2b0",
     "mesh_path": "289d0bfd8906c894.glb",
     "dims": [
-      0.09643776342272758,
-      0.10148024931550026,
-      0.14340941607952118
+      0.10713044934763082,
+      0.11273202732021839,
+      0.1593101611152115
     ]
   }
 }

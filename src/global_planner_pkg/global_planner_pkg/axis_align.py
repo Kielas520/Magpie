@@ -13,6 +13,7 @@ import math
 from typing import Optional
 
 import numpy as np
+from scipy.spatial import ConvexHull as ScipyConvexHull
 from geometry_msgs.msg import Quaternion
 
 
@@ -259,6 +260,87 @@ def check_grasp_feasibility(axes_or_quat, dims, approach_axis, gripper_width):
     return (True, grasp_x,
             f"cross-section {proj_lens[idx_sorted[0]]:.3f}m×{proj_lens[idx_sorted[1]]:.3f}m, "
             f"grasp along edge {grasp_width:.3f}m")
+
+
+# ── Table-object grasp from bbox convex-hull projection ──────────────
+
+def grasp_from_bbox_projection(orientation, dims, approach_dir):
+    """Compute grasp direction from bbox 8-vertex projection onto approach normal plane.
+
+    Projects the 8 vertices of the oriented bbox, computes their convex hull
+    in 2D, and returns the grasp direction along the shortest edge margin.
+
+    Args:
+        orientation:   object orientation quaternion.
+        dims:          [dx, dy, dz] bbox extents in metres.
+        approach_dir:  (3,) world-frame unit vector.
+
+    Returns:
+        (grasp_line_dir, min_width)
+            grasp_line_dir: (3,) world-frame unit vector for gripper opening.
+            min_width:      float — shortest edge width of the hull (m).
+    """
+    axes = quaternion_to_axes(orientation) if isinstance(orientation, Quaternion) else np.asarray(orientation, dtype=np.float64)
+    approach = np.asarray(approach_dir, dtype=np.float64)
+    approach = approach / np.linalg.norm(approach)
+    half = np.asarray(dims, dtype=np.float64) / 2.0
+
+    # generate 8 bbox vertices in world frame (relative to centre)
+    verts_3d = []
+    for ix in (-1, 1):
+        for iy in (-1, 1):
+            for iz in (-1, 1):
+                v = ix * half[0] * axes[0] + iy * half[1] * axes[1] + iz * half[2] * axes[2]
+                verts_3d.append(v)
+
+    # project onto plane ⟂ approach_dir
+    proj_3d = [v - np.dot(v, approach) * approach for v in verts_3d]
+
+    # 2D basis for the projection plane
+    if abs(approach[0]) < 0.9:
+        u = np.cross(approach, np.array([1.0, 0.0, 0.0]))
+    else:
+        u = np.cross(approach, np.array([0.0, 1.0, 0.0]))
+    u = u / np.linalg.norm(u)
+    v = np.cross(approach, u)
+    v = v / np.linalg.norm(v)
+
+    pts_2d = np.array([[np.dot(p, u), np.dot(p, v)] for p in proj_3d], dtype=np.float64)
+
+    hull = ScipyConvexHull(pts_2d)
+    hull_pts = pts_2d[hull.vertices]
+    nv = len(hull_pts)
+
+    best_width = float('inf')
+    best_dir_2d = None
+
+    for i in range(nv):
+        a = hull_pts[i]
+        b = hull_pts[(i + 1) % nv]
+        edge = b - a
+        edge_len = np.linalg.norm(edge)
+        if edge_len < 1e-9:
+            continue
+        edge_dir = edge / edge_len
+        edge_normal = np.array([-edge_dir[1], edge_dir[0]], dtype=np.float64)
+        max_proj = -float('inf')
+        min_proj = float('inf')
+        for j in range(nv):
+            proj_val = np.dot(hull_pts[j], edge_normal)
+            max_proj = max(max_proj, proj_val)
+            min_proj = min(min_proj, proj_val)
+        width = max_proj - min_proj
+        if width < best_width:
+            best_width = width
+            best_dir_2d = edge_normal / np.linalg.norm(edge_normal)
+
+    if best_dir_2d is None:
+        return np.array([1.0, 0.0, 0.0], dtype=np.float64), float('inf')
+
+    grasp_world = best_dir_2d[0] * u + best_dir_2d[1] * v
+    grasp_world = grasp_world / np.linalg.norm(grasp_world)
+
+    return grasp_world, best_width
 
 
 # ── Grip pose builder ───────────────────────────────────────────────
