@@ -39,12 +39,10 @@ class ObjectSession:
     cutie: CutieEngine
     cutie_last_mask: Optional[np.ndarray] = None
     cutie_last_pos: Optional[np.ndarray] = None
-    cutie_pos_at_last_fp: Optional[np.ndarray] = None
     fp_pending: bool = False
     last_fp_fired: float = 0.0
     last_fp_pose: Optional[np.ndarray] = None
     bbox_dims: Optional[list] = None
-    fp_divergence_count: int = 0
     fp_track_count: int = 0
 
 
@@ -76,8 +74,7 @@ class FoundationPoseCoordinator(Node):
         self.declare_parameter("samhq_url", "http://192.168.10.242:9003")
         self.declare_parameter("fp_address", "tcp://192.168.10.242:5555")
         self.declare_parameter("fp_interval", 0.2)
-        self.declare_parameter("fp_divergence_threshold_m", 0.15)
-        self.declare_parameter("fp_divergence_max_count", 8)
+
         self.declare_parameter("fp_register_timeout_ms", 60000)
         self.declare_parameter("fp_register_iterations", 10)
         self.declare_parameter("hunyuan3d_url", "http://192.168.10.242:18081")
@@ -106,8 +103,7 @@ class FoundationPoseCoordinator(Node):
         self._samhq_url = self.get_parameter("samhq_url").value
         self._fp_addr = self.get_parameter("fp_address").value
         self._fp_interval = self.get_parameter("fp_interval").value
-        self._fp_divergence_threshold = self.get_parameter("fp_divergence_threshold_m").value
-        self._fp_divergence_max = int(self.get_parameter("fp_divergence_max_count").value)
+
         self._fp_register_timeout = self.get_parameter("fp_register_timeout_ms").value
         self._fp_register_iterations = int(self.get_parameter("fp_register_iterations").value)
         self._cutie_threshold = self.get_parameter("cutie_seg_threshold").value
@@ -265,29 +261,16 @@ class FoundationPoseCoordinator(Node):
             t_post_total += time.perf_counter() - t_post
 
             now = time.monotonic()
-            if sess.fp_divergence_count >= self._fp_divergence_max and not sess.fp_pending:
-                self.get_logger().warn(
-                    f"[{sess.object_name}] FP diverged ({sess.fp_divergence_count}x), "
-                    f"triggering re-register")
-                sess.fp_pending = True
-                sess.fp_divergence_count = 0
-                self._fp_executor.submit(
-                    self._do_fp_recover, sid, sess, rgb.copy(),
-                    depth.copy(), K.copy(), stamp, sess.cutie_last_mask.copy()
-                    if sess.cutie_last_mask is not None else None)
-            elif (not sess.fp_pending and
-                    now - sess.last_fp_fired >= self._fp_interval):
+            if not sess.fp_pending and now - sess.last_fp_fired >= self._fp_interval:
                 sess.fp_pending = True
                 sess.last_fp_fired = now
-                cutie_snap = sess.cutie_last_pos.copy() if sess.cutie_last_pos is not None else None
                 if sess.fp_track_count % 30 == 0:
                     self.get_logger().info(
-                        f"[{sess.object_name}] FP track #{sess.fp_track_count} "
-                        f"(cutie_snap={'yes' if cutie_snap is not None else 'no'})")
+                        f"[{sess.object_name}] FP track #{sess.fp_track_count}")
                 sess.fp_track_count += 1
                 self._fp_executor.submit(
                     self._do_fp_track, sid, sess, rgb.copy(),
-                    depth.copy(), K.copy(), stamp, cutie_snap)
+                    depth.copy(), K.copy(), stamp)
 
         t_debug = time.perf_counter()
         if self._debug_display:
@@ -312,16 +295,13 @@ class FoundationPoseCoordinator(Node):
 
     def _do_fp_track(self, sid: str, sess: ObjectSession,
                      rgb: np.ndarray, depth: np.ndarray,
-                     K: np.ndarray, stamp,
-                     cutie_snapshot: Optional[np.ndarray] = None):
-        t0 = time.perf_counter()
-        cutie_now = cutie_snapshot
-        init_pose = None
-        if sess.last_fp_pose is not None and sess.cutie_pos_at_last_fp is not None \
-                and cutie_now is not None:
-            delta = cutie_now - sess.cutie_pos_at_last_fp
-            init_pose = sess.last_fp_pose.copy()
-            init_pose[:3, 3] += delta
+                     K: np.ndarray, stamp):
+        init_pose = sess.last_fp_pose
+        cutie_pos = sess.cutie_last_pos.copy() if sess.cutie_last_pos is not None else None
+
+        if init_pose is not None and cutie_pos is not None:
+            init_pose = init_pose.copy()
+            init_pose[:3, 3] = cutie_pos
 
         try:
             result = sess.fp_host.track_one(
@@ -331,8 +311,10 @@ class FoundationPoseCoordinator(Node):
             result = None
 
         if result is not None:
+            if cutie_pos is not None:
+                result = result.copy()
+                result[:3, 3] = cutie_pos
             sess.last_fp_pose = result
-            sess.cutie_pos_at_last_fp = cutie_now
             timing = getattr(sess.fp_host, "_last_timing", {})
             self.get_logger().info(
                 f"[{sess.object_name}] FP track_one total={timing.get('total_ms', 0):.0f}ms "
@@ -340,13 +322,6 @@ class FoundationPoseCoordinator(Node):
                 f"zmq(net+infer)={timing.get('zmq_ms', 0):.0f}ms")
             self._publish_target(sess.object_name, result, stamp,
                                  sess.bbox_dims)
-            if cutie_now is not None:
-                fp_pos = result[:3, 3]
-                dist = np.linalg.norm(fp_pos - cutie_now)
-                if dist > self._fp_divergence_threshold:
-                    sess.fp_divergence_count += 1
-                else:
-                    sess.fp_divergence_count = max(0, sess.fp_divergence_count - 1)
 
         sess.fp_pending = False
 
@@ -360,8 +335,6 @@ class FoundationPoseCoordinator(Node):
                 sid, sess.mesh_path, K, rgb, depth_mm, mask,
                 register_iterations=self._fp_register_iterations)
             sess.last_fp_pose = pose
-            sess.cutie_pos_at_last_fp = sess.cutie_last_pos
-            sess.fp_divergence_count = 0
             self._publish_target(sess.object_name, pose, stamp,
                                  sess.bbox_dims)
             self.get_logger().info(f"[{sess.object_name}] FP re-register succeeded")

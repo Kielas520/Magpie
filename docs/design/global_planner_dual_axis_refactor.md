@@ -280,7 +280,28 @@ orientation_change_threshold: 0.1  # [删除] 四元数跳变保护，新方案�
 
 ---
 
-## 六、关键约束与边界情况
+## 六、桌面物体特殊处理
+
+桌面物体 (bbox 底面 + margin ≤ table_z) 的 approach_dir 直接锁 `[0,0,-1]`，不跑 `compute_approach_dir`：
+
+```
+if is_on_table(obj_pos, dims, table_z):
+    approach_dir = [0, 0, -1]
+else:
+    approach_dir, _ = compute_approach_dir(...)
+```
+
+原因：
+1. 桌面物体永远从正上方下探最安全
+2. 夹爪对齐 (`check_grasp_feasibility`) 仍然用物体 6D 朝向投影到 XY 面取最短边
+3. `build_grip_pose` 仍然生成完整 6DoF 姿态（approach 锁 [0,0,-1]，grasp 仍用 bbox 投影）
+4. `_step_gripping` 中的 `is_on_table` 抬升 margin 判断保持一致
+
+非桌面物体（悬挂/侧方）继续用 `compute_approach_dir` 从物体 6D 朝向选轴。
+
+---
+
+## 七、关键约束与边界情况
 
 | 场景 | 处理方式 |
 |------|---------|

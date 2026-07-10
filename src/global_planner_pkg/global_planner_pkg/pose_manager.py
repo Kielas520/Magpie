@@ -13,6 +13,8 @@ class PoseManager:
     def __init__(self, node: Node, topic: str, fallback_topic: str, use_predicted_pose: bool = True):
         self._node = node
         self._cache: dict[str, PoseStamped] = {}
+        self._dims: dict[str, list] = {}
+        self._frame: dict[str, str] = {}
         self._lock = threading.Lock()
         self._use_predicted_pose = use_predicted_pose
         self._last_primary_time = 0.0
@@ -41,6 +43,9 @@ class PoseManager:
                 ps.header = msg.header
                 ps.pose = obj.pose
                 self._cache[obj.item] = ps
+                if hasattr(obj, 'dimensions') and len(obj.dimensions) >= 3:
+                    self._dims[obj.item] = list(obj.dimensions)
+                self._frame[obj.item] = msg.header.frame_id
         # 推入对象名到通知队列
         with self._queue_lock:
             for obj in msg.objects:
@@ -56,6 +61,9 @@ class PoseManager:
                 ps.header = msg.header
                 ps.pose = obj.pose
                 self._cache[obj.item] = ps
+                if hasattr(obj, 'dimensions') and len(obj.dimensions) >= 3:
+                    self._dims[obj.item] = list(obj.dimensions)
+                self._frame[obj.item] = msg.header.frame_id
         with self._queue_lock:
             for obj in msg.objects:
                 if obj.item not in self.pose_queue:
@@ -76,6 +84,14 @@ class PoseManager:
             return None
         return pose
 
+    def get_dims(self, name: str) -> list | None:
+        with self._lock:
+            return list(self._dims[name]) if name in self._dims else None
+
+    def get_frame(self, name: str) -> str:
+        with self._lock:
+            return self._frame.get(name, 'base_link')
+
     def wait_for_pose(self, name: str, timeout_sec: float, poll_sec: float) -> PoseStamped | None:
         import time
         deadline = time.monotonic() + timeout_sec
@@ -89,4 +105,6 @@ class PoseManager:
     def clear(self):
         with self._lock:
             self._cache.clear()
+            self._dims.clear()
+            self._frame.clear()
             self._last_primary_time = 0.0

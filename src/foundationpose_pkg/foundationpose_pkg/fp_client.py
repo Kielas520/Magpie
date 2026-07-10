@@ -100,7 +100,10 @@ class FoundationPoseClient:
     def encode_depth(depth_mm: np.ndarray) -> str:
         if depth_mm.dtype != np.uint16:
             depth_mm = depth_mm.astype(np.uint16)
-        return base64.b64encode(depth_mm.tobytes()).decode("utf-8")
+        img = Image.fromarray(depth_mm, mode='I;16')
+        buf = BytesIO()
+        img.save(buf, format="PNG")
+        return base64.b64encode(buf.getvalue()).decode("utf-8")
 
     @staticmethod
     def encode_mask(mask: np.ndarray) -> str:

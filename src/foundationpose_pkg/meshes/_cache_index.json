@@ -41,15 +41,40 @@
     "fed90eb4142f0f65": "cardboard_box",
     "568e2e08622f4ae9": "cardboard_box",
     "9359a5fc9ded9243": "cardboard_box",
-    "2052fc86cf1b0567": "cardboard_box"
+    "2052fc86cf1b0567": "cardboard_box",
+    "a49fcbdeff9c6594": "cardboard_box",
+    "9a2b3432000cc63c": "cardboard_box",
+    "e8117057f87facea": "cardboard_box",
+    "7c3d81592bf5368a": "cardboard_box",
+    "2957ea5629b0bbb8": "cardboard_box",
+    "b998fa22eba042d2": "cardboard_box",
+    "033e246cedaf3ea0": "cardboard_box",
+    "f2e839bca26af11c": "cardboard_box",
+    "e54f9e05f7db8dd0": "cardboard_box",
+    "f20e9b2ca890fd0a": "cardboard_box",
+    "721fafaced9a0368": "cardboard_box",
+    "8aade5fca95cc3fa": "cardboard_box",
+    "0b0bd2b89ae8ebac": "cardboard_box",
+    "24d0299cf6c69f84": "cardboard_box",
+    "04aed7d961a30ff3": "cardboard_box",
+    "b84543c98888cff5": "cardboard_box",
+    "5a93344441ec839f": "cardboard_box",
+    "58d683c4bd856fe6": "cardboard_box",
+    "5be681734956594b": "cardboard_box",
+    "1fbb97de9ab5846d": "cardboard_box",
+    "2f0f4c94a473b222": "cardboard_box",
+    "89dfbe94775a2362": "cardboard_box",
+    "1f137093868a15a2": "cardboard_box",
+    "8332b15e80dab581": "cardboard_box",
+    "c69981a7a9be1e48": "cardboard_box"
   },
   "cardboard_box": {
-    "key": "2052fc86cf1b0567",
+    "key": "c69981a7a9be1e48",
     "mesh_path": "289d0bfd8906c894.glb",
     "dims": [
-      0.09708955511450768,
-      0.10216612368822098,
-      0.1443786770105362
+      0.11146501079201698,
+      0.11729323491454124,
+      0.16575594246387482
     ]
   }
 }

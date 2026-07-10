@@ -2,12 +2,11 @@
 
 Provides:
   quaternion_to_axes       — convert quaternion to 3 orthonormal object axes (world frame)
-  compute_approach_axis    — original: search candidate approach directions (preserved)
-  compute_approach_axis_v3 — v3: TCP-position-driven approach axis
+  compute_approach_dir     — compute approach direction from object geometry + TCP position
   ray_bbox_intersection    — ray-AABB intersection for surface distance
   is_on_table              — detect if object is on the table surface
   check_grasp_feasibility  — verify gripper width vs projected object bbox cross-section
-  build_grip_pose          — build end-effector grip pose with yaw flip
+  build_grip_pose          — build end-effector grip pose with dual-axis config and yaw flip
 """
 
 import math
@@ -15,15 +14,6 @@ from typing import Optional
 
 import numpy as np
 from geometry_msgs.msg import Quaternion
-
-
-DEFAULT_CANDIDATES = np.array([
-    [0, 0, -1],   # top-down (desktop scenes, highest priority)
-    [0, -1, 0],   # front
-    [-1, 0, 0],   # left
-    [0, 1, 0],    # back
-    [1, 0, 0],    # right
-], dtype=np.float64)
 
 
 def quaternion_to_axes(orientation: Quaternion) -> np.ndarray:
@@ -61,123 +51,65 @@ def _quat_angular_distance(q1, q2):
     return 2.0 * math.acos(dot)
 
 
-# ── Original approach axis (preserved for backward compat) ──────────
+# ── Approach direction (dual-axis architecture) ──────────────────────
 
-def compute_approach_axis(orientation: Quaternion,
-                          candidates: Optional[np.ndarray] = None) -> np.ndarray:
-    """Find the best gripper approach axis from candidate directions.
-
-    For each candidate world direction, searches among the three object-local
-    axes (± directions) for the closest match.  Returns the winner as a
-    unit vector in the world frame.
-
-    Args:
-        orientation:  object orientation quaternion.
-        candidates:   (N, 3) world-frame candidate directions.
-                      Defaults to DEFAULT_CANDIDATES.
-
-    Returns:
-        (3,) world-frame unit vector — the axis along which the gripper
-        should descend.
-    """
-    if candidates is None:
-        candidates = DEFAULT_CANDIDATES
-
-    axes = quaternion_to_axes(orientation)
-    best_score = -1.0
-    best_axis: np.ndarray = np.array([0.0, 0.0, -1.0])
-
-    for cand in candidates:
-        cand = np.asarray(cand, dtype=np.float64)
-        for i in range(3):
-            obj_axis = axes[i]
-            sim = max(abs(np.dot(obj_axis, cand)),
-                       abs(np.dot(-obj_axis, cand)))
-            if sim > best_score:
-                best_score = sim
-                sign = 1.0 if np.dot(obj_axis, cand) >= 0 else -1.0
-                best_axis = obj_axis * sign
-
-    return best_axis / np.linalg.norm(best_axis)
-
-
-# ── V3: TCP-position-driven approach axis ───────────────────────────
-
-def compute_approach_axis_v3(
+def compute_approach_dir(
     orientation: Quaternion,
     obj_pos: np.ndarray,
     tcp_pos: np.ndarray,
-    on_table: bool = False,
     max_tilt_deg: float = 45.0,
 ) -> tuple:
-    """Compute approach axis driven by TCP position relative to object.
+    """Compute approach direction from object geometry and TCP position.
 
-    Among 6 object axis directions (±X, ±Y, ±Z), picks the one whose
-    opposite direction (approach) best represents the TCP approach line.
-    Direction stability comes from TCP position — not frame-to-frame
-    quaternion stability.
+    Among 6 object axis directions (±X, ±Y, ±Z), picks the one closest to
+    world-vertical [0,0,-1]. Direction sign is determined by projecting the
+    TCP→obj vector onto the selected axis line — TCP position fixes the sign,
+    making it immune to per-frame FP quaternion flips.
 
     Args:
         orientation:   object orientation quaternion.
         obj_pos:       (3,) object centre in base_link.
         tcp_pos:       (3,) TCP position in base_link.
-        on_table:      if True, forces the nearest-to-vertical axis.
-        max_tilt_deg:  reject approach whose angle from [0,0,-1] exceeds this.
+        max_tilt_deg:  reject axis whose angle from [0,0,-1] exceeds this.
 
     Returns:
-        (approach, axis_idx, sign)
-            approach:  (3,) world-frame unit approach vector.
-            axis_idx:  int [0,1,2] — chosen object axis index.
-            sign:      float ±1.0 — sign of the chosen axis.
+        (approach_dir, selected_axis_idx)
+            approach_dir:  (3,) world-frame unit vector pointing toward object.
+            selected_axis_idx:  int [0,1,2] — which object axis was selected.
     """
-    axes = quaternion_to_axes(orientation)            # (3, 3)  rows = obj X/Y/Z
-    tcp_to_obj = obj_pos - tcp_pos
-    dist = np.linalg.norm(tcp_to_obj)
-    if dist < 1e-6:
-        tcp_to_obj = np.array([0.0, 0.0, -1.0])
-    else:
-        tcp_to_obj = tcp_to_obj / dist
-
-    max_cos_tilt = math.cos(math.radians(max_tilt_deg))
-    # approach_dir should have a negative Z of at least max_cos_tilt
-    # (since approach-dir and [0,0,-1] should have cos(theta) >= max_cos_tilt)
-
+    axes = quaternion_to_axes(orientation)                     # (3,3) rows = obj X/Y/Z
     vertical = np.array([0.0, 0.0, -1.0], dtype=np.float64)
-    best_score = -float('inf')
-    best_approach: Optional[np.ndarray] = None
-    best_axis_idx = 0
-    best_sign = 1.0
+    max_cos_tilt = math.cos(math.radians(max_tilt_deg))
+
+    best_score = -1.0
+    best_axis_dir: Optional[np.ndarray] = None
+    best_idx = 0
 
     for i in range(3):
         obj_axis = axes[i]
         for sign in (+1.0, -1.0):
-            axis_dir = obj_axis * sign                                    # object-axis world-vector
-            approach = -axis_dir                                          # from object toward TCP
-            approach = approach / np.linalg.norm(approach)
+            axis_dir = obj_axis * sign
+            cos = float(abs(np.dot(axis_dir, vertical)))
+            if cos > best_score:
+                best_score = cos
+                best_axis_dir = axis_dir.copy()
+                best_idx = i
 
-            if on_table:
-                score = float(np.dot(approach, vertical))                 # prefer most-downward
-            else:
-                # tilt constraint: approach must be downward enough
-                cos_tilt = float(np.dot(approach, vertical))
-                if cos_tilt < max_cos_tilt:
-                    continue                                              # reject
-                align_score = float(np.dot(axis_dir, tcp_to_obj))
-                down_score = float(-approach[2])
-                score = align_score + 0.2 * down_score
+    if best_axis_dir is None or best_score < max_cos_tilt:
+        return np.array([0.0, 0.0, -1.0], dtype=np.float64), 0
 
-            if score > best_score:
-                best_score = score
-                best_approach = approach.copy()
-                best_axis_idx = i
-                best_sign = sign
+    tcp_to_obj = obj_pos - tcp_pos
+    dist = np.linalg.norm(tcp_to_obj)
+    if dist < 1e-6:
+        approach_dir = np.array([0.0, 0.0, -1.0], dtype=np.float64)
+        return approach_dir, best_idx
+    tcp_to_obj = tcp_to_obj / dist
 
-    if best_approach is None:
-        best_approach = np.array([0.0, 0.0, -1.0], dtype=np.float64)
-        best_axis_idx = 0
-        best_sign = 1.0
+    proj = float(np.dot(tcp_to_obj, best_axis_dir))
+    approach_dir = best_axis_dir * (1.0 if proj >= 0 else -1.0)
+    approach_dir = approach_dir / np.linalg.norm(approach_dir)
 
-    return best_approach / np.linalg.norm(best_approach), best_axis_idx, best_sign
+    return approach_dir, best_idx
 
 
 # ── Ray – AABB intersection for bbox surface distance ────────────────
@@ -364,74 +296,84 @@ def _quat_from_rotation_matrix(R: np.ndarray) -> tuple:
     return (float(qx), float(qy), float(qz), float(qw))
 
 
-def build_grip_pose(approach_axis, grasp_x, obj_position, grip_depth,
-                    current_ee_quat: Optional[Quaternion] = None,
-                    gripper_axis: int = 0):
-    """Build end-effector grip pose with optional yaw-flip selection.
+def build_grip_pose(approach_dir, grasp_dir, obj_position, approach_offset,
+                    approach_axis_idx, gripper_axis,
+                    current_ee_quat: Optional[Quaternion] = None):
+    """Build end-effector grip pose with dual-axis configuration and yaw-flip.
 
-    gripper_axis: which EE axis aligns with grasp_x (0=X, 1=Y, 2=Z).
-                  The standard Robotiq 2F-140 uses X (0).
+    Two EE axes are user-assigned, the third is auto-completed via cross
+    product under right-hand rule.
 
     Args:
-        approach_axis:   (3,) world-frame approach unit vector.
-        grasp_x:         (3,) world-frame gripper-opening direction (straight line).
-        obj_position:    (3,) reference position in base_link.
-        grip_depth:      float — along-approach offset from reference (m).
-        current_ee_quat: optional current EE quaternion for yaw-flip.
-        gripper_axis:    0=X, 1=Y — which EE axis is the gripper opening axis.
+        approach_dir:      (3,) world-frame unit vector, points toward object.
+        grasp_dir:         (3,) world-frame gripper-opening direction (signed
+                           unit vector from check_grasp_feasibility).
+        obj_position:      (3,) reference position in base_link.
+        approach_offset:   float — along-approach offset from reference (m).
+        approach_axis_idx: int — EE axis for approach (0=X, 1=Y, 2=Z).
+        gripper_axis:      int — EE axis for gripper opening (0=X, 1=Y, 2=Z).
+                           Must differ from approach_axis_idx.
+        current_ee_quat:   optional current EE quaternion for yaw-flip.
 
     Returns:
         (position: np.ndarray, quat: tuple(x, y, z, w))
     """
-    approach = np.asarray(approach_axis, dtype=np.float64)
+    assert approach_axis_idx != gripper_axis, \
+        f"approach_axis_idx({approach_axis_idx}) must differ from gripper_axis({gripper_axis})"
+
+    approach = np.asarray(approach_dir, dtype=np.float64)
     approach = approach / np.linalg.norm(approach)
-    grasp_dir = np.asarray(grasp_x, dtype=np.float64)
-    grasp_dir = grasp_dir / np.linalg.norm(grasp_dir)
-    Z_ee = -approach
+    grasp = np.asarray(grasp_dir, dtype=np.float64)
+    grasp = grasp / np.linalg.norm(grasp)
 
-    if gripper_axis == 0:
-        X_ee = grasp_dir
-        Y_ee = np.cross(Z_ee, X_ee)
-        Y_ee = Y_ee / np.linalg.norm(Y_ee)
-        X_ee = np.cross(Y_ee, Z_ee)
-        X_ee = X_ee / np.linalg.norm(X_ee)
-        flip_axis = Z_ee
-    elif gripper_axis == 1:
-        Y_ee = grasp_dir
-        X_ee = np.cross(Y_ee, Z_ee)
-        X_ee = X_ee / np.linalg.norm(X_ee)
-        Y_ee = np.cross(Z_ee, X_ee)
-        Y_ee = Y_ee / np.linalg.norm(Y_ee)
-        flip_axis = Y_ee
+    # Project grasp_dir onto plane normal to approach_dir
+    para = np.dot(grasp, approach) * approach
+    grasp_perp = grasp - para
+    norm_perp = np.linalg.norm(grasp_perp)
+    if norm_perp > 1e-9:
+        grasp_perp = grasp_perp / norm_perp
     else:
-        # gripper_axis == 2: Z is approach, grasp_dir = Z_ee (unusual)
-        Z_ee = grasp_dir
-        Z_ee = Z_ee / np.linalg.norm(Z_ee)
-        Y_ee = np.cross(Z_ee, np.array([0.0, 0.0, 1.0]))
-        Y_ee = Y_ee / np.linalg.norm(Y_ee)
-        X_ee = np.cross(Y_ee, Z_ee)
-        X_ee = X_ee / np.linalg.norm(X_ee)
-        flip_axis = Z_ee
+        if abs(approach[0]) < 0.9:
+            grasp_perp = np.cross(approach, np.array([1.0, 0.0, 0.0]))
+        else:
+            grasp_perp = np.cross(approach, np.array([0.0, 1.0, 0.0]))
+        grasp_perp = grasp_perp / np.linalg.norm(grasp_perp)
 
-    R = np.column_stack([X_ee, Y_ee, Z_ee])
+    ee_axes = [np.zeros(3), np.zeros(3), np.zeros(3)]
+    ee_axes[approach_axis_idx] = approach
+    ee_axes[gripper_axis] = grasp_perp
+
+    third = 3 - approach_axis_idx - gripper_axis
+    # Right-hand rule: cross in forward cyclic order (0,1,2)
+    if (approach_axis_idx, gripper_axis) in [(0, 1), (1, 2), (2, 0)]:
+        ee_axes[third] = np.cross(ee_axes[approach_axis_idx], ee_axes[gripper_axis])
+    else:
+        ee_axes[third] = np.cross(ee_axes[gripper_axis], ee_axes[approach_axis_idx])
+    ee_axes[third] = ee_axes[third] / np.linalg.norm(ee_axes[third])
+
+    # Re-orthogonalize gripper_axis column against the other two
+    idx_a = approach_axis_idx
+    idx_b = third
+    idx_g = gripper_axis
+    if (idx_a, idx_b) in [(0, 1), (1, 2), (2, 0)]:
+        ee_axes[idx_g] = np.cross(ee_axes[idx_b], ee_axes[idx_a])
+    else:
+        ee_axes[idx_g] = np.cross(ee_axes[idx_a], ee_axes[idx_b])
+    ee_axes[idx_g] = ee_axes[idx_g] / np.linalg.norm(ee_axes[idx_g])
+
+    R = np.column_stack(ee_axes)
     q = _quat_from_rotation_matrix(R)
 
-    # yaw 180° flip: grasp_dir is a straight line, ± both valid;
-    # pick the one closer to current EE orientation.
+    # yaw 180° flip: grasp_dir line, ± both valid; pick closer to current EE.
     if current_ee_quat is not None:
         q_current = (current_ee_quat.x, current_ee_quat.y,
                      current_ee_quat.z, current_ee_quat.w)
-
-        # 180° rotation around the flip axis
+        flip_axis = ee_axes[approach_axis_idx]
         flip_q = (float(flip_axis[0]), float(flip_axis[1]),
-                  float(flip_axis[2]), 0.0)           # 180° = (axis, 0) quat
+                  float(flip_axis[2]), 0.0)
         q_flipped = _quat_multiply(q, flip_q)
-
-        d_orig = _quat_angular_distance(q_current, q)
-        d_flip = _quat_angular_distance(q_current, q_flipped)
-
-        if d_flip < d_orig:
+        if _quat_angular_distance(q_current, q_flipped) < _quat_angular_distance(q_current, q):
             q = q_flipped
 
-    pos = np.asarray(obj_position, dtype=np.float64) + approach * grip_depth
+    pos = np.asarray(obj_position, dtype=np.float64) + approach * approach_offset
     return pos, q

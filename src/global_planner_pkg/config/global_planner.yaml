@@ -12,8 +12,11 @@
     hover_height: 0.28                # 悬停高度：从 bbox 表面沿 approach 偏移 (m)
     max_approach_tilt_deg: 45.0       # 逼近轴最大偏离垂直的角度，桌面物体强制垂直
 
+    # ── 双轴架构 ──
+    approach_axis_idx: 2              # 下探轴对应的 EE 轴: 0=X, 1=Y, 2=Z (必须 ≠ gripper_axis)
+    gripper_axis: 0                   # 夹爪朝向对应的 EE 轴: 0=X, 1=Y, 2=Z
+
     # ── 抓取: 下探 → 夹紧 → 抬升 ──
-    gripper_axis: 0                   # 夹爪朝向轴: 0=X, 1=Y, 2=Z
     gripper_width: 0.14               # Robotiq 2F-140 最大开口 (m)
     ee_obj_grip_dist_tol: [0.165, 0.24]  # TCP→bbox表面欧氏距离触发范围 [min, max] (m)
     grip_stall_timeout: 0.5           # hit_max 时 d_surface 无新低后等待时间 (s)
@@ -32,7 +35,6 @@
 
     # ── 姿态控制 ──
     use_dynamic_orientation: true     # 是否启用基于 6D 预测的动态姿态对齐
-    orientation_change_threshold: 0.1 # 四元数变化率阈值，防止执行器突变
 
     # ── 伺服 ──
     arm_cmd_rate: 100.0               # arm_cmd 发布频率 (Hz)
@@ -60,3 +62,7 @@
     # ── 调试 ──
     debug_tracking: false
     debug_timing: false    # 打印每帧时延: 感知→规划→伺服
+
+    # ── 调试可视化 ──
+    debug_target_pose: true          # 在 RViz 中显示 TCP 目标位姿三轴箭头
+    debug_target_pose_topic: "/global_planner/target_pose_marker"

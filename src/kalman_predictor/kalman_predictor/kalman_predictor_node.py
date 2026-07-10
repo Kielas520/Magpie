@@ -77,6 +77,7 @@ class KalmanPredictorNode(Node):
         self._stopped = False
         self._stop_time = 0.0
         self._stop_resume_timeout = 3.0
+        self._pred_log_cnt = 0
 
         qos = QoSProfile(reliability=ReliabilityPolicy.RELIABLE,
                          history=HistoryPolicy.KEEP_LAST, depth=10)
@@ -98,17 +99,13 @@ class KalmanPredictorNode(Node):
         self._marker_pub = self.create_publisher(MarkerArray,
                                                  "/object_pose/predicted_markers", qos)
 
-        # TF 缓存 — 初始化时清空，运行时按需查询
-        self._tf_buffer = rclpy.time.Time()
         self._last_tf = None
-
         try:
             from tf2_ros import Buffer, TransformListener
             self._tf_buffer = Buffer()
             self._tf_listener = TransformListener(self._tf_buffer, self)
-            self._has_tf = True
         except ImportError:
-            self._has_tf = False
+            self._tf_buffer = None
             self.get_logger().warn("tf2_ros not available; publishing in camera frame")
 
         self.get_logger().info(
@@ -243,11 +240,9 @@ class KalmanPredictorNode(Node):
         arr = ObjectPoseArray()
         arr.header.stamp = stamp
 
-        camera_tf = self._lookup_tf(stamp)
-        if camera_tf is not None:
-            arr.header.frame_id = self._base_frame
-        else:
-            arr.header.frame_id = self._camera_frame
+        camera_tf = self._lookup_tf()
+        ok = camera_tf is not None
+        arr.header.frame_id = self._base_frame if ok else self._camera_frame
 
         marker_arr = MarkerArray()
         to_remove = []
@@ -273,7 +268,7 @@ class KalmanPredictorNode(Node):
 
             pos_cam, quat_cam = kf.get_state()
 
-            if camera_tf is not None:
+            if ok:
                 pos_out, quat_out = self._transform(camera_tf, pos_cam, quat_cam)
             else:
                 pos_out, quat_out = pos_cam, quat_cam
@@ -371,6 +366,12 @@ class KalmanPredictorNode(Node):
 
         if arr.objects:
             self._pub.publish(arr)
+            self._pred_log_cnt += 1
+            if self._pred_log_cnt % 100 == 1:
+                obj0 = arr.objects[0]
+                self.get_logger().info(
+                    f'[predicted] frame_id={arr.header.frame_id} '
+                    f'{obj0.item}=({obj0.pose.position.x:.4f},{obj0.pose.position.y:.4f},{obj0.pose.position.z:.4f})')
         if marker_arr.markers:
             self._marker_pub.publish(marker_arr)
 
@@ -400,46 +401,42 @@ class KalmanPredictorNode(Node):
         self._trackers[name] = Kalman6D(init_pos=z_pos, init_quat=z_quat)
         self._innovation_big_count[name] = 0
 
-    def _lookup_tf(self, stamp):
-        if not self._has_tf:
+    def _lookup_tf(self):
+        if self._tf_buffer is None:
             return None
         try:
             t = self._tf_buffer.lookup_transform(
-                self._base_frame, self._camera_frame, stamp,
-                timeout=rclpy.duration.Duration(seconds=0.2))
+                self._base_frame, self._camera_frame,
+                rclpy.time.Time(),
+                timeout=rclpy.duration.Duration(seconds=1.0))
+            self._last_tf = t.transform
             return t.transform
         except Exception:
             return self._last_tf
 
     @staticmethod
     def _transform(camera_tf, pos, quat):
-        """Apply TF camera→base_link to position and orientation."""
         t = camera_tf.translation
         r = camera_tf.rotation
         pos = np.array([pos[0], pos[1], pos[2], 1.0], dtype=np.float64)
-
         M = np.eye(4, dtype=np.float64)
-        M[0, 0] = 1 - 2*(r.y*r.y + r.z*r.z)
-        M[0, 1] = 2*(r.x*r.y - r.z*r.w)
-        M[0, 2] = 2*(r.x*r.z + r.y*r.w)
+        M[0, 0] = 1.0 - 2.0*(r.y*r.y + r.z*r.z)
+        M[0, 1] = 2.0*(r.x*r.y - r.z*r.w)
+        M[0, 2] = 2.0*(r.x*r.z + r.y*r.w)
         M[0, 3] = t.x
-        M[1, 0] = 2*(r.x*r.y + r.z*r.w)
-        M[1, 1] = 1 - 2*(r.x*r.x + r.z*r.z)
-        M[1, 2] = 2*(r.y*r.z - r.x*r.w)
+        M[1, 0] = 2.0*(r.x*r.y + r.z*r.w)
+        M[1, 1] = 1.0 - 2.0*(r.x*r.x + r.z*r.z)
+        M[1, 2] = 2.0*(r.y*r.z - r.x*r.w)
         M[1, 3] = t.y
-        M[2, 0] = 2*(r.x*r.z - r.y*r.w)
-        M[2, 1] = 2*(r.y*r.z + r.x*r.w)
-        M[2, 2] = 1 - 2*(r.x*r.x + r.y*r.y)
+        M[2, 0] = 2.0*(r.x*r.z - r.y*r.w)
+        M[2, 1] = 2.0*(r.y*r.z + r.x*r.w)
+        M[2, 2] = 1.0 - 2.0*(r.x*r.x + r.y*r.y)
         M[2, 3] = t.z
-
         p_out = M @ pos
-
         q_in = np.array([quat[0], quat[1], quat[2], quat[3]])
         q_tf = np.array([r.x, r.y, r.z, r.w])
         q_out = _quat_multiply(q_tf, q_in)
-
         return p_out[:3], q_out
-
 
 def _quat_multiply(q1, q2):
     x1, y1, z1, w1 = q1

@@ -18,6 +18,7 @@ from rclpy.node import Node
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from geometry_msgs.msg import PoseStamped, Point
 from std_msgs.msg import Bool, String
+from visualization_msgs.msg import Marker, MarkerArray
 import tf2_ros
 
 from geometry_msgs.msg import Quaternion
@@ -28,10 +29,10 @@ from magpie_interfaces.srv import StopTracking
 from .task_parser import parse_task_json
 from .pose_manager import PoseManager
 from .constraint import Constraint
-from .axis_align import (compute_approach_axis, compute_approach_axis_v3,
+from .axis_align import (compute_approach_dir,
                           check_grasp_feasibility, build_grip_pose,
                           quaternion_to_axes, ray_bbox_intersection,
-                          is_on_table)
+                          is_on_table, _quat_multiply)
 
 
 class State(enum.Enum):
@@ -53,9 +54,11 @@ class GlobalPlannerNode(Node):
         self._acts_lock = threading.RLock()
         self._acts: list[list] = []
         self._pending_acts: list[list] | None = None
-        self._obj_dims: dict[str, list] = {}
         self._act_index = 0
         self._current_target_name: str = ''
+
+        self._approach_dir: np.ndarray = np.array([0.0, 0.0, -1.0], dtype=np.float64)
+        self._grasp_line_dir: np.ndarray = np.array([1.0, 0.0, 0.0], dtype=np.float64)
 
         self._gripper_is_open = False
         self._gripper_is_closed = False
@@ -74,12 +77,14 @@ class GlobalPlannerNode(Node):
         self._stable_since = 0.0
         self._stable_start_obj_pt: Point | None = None  # 稳定窗口起始的物体位置
         self._out_of_workspace_since = 0.0
+        self._moving_start_time = 0.0
+        self._last_warmup_log_time = 0.0
+        self._warmup_done = False
 
         self._actual_descent = 0.0
-        self._grip_start_d_para = 0.0
-        self._grip_min_d_para = float('inf')
-        self._grip_min_d_para_since = 0.0
-        self._lift_direction = [0.0, 0.0, 0.0]
+        self._grip_start_d_surface = 0.0
+        self._grip_min_d_surface = float('inf')
+        self._grip_min_d_surface_since = 0.0
 
         self._gohome_pub_count = 0
 
@@ -129,6 +134,7 @@ class GlobalPlannerNode(Node):
         self.declare_parameter('gripper_width', 0.14)
         self.declare_parameter('kalman_warmup_frames', 10)
         self.declare_parameter('gripper_axis', 0)
+        self.declare_parameter('approach_axis_idx', 2)
         self.declare_parameter('grip_target_overshoot', 0.5)
         self.declare_parameter('max_approach_tilt_deg', 45.0)
         self.declare_parameter('table_z', 0.0)
@@ -137,7 +143,6 @@ class GlobalPlannerNode(Node):
         self.declare_parameter('ee_obj_grip_dist_tol', [0.165, 0.24])
         self.declare_parameter('grip_stall_timeout', 0.5)
         self.declare_parameter('use_dynamic_orientation', True)
-        self.declare_parameter('orientation_change_threshold', 0.1)
         self.declare_parameter('pose_timeout_sec', 3.0)
         self.declare_parameter('pose_wait_timeout_sec', 5.0)
         self.declare_parameter('move_to_timeout_sec', 20.0)
@@ -146,6 +151,8 @@ class GlobalPlannerNode(Node):
         self.declare_parameter('move_to_stable_timeout', 3.0)
         self.declare_parameter('debug_tracking', False)
         self.declare_parameter('debug_timing', False)
+        self.declare_parameter('debug_target_pose', False)
+        self.declare_parameter('debug_target_pose_topic', '/global_planner/target_pose_marker')
         self.declare_parameter('ur5_gohome_pose',
                                [0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 1.0])
         self.declare_parameter('workspace_corners', [0.0] * 24)
@@ -157,88 +164,154 @@ class GlobalPlannerNode(Node):
         self.declare_parameter('state_topic', '/executor/state')
         self.declare_parameter('arm_cmd_topic', '/arm_cmd')
 
-    def _compute_approach(self, orientation, obj_pose):
-        """Return (approach_axis, grasp_x, feasible, reason) or None on fatal.
-
-        Uses v3 TCP-position-driven axis selection + grasp feasibility check.
-        """
-        obj_pos = np.array([obj_pose.pose.position.x,
-                            obj_pose.pose.position.y,
-                            obj_pose.pose.position.z], dtype=np.float64)
-        with self._ee_lock:
-            ee = self._ee_pose
-        if ee is None:
-            tcp_pos = obj_pos + np.array([0.0, 0.0, 0.3], dtype=np.float64)
-        else:
-            tcp_pos = np.array([ee.pose.position.x,
-                                ee.pose.position.y,
-                                ee.pose.position.z], dtype=np.float64)
-        dims = self._obj_dims.get(self._current_target_name)
-        if dims is None or len(dims) < 3:
-            approach = np.array([0.0, 0.0, -1.0], dtype=np.float64)
-            return approach, np.array([1.0, 0.0, 0.0]), False, "no dims, fallback Z-down"
-
-        on_table = is_on_table(obj_pos, dims, self.p('table_z'))
-        approach, axis_idx, sign = compute_approach_axis_v3(
-            orientation, obj_pos, tcp_pos, on_table,
-            self.p('max_approach_tilt_deg'))
-
-        feasible, grasp_x, reason = check_grasp_feasibility(
-            orientation, dims, approach, self.p('gripper_width'))
-        if not feasible:
-            self.get_logger().error(f'Grasp infeasible for {self._current_target_name}: {reason}')
-            self._set_state(State.GOHOME)
-            return None
-
-        return approach, grasp_x, True, reason
-
-    def _build_track_pose(self, obj_pose: PoseStamped) -> PoseStamped:
+    def _build_track_pose(self, obj_pose: PoseStamped) -> PoseStamped | None:
         target = PoseStamped()
         target.header.frame_id = obj_pose.header.frame_id
         target.header.stamp = obj_pose.header.stamp
 
-        obj = obj_pose.pose.position
-        orientation = obj_pose.pose.orientation
-        obj_pos = np.array([obj.x, obj.y, obj.z], dtype=np.float64)
-
-        result = self._compute_approach(orientation, obj_pose)
+        result = self._get_obj_in_base_link()
         if result is None:
-            approach = np.array([0.0, 0.0, -1.0], dtype=np.float64)
-            grasp_x = np.array([1.0, 0.0, 0.0], dtype=np.float64)
-        else:
-            approach, grasp_x, _, _ = result
-        self._current_approach_axis = approach
+            return None
+        obj_pos, orientation, dims = result
 
-        dims = self._obj_dims.get(self._current_target_name)
+        self.get_logger().info(
+            f'[build_track] obj=({obj_pos[0]:.4f},{obj_pos[1]:.4f},{obj_pos[2]:.4f}) dims={dims}')
+
         with self._ee_lock:
             ee = self._ee_pose
-        if ee is not None and dims is not None and len(dims) >= 3:
+        if ee is None:
+            tcp_pos = obj_pos + np.array([0.0, 0.0, 0.3], dtype=np.float64)
+            current_ee_quat = None
+        else:
             tcp_pos = np.array([ee.pose.position.x,
                                 ee.pose.position.y,
                                 ee.pose.position.z], dtype=np.float64)
-            hit = ray_bbox_intersection(tcp_pos, obj_pos, orientation, dims)
-            ref_point = hit[1] if hit else obj_pos
+            current_ee_quat = ee.pose.orientation
+
+        if dims is None or len(dims) < 3:
+            approach_dir = np.array([0.0, 0.0, -1.0], dtype=np.float64)
+            grasp_line_dir = np.array([1.0, 0.0, 0.0], dtype=np.float64)
+            contact_point = obj_pos
         else:
-            ref_point = obj_pos
+            if is_on_table(obj_pos, dims, self.p('table_z')):
+                approach_dir = np.array([0.0, 0.0, -1.0], dtype=np.float64)
+            else:
+                approach_dir, _ = compute_approach_dir(
+                    orientation, obj_pos, tcp_pos,
+                    self.p('max_approach_tilt_deg'))
+
+            feasible, grasp_line_dir, reason = check_grasp_feasibility(
+                orientation, dims, approach_dir, self.p('gripper_width'))
+            if not feasible:
+                self.get_logger().error(f'Grasp infeasible for {self._current_target_name}: {reason}')
+                self._set_state(State.GOHOME)
+                return None
+
+            hit = ray_bbox_intersection(tcp_pos, obj_pos, orientation, dims)
+            if hit is not None:
+                _, contact_point = hit
+            else:
+                contact_point = obj_pos
+
+        self._approach_dir = approach_dir
+        self._grasp_line_dir = grasp_line_dir
 
         hover_height = self.p('hover_height')
-        target.pose.position.x = ref_point[0] + approach[0] * hover_height
-        target.pose.position.y = ref_point[1] + approach[1] * hover_height
-        target.pose.position.z = ref_point[2] + approach[2] * hover_height
+        target_pos = contact_point + (-approach_dir) * hover_height
 
-        if self.p('use_dynamic_orientation'):
-            _, quat = build_grip_pose(approach, grasp_x, np.zeros(3), 0.0,
-                                        gripper_axis=self.p('gripper_axis'))
-            target.pose.orientation.x = quat[0]
-            target.pose.orientation.y = quat[1]
-            target.pose.orientation.z = quat[2]
-            target.pose.orientation.w = quat[3]
+        self.get_logger().info(
+            f'[build_track] approach=({approach_dir[0]:.2f},{approach_dir[1]:.2f},{approach_dir[2]:.2f}) '
+            f'grasp=({grasp_line_dir[0]:.2f},{grasp_line_dir[1]:.2f},{grasp_line_dir[2]:.2f}) '
+            f'contact=({contact_point[0]:.3f},{contact_point[1]:.3f},{contact_point[2]:.3f}) '
+            f'target=({target_pos[0]:.3f},{target_pos[1]:.3f},{target_pos[2]:.3f})')
+
+        gripper_axis = self.p('gripper_axis')
+        approach_axis_idx = self.p('approach_axis_idx')
+        if approach_axis_idx == gripper_axis:
+            self.get_logger().error(
+                f'approach_axis_idx({approach_axis_idx}) must differ from gripper_axis({gripper_axis})')
+            self._set_state(State.GOHOME)
+            return None
+
+        grip_pos, grip_quat = build_grip_pose(
+            approach_dir, grasp_line_dir, target_pos, 0.0,
+            approach_axis_idx, gripper_axis, current_ee_quat)
+
+        target.pose.position.x = grip_pos[0]
+        target.pose.position.y = grip_pos[1]
+        target.pose.position.z = grip_pos[2]
+        target.pose.orientation.x = grip_quat[0]
+        target.pose.orientation.y = grip_quat[1]
+        target.pose.orientation.z = grip_quat[2]
+        target.pose.orientation.w = grip_quat[3]
+
+        if self._target_pose_marker_pub is not None:
+            self._publish_target_pose_marker(target)
 
         return target
 
-    def _get_approach_axis(self):
-        return getattr(self, '_current_approach_axis',
-                       np.array([0.0, 0.0, -1.0], dtype=np.float64))
+    def _publish_target_pose_marker(self, target_pose: PoseStamped):
+        stamp = self.get_clock().now().to_msg()
+        marker_arr = MarkerArray()
+
+        cube = Marker()
+        cube.header.frame_id = 'base_link'
+        cube.header.stamp = stamp
+        cube.ns = "target_pose"
+        cube.id = 0
+        cube.type = Marker.CUBE
+        cube.action = Marker.ADD
+        cube.pose = target_pose.pose
+        cube.scale.x = 0.03
+        cube.scale.y = 0.03
+        cube.scale.z = 0.03
+        cube.color.r = 1.0
+        cube.color.g = 0.5
+        cube.color.b = 0.0
+        cube.color.a = 0.8
+        cube.lifetime.sec = 0
+        cube.lifetime.nanosec = 500000000
+        marker_arr.markers.append(cube)
+
+        ee_q = np.array([target_pose.pose.orientation.x,
+                         target_pose.pose.orientation.y,
+                         target_pose.pose.orientation.z,
+                         target_pose.pose.orientation.w],
+                        dtype=np.float64)
+        q_rot_map = [
+            np.array([0.0, 0.0, 0.0, 1.0], dtype=np.float64),
+            np.array([0.0, 0.0, 0.70710678, 0.70710678], dtype=np.float64),
+            np.array([0.0, -0.70710678, 0.0, 0.70710678], dtype=np.float64),
+        ]
+        color_map = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]
+
+        for axis_idx in range(3):
+            arrow = Marker()
+            arrow.header.frame_id = 'base_link'
+            arrow.header.stamp = stamp
+            arrow.ns = "target_pose"
+            arrow.id = axis_idx + 1
+            arrow.type = Marker.ARROW
+            arrow.action = Marker.ADD
+            arrow.pose.position = target_pose.pose.position
+            q_arrow = _quat_multiply(ee_q, q_rot_map[axis_idx])
+            arrow.pose.orientation.x = float(q_arrow[0])
+            arrow.pose.orientation.y = float(q_arrow[1])
+            arrow.pose.orientation.z = float(q_arrow[2])
+            arrow.pose.orientation.w = float(q_arrow[3])
+            arrow.scale.x = 0.15
+            arrow.scale.y = 0.01
+            arrow.scale.z = 0.02
+            r, g, b = color_map[axis_idx]
+            arrow.color.r = r
+            arrow.color.g = g
+            arrow.color.b = b
+            arrow.color.a = 0.9
+            arrow.lifetime.sec = 0
+            arrow.lifetime.nanosec = 500000000
+            marker_arr.markers.append(arrow)
+
+        self._target_pose_marker_pub.publish(marker_arr)
 
     def _setup_pub_sub(self):
         cb = MutuallyExclusiveCallbackGroup()
@@ -249,6 +322,11 @@ class GlobalPlannerNode(Node):
             Bool, self.p('gripper_topic'), 10)
         self._state_pub = self.create_publisher(
             String, self.p('state_topic'), 10)
+        if self.p('debug_target_pose'):
+            self._target_pose_marker_pub = self.create_publisher(
+                MarkerArray, self.p('debug_target_pose_topic'), 10)
+        else:
+            self._target_pose_marker_pub = None
 
         self._tracking_stop_client = self.create_client(
             StopTracking, '/tracking/stop')
@@ -374,15 +452,27 @@ class GlobalPlannerNode(Node):
         if not self._constraint.check_gohome_arrived(self._ee_pose, self._gohome):
             return
 
+        last_was_grip = False
+        with self._acts_lock:
+            if self._acts:
+                last_act = self._acts[-1]
+                if last_act[0] == 'grip':
+                    last_was_grip = True
+
         if self._gohome_pub_count < 3:
-            self._send_gripper(False)
+            if last_was_grip:
+                self.get_logger().info('Last act was grip, keeping gripper closed at GOHOME')
+                self._send_gripper(True)
+            else:
+                self._send_gripper(False)
             self._gohome_pub_count = 3
 
-        if not self._gripper_is_open:
-            if time.monotonic() - self._gripper_cmd_sent_at > self.p('gripper_release_check_timeout'):
-                self.get_logger().warning('GOHOME: Gripper release timeout. Proceeding anyway.')
-            else:
-                return
+        if not last_was_grip:
+            if not self._gripper_is_open:
+                if time.monotonic() - self._gripper_cmd_sent_at > self.p('gripper_release_check_timeout'):
+                    self.get_logger().warning('GOHOME: Gripper release timeout. Proceeding anyway.')
+                else:
+                    return
 
         self.get_logger().info('GOHOME done')
         self._gohome_pub_count = 0
@@ -431,25 +521,23 @@ class GlobalPlannerNode(Node):
         debug = self.p('debug_tracking')
         debug_timing = self.p('debug_timing')
 
-        # ── Kalman warmup: wait for N stable frames before moving ──
-        warmup = self.p('kalman_warmup_frames')
-        if self._track_count < warmup:
-            obj_pose = self._pose_manager.get_pose(
-                self._current_target_name, self.p('pose_timeout_sec'))
-            if obj_pose is not None:
-                self._track_count += 1
-                if self._track_count == 1:
-                    self.get_logger().info(
-                        f'Kalman warmup: waiting for {warmup} stable frames '
-                        f'({self._track_count}/{warmup})')
-                elif self._track_count % 5 == 0:
-                    self.get_logger().info(
-                        f'Kalman warmup: {self._track_count}/{warmup}')
-                self._last_pose_time = time.monotonic()
-            if self._track_count < warmup:
+        # ── Kalman warmup: wait for 1.5 seconds for Kalman filter to stabilize with FP/Cutie ──
+        if not self._warmup_done:
+            elapsed_moving = time.monotonic() - self._moving_start_time
+            warmup_time = 1.5
+            if elapsed_moving < warmup_time:
+                obj_pose = self._pose_manager.get_pose(
+                    self._current_target_name, self.p('pose_timeout_sec'))
+                if obj_pose is not None:
+                    self._last_pose_time = time.monotonic()
+                
+                now = time.monotonic()
+                if now - self._last_warmup_log_time > 1.0:
+                    self.get_logger().info(f'Kalman warmup: waiting for FP/Cutie to stabilize... ({elapsed_moving:.1f}s/{warmup_time}s)')
+                    self._last_warmup_log_time = now
                 return
+            self._warmup_done = True
             self.get_logger().info('Kalman warmup complete, starting moveTo')
-            self._deadline = time.monotonic() + self.p('move_to_timeout_sec')
 
         if time.monotonic() > self._deadline:
             self.get_logger().warning('moveTo timeout')
@@ -495,9 +583,10 @@ class GlobalPlannerNode(Node):
             self._stable_since = time.monotonic()
 
         target = self._build_track_pose(obj_pose)
+        if target is None:
+            return
 
-        # 计算法平面内垂轴距离（以目标位姿为参考，包含 approach 偏移）
-        axis = self._get_approach_axis()
+        axis = self._approach_dir
         with self._ee_lock:
             ee = self._ee_pose
         perp_dist = 0.0
@@ -631,27 +720,18 @@ class GlobalPlannerNode(Node):
 
     def _step_gripping(self):
         grip_tol = self.p('ee_obj_grip_dist_tol')
+        approach_dir = getattr(self, '_approach_dir',
+                               np.array([0.0, 0.0, -1.0], dtype=np.float64))
 
         if self._grip_phase == 0:
             if hasattr(self, '_ee_last_pos'):
                 del self._ee_last_pos
-            obj_pose = self._pose_manager.get_pose(
-                self._current_target_name, self.p('pose_timeout_sec'))
-            if obj_pose is None:
+            result = self._get_obj_in_base_link()
+            if result is None:
                 self.get_logger().warning('Grip: no pose for descend')
                 self._set_state(State.GOHOME)
                 return
-
-            obj = obj_pose.pose.position
-            orientation = obj_pose.pose.orientation
-            obj_pos = np.array([obj.x, obj.y, obj.z], dtype=np.float64)
-            dims = self._obj_dims.get(self._current_target_name)
-
-            result = self._compute_approach(orientation, obj_pose)
-            if result is None:
-                return
-            approach, grasp_x, _, _ = result
-            self._grip_approach_axis = approach
+            obj_pos, orientation, dims = result
 
             with self._ee_lock:
                 ee = self._ee_pose
@@ -661,7 +741,6 @@ class GlobalPlannerNode(Node):
                                 ee.pose.position.y,
                                 ee.pose.position.z], dtype=np.float64)
 
-            # bbox surface contact point (fallback to obj centre)
             if dims is not None and len(dims) >= 3:
                 hit = ray_bbox_intersection(tcp_pos, obj_pos, orientation, dims)
                 contact = hit[1] if hit else obj_pos
@@ -670,12 +749,12 @@ class GlobalPlannerNode(Node):
                 contact = obj_pos
                 d_start = float(np.linalg.norm(obj_pos - tcp_pos))
 
-            # grip target: large overshoot along approach, workspace will clamp
-            grip_target_pos = contact + approach * self.p('grip_target_overshoot')
+            grip_target_pos = contact + approach_dir * self.p('grip_target_overshoot')
+            gripper_axis = self.p('gripper_axis')
+            approach_axis_idx = self.p('approach_axis_idx')
             grip_pos, grip_quat = build_grip_pose(
-                approach, grasp_x, grip_target_pos,
-                current_ee_quat=ee.pose.orientation,
-                gripper_axis=self.p('gripper_axis'))
+                approach_dir, self._grasp_line_dir, grip_target_pos,
+                0.0, approach_axis_idx, gripper_axis, ee.pose.orientation)
 
             self._grip_target = PoseStamped()
             self._grip_target.header.frame_id = 'base_link'
@@ -691,20 +770,6 @@ class GlobalPlannerNode(Node):
                 self._grip_target, ee)
 
             self._grip_start_d_surface = d_start
-            self._grip_descend_obj_pos = obj_pos.copy()
-            self._grip_descend_dims = dims
-            v = [ee.pose.position.x - obj.x,
-                 ee.pose.position.y - obj.y,
-                 ee.pose.position.z - obj.z]
-            norm = math.sqrt(v[0]**2 + v[1]**2 + v[2]**2)
-            if norm > 1e-6:
-                self._lift_direction = [v[0]/norm, v[1]/norm, v[2]/norm]
-            else:
-                self._lift_direction = [0.0, 0.0, 1.0]
-
-            self.get_logger().info(
-                f'Grip descend start: d_start={d_start:.3f}m, '
-                f'approach=({approach[0]:.2f},{approach[1]:.2f},{approach[2]:.2f})')
             self._grip_min_d_surface = float('inf')
             self._grip_min_d_surface_since = 0.0
             self._grip_phase = 1
@@ -716,20 +781,14 @@ class GlobalPlannerNode(Node):
             if ee is None or self._grip_target is None:
                 return
 
-            obj_pose = self._pose_manager.get_pose(
-                self._current_target_name, self.p('pose_timeout_sec'))
-            if obj_pose is None:
+            result = self._get_obj_in_base_link()
+            if result is None:
                 return
-            obj = obj_pose.pose.position
-            orientation = obj_pose.pose.orientation
-            obj_pos = np.array([obj.x, obj.y, obj.z], dtype=np.float64)
-            dims = self._obj_dims.get(self._current_target_name)
+            obj_pos, orientation, dims = result
             tcp_pos = np.array([ee.pose.position.x,
                                 ee.pose.position.y,
                                 ee.pose.position.z], dtype=np.float64)
-            axis = getattr(self, '_grip_approach_axis', [0.0, 0.0, -1.0])
 
-            # d_surface: Euclidean distance along TCP→obj ray to bbox
             if dims is not None and len(dims) >= 3:
                 hit = ray_bbox_intersection(tcp_pos, obj_pos, orientation, dims)
                 d_surface = hit[0] if hit else float('inf')
@@ -776,22 +835,19 @@ class GlobalPlannerNode(Node):
             if ee is None:
                 return
 
-            axis = getattr(self, '_grip_approach_axis', [0.0, 0.0, -1.0])
-
-            # table objects get extra lift margin
-            obj_pos = getattr(self, '_grip_descend_obj_pos', np.zeros(3))
-            dims = getattr(self, '_grip_descend_dims', None)
-            if dims is not None and len(dims) >= 3 and is_on_table(obj_pos, dims, self.p('table_z')):
-                margin = self.p('table_lift_margin')
-            else:
-                margin = 0.0
+            result = self._get_obj_in_base_link()
+            margin = 0.0
+            if result is not None:
+                obj_pos, _orientation, dims = result
+                if dims is not None and len(dims) >= 3 and is_on_table(obj_pos, dims, self.p('table_z')):
+                    margin = self.p('table_lift_margin')
 
             self._grip_lift_target = PoseStamped()
             self._grip_lift_target.header.frame_id = 'base_link'
             self._grip_lift_target.header.stamp = self.get_clock().now().to_msg()
-            self._grip_lift_target.pose.position.x = ee.pose.position.x - axis[0] * self._actual_descent + self._lift_direction[0] * margin
-            self._grip_lift_target.pose.position.y = ee.pose.position.y - axis[1] * self._actual_descent + self._lift_direction[1] * margin
-            self._grip_lift_target.pose.position.z = ee.pose.position.z - axis[2] * self._actual_descent + self._lift_direction[2] * margin
+            self._grip_lift_target.pose.position.x = ee.pose.position.x - approach_dir[0] * (self._actual_descent + margin)
+            self._grip_lift_target.pose.position.y = ee.pose.position.y - approach_dir[1] * (self._actual_descent + margin)
+            self._grip_lift_target.pose.position.z = ee.pose.position.z - approach_dir[2] * (self._actual_descent + margin)
             self._grip_lift_target.pose.orientation = ee.pose.orientation
             self._publish_arm_cmd_goto(self._grip_lift_target)
             self.get_logger().info(
@@ -839,14 +895,15 @@ class GlobalPlannerNode(Node):
                 ee = self._ee_pose
             if ee is None:
                 return
-            axis = self._get_approach_axis()
+            approach_dir = getattr(self, '_approach_dir',
+                                   np.array([0.0, 0.0, -1.0], dtype=np.float64))
             margin = self.p('table_lift_margin')
             self._release_lift_target = PoseStamped()
             self._release_lift_target.header.frame_id = 'base_link'
             self._release_lift_target.header.stamp = self.get_clock().now().to_msg()
-            self._release_lift_target.pose.position.x = ee.pose.position.x - axis[0] * self._actual_descent + self._lift_direction[0] * margin
-            self._release_lift_target.pose.position.y = ee.pose.position.y - axis[1] * self._actual_descent + self._lift_direction[1] * margin
-            self._release_lift_target.pose.position.z = ee.pose.position.z - axis[2] * self._actual_descent + self._lift_direction[2] * margin
+            self._release_lift_target.pose.position.x = ee.pose.position.x - approach_dir[0] * (self._actual_descent + margin)
+            self._release_lift_target.pose.position.y = ee.pose.position.y - approach_dir[1] * (self._actual_descent + margin)
+            self._release_lift_target.pose.position.z = ee.pose.position.z - approach_dir[2] * (self._actual_descent + margin)
             self._release_lift_target.pose.orientation = ee.pose.orientation
             self._publish_arm_cmd_goto(self._release_lift_target)
             self.get_logger().info(
@@ -914,6 +971,8 @@ class GlobalPlannerNode(Node):
             self._track_count = 0
             self._track_last_log = 0.0
             self._out_of_workspace_since = 0.0
+            self._moving_start_time = time.monotonic()
+            self._warmup_done = False
             self._set_state(State.MOVING)
         elif action_type == 'grip':
             self._set_state(State.GRIPPING)
@@ -975,6 +1034,54 @@ class GlobalPlannerNode(Node):
                 self._ee_pose = ps
         except Exception:
             pass
+
+    @staticmethod
+    def _apply_tf(tf, pos, quat):
+        r = tf.rotation
+        t = tf.translation
+        p = np.array([pos[0], pos[1], pos[2], 1.0], dtype=np.float64)
+        M = np.eye(4, dtype=np.float64)
+        M[0, 0] = 1.0 - 2.0*(r.y*r.y + r.z*r.z)
+        M[0, 1] = 2.0*(r.x*r.y - r.z*r.w)
+        M[0, 2] = 2.0*(r.x*r.z + r.y*r.w)
+        M[0, 3] = t.x
+        M[1, 0] = 2.0*(r.x*r.y + r.z*r.w)
+        M[1, 1] = 1.0 - 2.0*(r.x*r.x + r.z*r.z)
+        M[1, 2] = 2.0*(r.y*r.z - r.x*r.w)
+        M[1, 3] = t.y
+        M[2, 0] = 2.0*(r.x*r.z - r.y*r.w)
+        M[2, 1] = 2.0*(r.y*r.z + r.x*r.w)
+        M[2, 2] = 1.0 - 2.0*(r.x*r.x + r.y*r.y)
+        M[2, 3] = t.z
+        p_out = M @ p
+        q_in = np.array([quat.x, quat.y, quat.z, quat.w], dtype=np.float64)
+        q_tf = np.array([r.x, r.y, r.z, r.w], dtype=np.float64)
+        q_out = _quat_multiply(q_tf, q_in)
+        return p_out[:3], q_out
+
+    def _get_obj_in_base_link(self):
+        obj_pose = self._pose_manager.get_pose(
+            self._current_target_name, self.p('pose_timeout_sec'))
+        if obj_pose is None:
+            return None
+        obj = obj_pose.pose.position
+        orientation = obj_pose.pose.orientation
+        obj_pos = np.array([obj.x, obj.y, obj.z], dtype=np.float64)
+        dims = self._pose_manager.get_dims(self._current_target_name)
+        obj_frame = self._pose_manager.get_frame(self._current_target_name)
+        if obj_frame != 'base_link':
+            try:
+                tf_t = self._tf_buffer.lookup_transform(
+                    'base_link', obj_frame, rclpy.time.Time())
+                obj_pos, quat = self._apply_tf(tf_t.transform, obj_pos, orientation)
+                orientation = Quaternion()
+                orientation.x = quat[0]; orientation.y = quat[1]
+                orientation.z = quat[2]; orientation.w = quat[3]
+            except Exception as e:
+                self.get_logger().warning(
+                    f'TF transform {obj_frame}→base_link failed: {e}',
+                    throttle_duration_sec=5.0)
+        return obj_pos, orientation, dims
 
 
 def main(args=None):
