@@ -1,11 +1,11 @@
 {
   "chili": {
-    "key": "6a5dc3621741676a",
+    "key": "e600d539cd6ca48b",
     "mesh_path": "70cc75fe876d8447.glb",
     "dims": [
-      0.042116736993193626,
-      0.02814547996968031,
-      0.14674723148345947
+      0.05184699222445488,
+      0.034647947177290916,
+      0.18065033107995987
     ]
   },
   "by_key": {
@@ -112,19 +112,30 @@
     "b6654248ab400df8": "basket",
     "6a5dc3621741676a": "chili",
     "313cb096c47a8176": "cardboard_box",
-    "40106df5726d0395": "basket"
+    "40106df5726d0395": "basket",
+    "ee0b0e0136b07476": "chili",
+    "a2fcd8250698ec2c": "cardboard_box",
+    "afd872fd41c4958a": "basket",
+    "e600d539cd6ca48b": "chili",
+    "a682bf1561d97be0": "cardboard_box",
+    "df9a3eea9f97cbd4": "basket",
+    "ef8976b078fdb114": "basket",
+    "28c68f5cb03b106e": "cardboard_box",
+    "a92b2f80ad738dc7": "basket",
+    "7092aea3ef7034cb": "cardboard_box",
+    "e7423297399ec824": "basket"
   },
   "cardboard_box": {
-    "key": "313cb096c47a8176",
+    "key": "7092aea3ef7034cb",
     "mesh_path": "289d0bfd8906c894.glb",
     "dims": [
-      0.10277555882930756,
-      0.10814942792057991,
-      0.15283414721488953
+      0.10303258930624004,
+      0.10841989749227679,
+      0.15321636188098375
     ]
   },
   "basket": {
-    "key": "40106df5726d0395",
+    "key": "e7423297399ec824",
     "mesh_path": "998d405038cb5dd2.glb",
     "dims": [
       0.19214580953121185,
