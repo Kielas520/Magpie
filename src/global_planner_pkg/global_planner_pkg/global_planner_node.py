@@ -193,12 +193,9 @@ class GlobalPlannerNode(Node):
             grasp_line_dir = np.array([1.0, 0.0, 0.0], dtype=np.float64)
             contact_point = obj_pos
         else:
-            if is_on_table(obj_pos, dims, self.p('table_z')):
-                approach_dir = np.array([0.0, 0.0, -1.0], dtype=np.float64)
-            else:
-                approach_dir, _ = compute_approach_dir(
-                    orientation, obj_pos, tcp_pos,
-                    self.p('max_approach_tilt_deg'))
+            approach_dir, _ = compute_approach_dir(
+                orientation, obj_pos, tcp_pos,
+                self.p('max_approach_tilt_deg'))
 
             feasible, grasp_line_dir, reason = check_grasp_feasibility(
                 orientation, dims, approach_dir, self.p('gripper_width'))

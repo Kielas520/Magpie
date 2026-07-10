@@ -351,15 +351,13 @@ def build_grip_pose(approach_dir, grasp_dir, obj_position, approach_offset,
         ee_axes[third] = np.cross(ee_axes[gripper_axis], ee_axes[approach_axis_idx])
     ee_axes[third] = ee_axes[third] / np.linalg.norm(ee_axes[third])
 
-    # Re-orthogonalize gripper_axis column against the other two
-    idx_a = approach_axis_idx
-    idx_b = third
-    idx_g = gripper_axis
-    if (idx_a, idx_b) in [(0, 1), (1, 2), (2, 0)]:
-        ee_axes[idx_g] = np.cross(ee_axes[idx_b], ee_axes[idx_a])
+    # Re-orthogonalize gripper_axis: gripper = cross(third, approach)
+    # following right-hand rule
+    if (third, approach_axis_idx) in [(0, 1), (1, 2), (2, 0)]:
+        ee_axes[gripper_axis] = np.cross(ee_axes[third], ee_axes[approach_axis_idx])
     else:
-        ee_axes[idx_g] = np.cross(ee_axes[idx_a], ee_axes[idx_b])
-    ee_axes[idx_g] = ee_axes[idx_g] / np.linalg.norm(ee_axes[idx_g])
+        ee_axes[gripper_axis] = np.cross(ee_axes[approach_axis_idx], ee_axes[third])
+    ee_axes[gripper_axis] = ee_axes[gripper_axis] / np.linalg.norm(ee_axes[gripper_axis])
 
     R = np.column_stack(ee_axes)
     q = _quat_from_rotation_matrix(R)
