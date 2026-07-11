@@ -20,7 +20,7 @@ src/
 ├── ur_rtde_control_pkg/      # UR5 RTDE control (servoL/moveL/servoJ, 500Hz)
 ├── gripper_pkg/              # Robotiq 2F-140 Modbus RTU
 ├── magpie_bringup/           # Launch files & config
-└── pyk4a_ros2_bridge/        # Azure Kinect ROS 2 bridge
+└── k4a_ros2_bridge/        # Azure Kinect ROS 2 bridge (C++)
 ```
 
 ## Architecture Versions

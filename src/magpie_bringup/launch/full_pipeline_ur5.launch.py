@@ -8,18 +8,7 @@
       → TCP:30004 (RTDE 500Hz)
 
 用法:
-  ros2 launch magpie_bringup full_pipeline_ur5.launch.py \
-    robot_ip:=192.168.10.174 \
-    fp_address:=tcp://192.168.10.242:5555 \
-    samhq_url:=http://192.168.10.242:9003 \
-    hunyuan3d_url:=http://192.168.10.242:18081
-
-SSH 隧道:
-  ros2 launch magpie_bringup full_pipeline_ur5.launch.py \
-    robot_ip:=192.168.10.174 \
-    fp_address:=tcp://192.168.10.242:5555 \
-    samhq_url:=http://127.0.0.1:9004 \
-    hunyuan3d_url:=http://127.0.0.1:18081
+  ros2 launch magpie_bringup full_pipeline_ur5.launch.py     robot_ip:=192.168.10.174
 """
 
 import os

@@ -1,18 +1,16 @@
 # FoundationPose 端到端启动 Checklist
 
 > 按顺序执行，每步验证通过后再往下走。
-> 本机路径: `~/magpie/`，旧机器: `~/Magpie/`
-> 最后更新: 2026-07-09 — GLB 纹理修复 + gravity_snap + debug_fp_bbox
+> 本机路径: `~/magpie/`
+> 最后更新: 2026-07-10 — 移除 SSH 隧道，改用直连方式
 
 ---
 
 ## 阶段 0: 环境检查
 
-- [ ] GPU 服务器 `192.168.10.242` 可 ping 通（端口 48097, 用户 bodyai2）
+- [ ] GPU 服务器 `192.168.10.242` 可 ping 通
 - [ ] `~/magpie` 已 `colcon build --symlink-install` 通过
-- [ ] `~/pyk4a_ros2_bridge` 独立包已编译通过
 - [ ] Kinect DK 已连接，`lsusb | grep Kinect` 可见 3 个设备
-- [ ] 系统 pyk4a 可用: `/usr/bin/python3 -c "import pyk4a; print('ok')"`
 - [ ] Cutie 权重已下载到 `foundationpose_pkg/models/cutie/`
 - [ ] UR5 控制柜 `192.168.10.174` 可 ping 通
 - [ ] UR5 Polyscope 中 External Control 程序已运行
@@ -40,35 +38,15 @@ ssh bodyai2@192.168.10.242 -p 48097
 
 ---
 
-## 阶段 1.5: SSH 隧道
-
-```bash
-# 在 Magpie 本机执行:
-ssh -fNL 9004:127.0.0.1:9003 bodyai2@192.168.10.242 -p 48097
-ssh -fNL 18081:127.0.0.1:18081 bodyai2@192.168.10.242 -p 48097
-```
-
-- [ ] 验证隧道:
-  ```bash
-  curl http://127.0.0.1:9004/health    # → {"status":"ok"}
-  curl http://127.0.0.1:18081/health   # → {"status":"healthy","backend":"healthy"}
-  ```
-
----
-
 ## 阶段 2: Magpie 节点启动
 
 **每次新终端都要做的 source:**
 
 ```bash
-conda activate kielas
+conda activate magpie
 source /opt/ros/humble/setup.bash
 source ~/magpie/install/setup.bash
 ```
-
-> 注意: conda kielas env 的 Python 3.10 和系统 Python 3.10 存在 C 扩展 ABI 差异。
-> ROS rclpy 必须用系统 Python，VLM 等纯 Python 节点用 conda Python。
-> 下面每个节点标注了必须用 `conda` 还是 `sys` (系统) Python。
 
 ### 一键启动（推荐）
 
@@ -76,17 +54,12 @@ source ~/magpie/install/setup.bash
 ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
 ```
 
-> launch 文件里 Kinect 已通过 ExecuteProcess 自动使用 `/usr/bin/python3`
+> 相机通过 C++ `k4a_ros2_bridge` 包启动，无需手动启动 pyk4a
 
 ### 或分步启动
 
-- [ ] **相机** (sys python): 
-  ```bash
-  /usr/bin/python3 ~/pyk4a_ros2_bridge/pyk4a_ros2_bridge/bridge.py \
-    --ros-args -p color_resolution:=1080P -p fps:=30
-  ```
+- [ ] **相机** (C++): launch 文件中 `k4a_ros2_bridge` 自动启动，1080P 30fps
   - 验证: `ros2 topic hz /camera/color/image_raw` → ~30Hz
-  - 或简化为 720P 测试: `-p color_resolution:=720P -p fps:=15`
 
 - [ ] **标定** (conda): `ros2 run object_pose_pkg calibration_visualizer --ros-args -p calibration_json:="$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/json/2026-07-05_20-26-24_calibration.json" -p camera_frame:=rgb_camera_link`
   - 验证: `ros2 run tf2_tools view_frames` → camera_base → base_link 连线存在
@@ -98,9 +71,9 @@ ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
   ```bash
   PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True ros2 run foundationpose_pkg foundation_pose_coordinator --ros-args \
     -p camera_frame:=rgb_camera_link \
-    -p samhq_url:=http://127.0.0.1:9004 \
+    -p samhq_url:=http://192.168.10.242:9003 \
     -p fp_address:=tcp://192.168.10.242:5555 \
-    -p hunyuan3d_url:=http://127.0.0.1:18081 \
+    -p hunyuan3d_url:=http://192.168.10.242:18081 \
     -p cutie_max_internal_size:=480 \
     -p fp_register_timeout_ms:=300000 \
     -p gravity_snap:=true
@@ -208,11 +181,10 @@ ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
 | 症状 | 检查 |
 |------|------|
 | K4A 无画面 | `lsusb \| grep Kinect` → 3 设备？拔插 USB 后 `dmesg` 有无错误 |
-| pyk4a 无法打开设备 | 先 `pkill -9 -f k4a` 释放设备，再重试 |
-| bridge 崩溃 context invalid | 确认用的是 `/usr/bin/python3`，不是 conda python |
+| colcon build 失败 | 确认 conda magpie 已激活，清空 `build/` `install/` 重试 |
 | coordinator 无日志 | `ros2 topic hz /camera/color/image_raw` → 确认相机工作 |
-| init 卡在 Hunyuan3D | `curl http://127.0.0.1:18081/health` → backend=healthy? |
-| FP register 失败 / ZMQ timeout | 首次 init 需加大 `fp_register_timeout_ms:=300000`；或 SSH 隧道正常? |
+| init 卡在 Hunyuan3D | `curl http://192.168.10.242:18081/health` → backend=healthy? |
+| FP register 失败 / ZMQ timeout | 首次 init 需加大 `fp_register_timeout_ms:=300000` |
 | 物体倾角大 (如 22°) | 无纹理物体 scorer 区分度不足 → 确认 `gravity_snap:=true` |
 | 物体纹理/颜色不对 | 旧版 OBJ 传输丢失纹理 → 已修复为 GLB，清除 meshes/ 缓存重试 |
 | Cutie 无输出 | coordinator 日志: cutie.initialize 成功? 权重存在? |
@@ -221,4 +193,4 @@ ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
 | 抓取不够精准 | 调 `r_cutie_z` (深度噪声), `local_approach_x/y/z` (偏移) |
 | 多次 re-register | Hunyuan3D 生成 mesh 不准 → 用真实 mesh 文件替代自动生成 |
 | debug_fp_bbox 无显示 | 无 active session → 先 VLM 触发 init |
-| colcon build 失败 | 确认 conda kielas 已激活，清空 `build/` `install/` 重试 |
+| colcon build 失败 | 确认 conda magpie 已激活，清空 `build/` `install/` 重试 |

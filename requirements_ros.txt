@@ -20,10 +20,9 @@ python3-rosdep
 python3-pip
 
 # === 低延迟 DDS 中间件 (CycloneDDS, 替代默认 Fast-DDS) ===
-ros-humble-rmw-cyclonedds-cpp
-# 安装后配置环境变量 (已集成在 source_workspace.sh):
-#   export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
-#   export CYCLONEDDS_URI=file://$HOME/Magpie/cyclonedds_lowlatency.xml
+# 已禁用: CycloneDDS 绑定 lo 接口导致 UR5 机械臂网络通信断开 (2026-06-26)
+# 恢复默认 Fast-DDS
+# ros-humble-rmw-cyclonedds-cpp
 
 # === ROS 2 核心运行时 (package.xml 直接依赖) ===
 ros-humble-rclpy

@@ -1,7 +1,7 @@
 # 启动指南 (FoundationPose 6D 架构)
 
 > 架构版本：v3 — FoundationPose 6D + Cutie 2D 跟踪 + 双源 Kalman 融合。
-> 最后更新: 2026-07-09 — GLB 纹理修复 + gravity_snap + debug_fp_bbox
+> 最后更新: 2026-07-10 — 移除 SSH 隧道，改用直连方式
 
 ---
 
@@ -28,40 +28,7 @@ bash /home/tsingtech/magpie_srv/scripts/deploy_sam_hq.sh test
 bash /home/tsingtech/magpie_srv/scripts/deploy_hunyuan3d.sh test
 ```
 
-> **服务端配置优化**: 注册耗时较长时，可降低 `register_iterations`:
-> ```bash
-> # 编辑 /data1/bodyai2/magpie_srv/config/foundation_pose.yaml
-> # register_iterations: 10   (默认 25，降低可加速注册 ~2x)
-
-### SSH 隧道 (防火墙绕过)
-
-如果 Magpie 本机到 GPU 服务器的 HTTP 端口被防火墙拦截 (nmap 显示 `filtered`)，在 Magpie 本机开隧道：
-
-```bash
-# SAM-HQ (9003 → 本地 9004, 9003 可能被 VSCode 占用)
-ssh -fNL 9004:127.0.0.1:9003 bodyai2@192.168.10.242 -p 48097
-
-# Hunyuan3D Wrapper
-ssh -fNL 18081:127.0.0.1:18081 bodyai2@192.168.10.242 -p 48097
-
-# Hunyuan3D Internal (调试用)
-ssh -fNL 18083:127.0.0.1:18083 bodyai2@192.168.10.242 -p 48097
-```
-
-验证隧道:
-```bash
-curl http://127.0.0.1:9004/health    # → {"status":"ok"}
-curl http://127.0.0.1:18081/health   # → {"status":"healthy","backend":"healthy"}
-```
-
-启动时用 `localhost` 端口:
-```bash
-ros2 launch foundationpose_pkg foundation_pose.launch.py \
-  fp_address:=tcp://192.168.10.242:5555 \
-  samhq_url:=http://127.0.0.1:9004 \
-  hunyuan3d_url:=http://127.0.0.1:18081 \
-  camera_frame:=rgb_camera_link
-```
+Magpie 本机通过局域网直连 GPU 服务器 `192.168.10.242`，不需要 SSH 隧道。如果端口被防火墙拦截，需要放行 5555/9003/18081/18083 端口。
 
 ### VLM (可选)
 
@@ -70,27 +37,20 @@ ros2 launch foundationpose_pkg foundation_pose.launch.py \
 ```bash
 # GPU 服务器上已运行 qwen3-vl-30b :12067
 # 或配置 vlm_engine.yaml 使用 DashScope/Zhipu API
-```
 
 ---
 
-## 方案 A: FoundationPose 6D 全链路 (推荐)
-
-### 一键启动
+## 方案 A: 一键启动 (推荐)
 
 ```bash
 source /opt/ros/humble/setup.bash
-source ~/Azure_Kinect_ROS_Driver/install/setup.bash
 source install/setup.bash
 
-ros2 launch foundationpose_pkg foundation_pose.launch.py \
-  fp_address:=tcp://192.168.10.242:5555 \
-  samhq_url:=http://192.168.10.242:9003 \
-  hunyuan3d_url:=http://192.168.10.242:18081 \
-  camera_frame:=rgb_camera_link
+ros2 launch magpie_bringup full_pipeline_ur5.launch.py \
+  robot_ip:=192.168.10.174
 ```
 
-### 启动后行为
+启动后等待约 10 秒，日志出现 `[global_planner_node]: GOHOME → IDLE` 表示就绪。
 
 1. Coordinator 开始订阅相机帧
 2. `/foundation_pose/init` 服务就绪
@@ -109,13 +69,13 @@ ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
 
 | # | 节点 | 包 | 作用 |
 |---|------|-----|------|
-| 0 | `k4a_ros_device_node` | `azure_kinect_ros_driver` | RGB-D 相机 (1080P 30fps) |
-| 1 | `calibration_visualizer` | `object_pose_pkg` | TF 标定: camera_base→base_link |
+| 0 | `k4a_bridge` | `k4a_ros2_bridge` | RGB-D 相机 (C++, 1080P 30fps) |
+| 1 | `calibration_visualizer` | `object_pose_pkg` | TF 标定: base_link→rgb_camera_link |
 | 2 | `vlm_robot_node` | `vlm_engine_pkg` | VLM 物体检测 + `/foundation_pose/init` |
-| 3 | **`foundation_pose_coordinator`** | `foundationpose_pkg` | **新**: 首帧协调 + 跟踪循环 |
-| 4 | **`kalman_predictor_node`** | `kalman_predictor` | **新**: 15D 双源 (FP 6D + Cutie 3D) |
+| 3 | **`foundation_pose_coordinator`** | `foundationpose_pkg` | 首帧协调 + 跟踪循环 |
+| 4 | **`kalman_predictor_node`** | `kalman_predictor` | 15D 双源 (FP 6D + Cutie 3D) |
 | 5 | `object_pose_marker_node` | `object_pose_pkg` | RViz 可视化 |
-| 6 | `global_planner_node` | `global_planner_pkg` | **已升级**: 6D 抓取规划 |
+| 6 | `global_planner_node` | `global_planner_pkg` | 6D 抓取规划 |
 | 7 | `ur_rtde_controller_node` | `ur_rtde_control_pkg` | UR5 控制 |
 | 8 | `robotiq_2f140_node` | `gripper_pkg` | 夹爪 |
 | 9 | `workspace_visualizer` | `ur_rtde_control_pkg` | 工作空间可视化 |
@@ -128,7 +88,6 @@ ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
 
 ```bash
 source /opt/ros/humble/setup.bash
-source ~/Azure_Kinect_ROS_Driver/install/setup.bash
 source install/setup.bash
 
 ros2 launch magpie_bringup full_pipeline_ur5.launch.py \
@@ -146,17 +105,7 @@ ros2 launch magpie_bringup full_pipeline_ur5.launch.py \
 
 ### 0. 相机
 
-```bash
-source ~/Azure_Kinect_ROS_Driver/install/setup.bash
-ros2 run azure_kinect_ros_driver node --ros-args \
-  -p depth_enabled:=true -p depth_unit:='32FC1' -p color_enabled:=true \
-  -p color_format:='bgra' -p color_resolution:='1080P' -p fps:=30 \
-  -p point_cloud:=false -p rgb_point_cloud:=false \
-  -r rgb/image_raw:=/camera/color/image_raw \
-  -r rgb/camera_info:=/camera/color/camera_info \
-  -r depth_to_rgb/image_raw:=/camera/depth/image_raw \
-  -r depth_to_rgb/camera_info:=/camera/depth/camera_info
-```
+Launch 文件自动启动 `k4a_ros2_bridge` (C++)，无需手动操作。
 
 验证:
 ```bash
@@ -195,9 +144,6 @@ PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True ros2 run foundationpose_pkg fou
   -p cutie_max_internal_size:=480 \
   -p fp_register_timeout_ms:=300000 \
   -p gravity_snap:=true
-# 有 SSH 隧道时:
-#   -p samhq_url:="http://127.0.0.1:9004" \
-#   -p hunyuan3d_url:="http://127.0.0.1:18081"
 ```
 
 | 关键新参数 | 默认 | 说明 |

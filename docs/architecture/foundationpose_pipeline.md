@@ -229,13 +229,6 @@ ros2 launch foundationpose_pkg foundation_pose.launch.py \
   hunyuan3d_url:=http://192.168.10.242:18081 \
   camera_frame:=rgb_camera_link
 
-# 有 SSH 隧道时
-ros2 launch foundationpose_pkg foundation_pose.launch.py \
-  fp_address:=tcp://192.168.10.242:5555 \
-  samhq_url:=http://127.0.0.1:9004 \
-  hunyuan3d_url:=http://127.0.0.1:18081 \
-  camera_frame:=rgb_camera_link
-
 # 手动触发
 ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '把杯子放到篮子里'}"

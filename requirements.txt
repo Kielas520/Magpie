@@ -16,11 +16,8 @@ looptick                   # 异步循环定时器
 torch>=2.0                 # OSTrack PyTorch 推理
 timm>=0.9                  # OSTrack ViT backbone
 easydict                   # OSTrack 配置系统
-tensorboardX               # OSTrack 兼容性依赖
 typing_extensions          # torch 2.x 运行时依赖 (未声明的隐式依赖)
 fsspec                     # torch 2.x 运行时依赖
-jpeg4py==0.1.4             # OSTrack 高帧率 JPEG 解码
-cffi                       # jpeg4py 的 CFFI 绑定依赖
 requests                   # modelscope/huggingface 下载权重
 
 # === 位姿估计 (object_pose_pkg) ===
@@ -38,7 +35,6 @@ pyserial                   # USB 串口通信
 
 # === FoundationPose 远程 6D 姿态 (foundationpose_pkg) ===
 pyzmq                      # ZMQ 远程姿态服务 / FP 通信
-requests                   # SAM-HQ HTTP 客户端
 hydra-core                 # Cutie 模型配置 (OmegaConf/Hydra)
 omegaconf                  # Cutie 模型配置
 trimesh                    # GLB/GLTF 3D 网格加载与渲染
