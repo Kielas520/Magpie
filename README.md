@@ -83,14 +83,14 @@ ros2 topic pub /executor/task_json std_msgs/msg/String \
 |----|------|
 | [magpie_interfaces](src/magpie_interfaces/README.md) | ROS 2 自定义消息、服务定义 |
 | [magpie_bringup](src/magpie_bringup/README.md) | 全流程 launch 文件与参数配置 |
-| [vlm_engine_pkg](src/vlm_engine_pkg/README.md) | VLM 推理引擎（自然语言 → JSON 任务图） |
-| [tracking_pkg](src/tracking_pkg/README.md) | OSTrack-256 多目标视觉跟踪 |
-| [object_pose_pkg](src/object_pose_pkg/) | 2D bbox + 深度 → base_link 下 3D 位姿 |
-| [kalman_predictor](src/kalman_predictor/README.md) | 6 维 CV Kalman 滤波 + 前馈预测 |
-| [global_planner_pkg](src/global_planner_pkg/) | 核心，Topic 驱动状态机（抓取/释放全流程） |
+| [vlm_engine_pkg](src/vlm_engine_pkg/README.md) | VLM 推理引擎（自然语言 → JSON 任务图，异步 FP init） |
+| [foundationpose_pkg](src/foundationpose_pkg/README.md) | FoundationPose 6-DoF 管线（Coordinator + Cutie + SAM-HQ + Hunyuan3D，**v3 主流程**） |
+| [kalman_predictor](src/kalman_predictor/README.md) | Kalman6D 15 态双源 EKF 融合（FP 6D + Cutie 3D） |
+| [global_planner_pkg](src/global_planner_pkg/) | **核心**，Topic 驱动状态机（双轴架构 6D 抓取/释放全流程） |
 | [ur_rtde_control_pkg](src/ur_rtde_control_pkg/README.md) | UR5 RTDE 笛卡尔/关节控制（servoL/moveL/servoJ，500Hz） |
 | [gripper_pkg](src/gripper_pkg/README.md) | Robotiq 2F-140 夹爪串口控制 |
-| [foundationpose_pkg](src/foundationpose_pkg/README.md) | FoundationPose 6-DoF 管线（Coordinator + Cutie + 双源 Kalman，v3 主流程） |
+| [tracking_pkg](src/tracking_pkg/README.md) | [v2 回退] OSTrack-256 多目标视觉跟踪 |
+| [object_pose_pkg](src/object_pose_pkg/) | [v2 回退] 2D bbox + 深度 → base_link 下 3D 位姿 |
 
 ## 文档索引
 
@@ -113,10 +113,9 @@ ros2 topic pub /executor/task_json std_msgs/msg/String \
 
 | 文档 | 内容 |
 |------|------|
-| [Global Planner 参数设计](docs/design/global_planner_new_params.md) | 沿轴分解架构 + 参数说明 |
-| [Object Pose 设计](docs/design/object_pose_design.md) | 2D→3D 位姿估算管线 |
-| [OSTrack 迁移](docs/design/ostrack_migration.md) | CSRT → OSTrack 迁移方案 |
-| [新 Planner 设计](docs/design/new_planner_design.md) | v2 Topic 驱动架构原始设计 |
+| [Global Planner 双轴架构](docs/design/global_planner_dual_axis_refactor.md) | **最新** 双轴参数架构（approach + gripper），凸包投影抓取方向 |
+| [Global Planner 参数设计](docs/design/global_planner_new_params.md) | [v2] 沿轴分解架构 + 参数说明 |
+| [新 Planner 设计](docs/design/new_planner_design.md) | [v2] Topic 驱动架构原始设计 |
 
 
 ### 操作与排错
@@ -131,9 +130,8 @@ ros2 topic pub /executor/task_json std_msgs/msg/String \
 
 | 文档 | 内容 |
 |------|------|
-| [下探与抓取缺陷](docs/trouble/global_planner_issues_rev2.md) | Global Planner 已知问题跟踪 |
-| [相机延迟排查](docs/trouble/camera_latency_debug.md) | DDS + 平滑参数优化 |
 | [Z 轴偏差调查](docs/trouble/objpose_z_offset_investigation.md) | 深度测量偏差溯源 |
+| [降速卡顿](docs/trouble/laggingbug.md) | 系统 I/O 卡顿修复 |
 | [包审计](docs/trouble/package_audit_all.md) | 全功能包审计 |
 | [Setup 记录](docs/trouble/setup-record.md) | 环境迁移记录 |
 

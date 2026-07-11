@@ -4,7 +4,65 @@
 
 ---
 
-## 2026-07-10 — FP 预热等待机制
+## 2026-07-10 (下午) — 全局规划器双轴架构重构 + 多 Bug 修复
+
+### 全局规划器双轴架构（axis_align.py 重写）
+
+- **两种对齐概念严格分离**：`approach_axis_idx`（下探轴）和 `gripper_axis`（夹爪朝向轴）通过 YAML 参数显式定义，第三轴正交补全
+- **`compute_approach_dir`** 替代旧的 `compute_approach_axis_v3`/`compute_approach_axis`：选物体最接近垂直的轴 + TCP→obj 投影决定方向符号，免疫 FP 四元数帧间翻转
+- **`build_grip_pose`** 重写为双轴参数化：三个 EE 轴任意分配，右手系正交化 + yaw 180° 翻转
+- **`grasp_from_bbox_projection`** 新增：桌面物体 bbox 8 顶点 → 投影到 approach 法平面 → 凸包 → 最短边方向，替代旧的轴投影近似
+- **桌面物体垂直下探**：`is_on_table` 检测 → `approach_dir = [0,0,-1]`，抓取方向从凸包最短边取
+- **跟踪阶段提前旋转 EE**：`_build_track_pose` 输出完整 6DoF，不在 GRIPPING 才突变姿态
+- **Re-orthogonalize 修复**：cross product 顺序错误导致行列式 -1（镜像），已修正
+- **RViz TCP 目标位姿可视化**：`debug_target_pose` 参数控制，橙色方块 + 红绿蓝三轴箭头
+
+### 卡尔曼 TF 变换修复
+
+- **Kalman 不再做 TF 查询**：输出 `frame_id = rgb_camera_link`（相机帧），避免 base_link 不存在时查询失败
+- **规划器 `_get_obj_in_base_link`** 做二层兜底：读 frame_id，非 base_link 则自己做 TF 变换
+- **PoseManager 新增 `get_dims()`、`get_frame()`**：缓存物体包围盒和坐标系信息
+
+### 卡尔曼预热修复
+
+- **从帧计数改为时间等待**：旧 `kalman_warmup_frames=10` 在 60Hz 下仅等 0.16 秒 → 改为 `1.5s` 时间等待，确保 Kalman 收敛后有真实数据再执行
+- **`_warmup_done` 标志位**：防止 warmup complete 日志刷屏
+
+### VLM 异步化
+
+- **`command_callback` 移除 `time.sleep(2)` 和 `time.sleep(1)`**：消除 ROS service handler 阻塞
+- **`_init_foundation_pose` → `_init_foundation_pose_async`**：去除 `rclpy.spin_until_future_complete(timeout_sec=120)` 阻塞，改为 `call_async` + `add_done_callback`，任务 JSON 在 FP init 完成后自动发送
+- **多次 VLM 调用不阻塞**：`command_callback` 1-2 秒返回
+
+### FP Coordinator / Cutie / Kalman 停服链路
+
+- **FP coordinator 新增 `/foundation_pose/stop` 服务**：任务完成时清理所有 session（关 FP socket + reset Cutie）
+- **规划器 `_stop_tracking` 新增 FP stop client**：任务正常结束时完整停服（tracking → kalman → object_pose → FP）
+- **`_on_task` 用 `stop_tracking=False`**：新任务抢占时不停止 Kalman，保持底层管线运行
+- **`fp_client._send_recv` 加 `_sock is None` 检查**：防止 stop 后残留 track_one 报错
+
+### 原子动作修复
+
+- **`_build_track_pose` 去掉抓取可行性判断**：`moveTo` 只做跟踪定位，不下探决策
+- **`_step_gripping` phase 0 加可行性判断**：不可抓时 `_advance_act()` 跳过，不中止任务
+- **GOHOME 不随意开夹爪**：判断最后动作是否 `grip`，若是则保持夹爪闭合
+- **`moveOut` 动作支持**：VLM 返回的未知动作改为跳过继续，不中止
+- **`is_on_table` → `approach_dir = [0,0,-1]`**：桌面物体垂直下探
+
+### FoundationPose 抓取稳定性
+
+- **FP track_one 用 Cutie 3D 位置补偿**：`init_pose[:3, 3]` 和 `result[:3, 3]` 用 `sess.cutie_last_pos` 覆盖，FP 只负责旋转跟踪，位置锚定在 Cutie 稳定质心上
+
+### 受影响文件
+
+- 重写：`axis_align.py`、`global_planner_node.py`
+- 修改：`kalman_predictor_node.py`、`pose_manager.py`、`vlm_engine_pkg/magpie_inference.py`、`foundation_pose_coordinator.py`、`fp_client.py`
+- 配置：`global_planner.yaml`（新增 `approach_axis_idx`、`debug_target_pose`，删除 `orientation_change_threshold`）
+- 文档：新增 `docs/design/global_planner_dual_axis_refactor.md`
+
+---
+
+## 2026-07-10 (上午) — FP 预热等待机制
 
 ### FoundationPose Coordinator
 
