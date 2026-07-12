@@ -1,15 +1,13 @@
 /foundation_pose_coordinator:
   ros__parameters:
     fp_address: "tcp://192.168.10.242:5555"
-    samhq_url: "http://127.0.0.1:9004"
-    hunyuan3d_url: "http://127.0.0.1:18081"
+    samhq_url: "http://192.168.10.242:9003"
+    hunyuan3d_url: "http://192.168.10.242:18081"
     camera_frame: "rgb_camera_link"
 
     fp_interval: 0.15                # FP track 间隔 (s), ≈7Hz
     fp_register_timeout_ms: 300000
     fp_register_iterations: 10       # 默认25，降低加速~2x
-    fp_divergence_threshold_m: 0.15  # FP vs Cutie 位置差阈值 (m)，超此值计divergence
-    fp_divergence_max_count: 8       # 连续divergence多少次触发re-register
     hunyuan3d_timeout: 180.0
 
     fp_warmup_ping_retries: 20

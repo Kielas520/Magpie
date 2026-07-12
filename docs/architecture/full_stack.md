@@ -71,7 +71,7 @@ src/
 | `src/ur_rtde_control_pkg/ur_rtde_control_pkg/ruckig_interpolator.py` | Cartesian + Joint Ruckig OTG |
 | `src/gripper_pkg/gripper_pkg/robotiq_2f140_node.py` | Gripper ROS node |
 | `src/gripper_pkg/gripper_pkg/robotiq_2f140_agent.py` | Gripper Modbus agent |
-| `src/magpie_bringup/launch/full_pipeline_ur5.launch.py` | Full pipeline launch (v2 fallback) |
+| `src/magpie_bringup/launch/full_pipeline_ur5.launch.py` | Full pipeline launch (v3 primary) |
 | `src/foundationpose_pkg/launch/foundation_pose.launch.py` | v3 FoundationPose launch |
 
 ## Data Flow
@@ -108,11 +108,7 @@ Camera (Azure Kinect) → OSTrack tracking → 3D pose (depth backproject, batch
 ```bash
 source /opt/ros/humble/setup.bash
 source install/setup.bash
-ros2 launch foundationpose_pkg foundation_pose.launch.py \
-  fp_address:=tcp://192.168.10.242:5555 \
-  samhq_url:=http://192.168.10.242:9003 \
-  hunyuan3d_url:=http://192.168.10.242:18081 \
-  camera_frame:=rgb_camera_link
+ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
 ```
 
 ### V2 (legacy fallback)

@@ -267,7 +267,7 @@ User (文本指令)
 }
 ```
 
-支持的 action 类型: `moveTo`, `grip`, `release`
+支持的 action 类型: `moveTo`, `grip`, `release`, `moveOut`
 
 ---
 

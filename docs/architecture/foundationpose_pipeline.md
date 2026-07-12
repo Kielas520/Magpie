@@ -119,7 +119,7 @@ _init_callback(object_names, bboxes_xywh)
   │     → /object_pose/cutie_pos (ObjectPoseArray)
   │     Cutie 推理在 GPU 执行，耗时 ~7-15ms
   │
-  ├─ FP track_one (每 fp_interval 秒 ~5Hz)
+  ├─ FP track_one (每 fp_interval 秒 ~7Hz)
   │     if time_since_last_fp >= fp_interval:
   │       fp_client.track_one(session)
   │       异步发送，不阻塞 Cutie
@@ -149,7 +149,7 @@ _init_callback(object_names, bboxes_xywh)
 - ZMQ REQ/REP 同步客户端，端口 5555
 - 命令: `ping`, `register`, `track_one`, `track_seq`, `reset`
 - 返回: `{"status": "ok"/"error", "pose": [...], "proc_ms": ...}` (JSON)
-- 超时: `fp_register_timeout_ms` (默认 60000ms)
+- 超时: `fp_register_timeout_ms` (默认 300000ms)
 
 ### SAM-HQ Client (`samhq_client.py`)
 - HTTP POST `/segment`，端口 9003
@@ -161,7 +161,7 @@ _init_callback(object_names, bboxes_xywh)
 - 输入: RGBA PNG (multipart/form-data)
 - 输出: GLB bytes
 - 支持异步轮询: 提交 → 轮询进度 → 下载结果
-- 超时: `hunyuan3d_timeout` (默认 180s)
+- 超时: `hunyuan3d_timeout` (默认 600s)
 
 ### GLB Utils (`glb_utils.py`)
 - Mesh 缓存: `get_cache_path(name)` → `meshes/{name_hash}.glb`
@@ -211,10 +211,9 @@ _init_callback(object_names, bboxes_xywh)
 | 参数 | 默认 | 说明 |
 |------|------|------|
 | `use_dynamic_orientation` | true | 是否用物体 6D 朝向动态计算 EE 姿态 |
-| `local_approach_z` | 0.28 | 沿 approach axis 的悬停高度 (m) |
-| `local_approach_x/y` | 0.0 | 侧向偏移 (m) |
-| `grip_depth` | 0.08 | 沿 approach axis 的下探深度 (m) |
-| `gripper_width` | 0.14 | Robotiq 2F-140 最大开口 (m) |
+| `hover_height` | 0.28 | 沿 approach axis 的悬停高度 (m) |
+| `ee_obj_grip_dist_tol` | [0.22, 0.24] | 下探触发距离 (m) |
+| `gripper_width` | 0.14 | 夹爪最大开口 (m) |
 
 ## 启动
 
