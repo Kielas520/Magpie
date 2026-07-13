@@ -107,7 +107,7 @@ ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
 - [ ] 用 VLM 发出指令:
   ```bash
   ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
-    "{command: '把红色杯子拿起来'}"
+    "{command: '把chili拿起来放basket里'}"
   ```
 
 - [ ] 观察 coordinator 日志:

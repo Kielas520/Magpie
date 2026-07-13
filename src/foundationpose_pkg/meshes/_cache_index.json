@@ -1,11 +1,11 @@
 {
   "chili": {
-    "key": "e600d539cd6ca48b",
+    "key": "cb055cdf3f77f14a",
     "mesh_path": "70cc75fe876d8447.glb",
     "dims": [
-      0.05184699222445488,
-      0.034647947177290916,
-      0.18065033107995987
+      0.03000164728205984,
+      0.020049294911847274,
+      0.10453465898510687
     ]
   },
   "by_key": {
@@ -123,7 +123,45 @@
     "28c68f5cb03b106e": "cardboard_box",
     "a92b2f80ad738dc7": "basket",
     "7092aea3ef7034cb": "cardboard_box",
-    "e7423297399ec824": "basket"
+    "e7423297399ec824": "basket",
+    "921d671bd40a21b4": "chili",
+    "8f992755dafea4a6": "basket",
+    "cea6bee37a4d14cb": "chili",
+    "886724fdbb12113f": "basket",
+    "281d3a4c27b821f5": "chili",
+    "04e6199809eb8b1f": "basket",
+    "feb7b79f82a56667": "chili",
+    "d18b66b5c22da741": "basket",
+    "95d09f2b30f25676": "chili",
+    "e2bb75235f3172af": "basket",
+    "4f9d3d313991e00f": "chili",
+    "50acae021fa19b84": "basket",
+    "1e556d31cfd11e08": "chili",
+    "6e4a14f7482d99c2": "basket",
+    "c18412596f4b0e37": "chili",
+    "509e8c988616c9f8": "basket",
+    "eafd11976e1230f6": "chili",
+    "66048fe5c399e5b1": "basket",
+    "3b30f856e32fa355": "chili",
+    "5673091af9a53c2c": "basket",
+    "d53962942d5fd90f": "chili",
+    "b096947c0fbd4ff2": "basket",
+    "e9b6781cd4e50500": "chili",
+    "9645bdcae839d87c": "basket",
+    "bb7230e0186ba4e9": "chili",
+    "30e291d1374f0f42": "basket",
+    "255d0f682d1d9b66": "chili",
+    "ef0e399aab808b6b": "basket",
+    "6d05abe969adb600": "chili",
+    "4a5f9c08d1f32f57": "basket",
+    "a335ca39f7a84ec3": "chili",
+    "47a6589bd7fa9109": "basket",
+    "3371930b2a55d3d0": "chili",
+    "60d0e76895ff146f": "basket",
+    "9571aab2a1e613d5": "chili",
+    "2a17532bb678011d": "basket",
+    "cb055cdf3f77f14a": "chili",
+    "1ebede2246d8d684": "basket"
   },
   "cardboard_box": {
     "key": "7092aea3ef7034cb",
@@ -135,12 +173,12 @@
     ]
   },
   "basket": {
-    "key": "e7423297399ec824",
+    "key": "1ebede2246d8d684",
     "mesh_path": "998d405038cb5dd2.glb",
     "dims": [
-      0.19214580953121185,
-      0.07122362777590752,
-      0.28084611892700195
+      0.194171704351902,
+      0.07197457551956177,
+      0.2838072180747986
     ]
   }
 }
