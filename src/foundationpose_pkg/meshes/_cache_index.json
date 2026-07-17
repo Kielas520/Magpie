@@ -161,7 +161,41 @@
     "9571aab2a1e613d5": "chili",
     "2a17532bb678011d": "basket",
     "cb055cdf3f77f14a": "chili",
-    "1ebede2246d8d684": "basket"
+    "1ebede2246d8d684": "basket",
+    "9eb17ede588236f6": "box",
+    "f20b0b7396ec1137": "basket",
+    "2aded2124c9b92de": "box",
+    "826224ac1fcedc30": "basket",
+    "fe9f1fc3e9b8630b": "box",
+    "914f703951a43155": "basket",
+    "f53f4349dfdee8d7": "box",
+    "5d1e0a051617b23e": "basket",
+    "c8e2c1f92ba4420a": "box",
+    "0aa77fd9a29b83a1": "basket",
+    "8ef3e03a05574a97": "box",
+    "b91f53979490b45d": "basket",
+    "a7f3fc7288b89b11": "box",
+    "05c7ca7b6c9798f3": "basket",
+    "3e6ac7b7cd48925d": "corn",
+    "599051b11c132d2f": "basket",
+    "fece518462077327": "corn",
+    "80188d43d6075a3b": "basket",
+    "702f825195521ff3": "corn",
+    "3ebf04cb7e8d164d": "basket",
+    "f854e7a1c08e8ea3": "corn",
+    "f0e837f064ac9af2": "basket",
+    "008b348e9906d0f7": "corn",
+    "fdaa9d6a1e81f461": "basket",
+    "6e5bde827d1dc92e": "corn",
+    "053d515664745477": "basket",
+    "9e98f88bc7cc07b3": "corn",
+    "529ed30682e72bbc": "basket",
+    "26639cc9c2df32f0": "box",
+    "8673357784fa5348": "basket",
+    "7b5c354e529ea75c": "box",
+    "f16709fe2f439546": "basket",
+    "fbdcdbb8ae84dfc3": "box",
+    "1cd0e2a7af1cd82b": "basket"
   },
   "cardboard_box": {
     "key": "7092aea3ef7034cb",
@@ -173,12 +207,30 @@
     ]
   },
   "basket": {
-    "key": "1ebede2246d8d684",
+    "key": "1cd0e2a7af1cd82b",
     "mesh_path": "998d405038cb5dd2.glb",
     "dims": [
-      0.194171704351902,
-      0.07197457551956177,
-      0.2838072180747986
+      0.18792724609375,
+      0.06965991482138634,
+      0.27468015253543854
+    ]
+  },
+  "box": {
+    "key": "fbdcdbb8ae84dfc3",
+    "mesh_path": "9eb17ede588236f6.glb",
+    "dims": [
+      0.06326155923306942,
+      0.11410370469093323,
+      0.1623753383755684
+    ]
+  },
+  "corn": {
+    "key": "9e98f88bc7cc07b3",
+    "mesh_path": "3e6ac7b7cd48925d.glb",
+    "dims": [
+      0.090116236358881,
+      0.028309017419815063,
+      0.026956908404827118
     ]
   }
 }

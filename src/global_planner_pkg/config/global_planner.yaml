@@ -10,6 +10,9 @@
 
     # ── 逼近轴 ──
     hover_height: 0.28                # 悬停高度：从 bbox 表面沿 approach 偏移 (m)
+    target_offset_x: 0.0              # 目标位置 X 方向微调 (m)，base_link 坐标系
+    target_offset_y: 0.03              # 目标位置 Y 方向微调 (m)，base_link 坐标系
+    target_offset_z: 0.0              # 目标位置 Z 方向微调 (m)，base_link 坐标系
     max_approach_tilt_deg: 45.0       # 逼近轴最大偏离垂直的角度，桌面物体强制垂直
 
     # ── 双轴架构 ──
@@ -41,6 +44,8 @@
 
     # ── MOVING 稳定判定 ──
     ee_is_close_dist_tol: 0.06        # 法平面内垂轴误差阈值 (m)
+    lock_xy_tol: 0.03                 # 锁定判定: goal 与 TCP 的 xy 欧氏距离阈值 (m)
+    lock_hold_time: 1.5               # 锁定判定: xy 距离在阈值内需保持的时间 (s)
 
     # ── gohome ──
     ur5_gohome_pose: [-0.0078, -0.1653, 0.4332, -0.3864, -0.9223, -0.0093, 0.0005]  # [x,y,z,qx,qy,qz,qw]

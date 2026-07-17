@@ -78,6 +78,7 @@ class GlobalPlannerNode(Node):
         self._stable_since = 0.0
         self._stable_start_obj_pt: Point | None = None  # 稳定窗口起始的物体位置
         self._out_of_workspace_since = 0.0
+        self._lock_xy_since = 0.0
         self._moving_start_time = 0.0
         self._last_warmup_log_time = 0.0
         self._warmup_done = False
@@ -131,6 +132,9 @@ class GlobalPlannerNode(Node):
         self.declare_parameter('pose_topic_fallback', '/object_pose/target')
         self.declare_parameter('use_predicted_pose', True)
         self.declare_parameter('hover_height', 0.28)
+        self.declare_parameter('target_offset_x', 0.0)
+        self.declare_parameter('target_offset_y', 0.0)
+        self.declare_parameter('target_offset_z', 0.0)
         self.declare_parameter('grip_depth', 0.0)
         self.declare_parameter('gripper_width', 0.14)
         self.declare_parameter('kalman_warmup_frames', 10)
@@ -141,6 +145,8 @@ class GlobalPlannerNode(Node):
         self.declare_parameter('table_z', 0.0)
         self.declare_parameter('table_lift_margin', 0.10)
         self.declare_parameter('ee_is_close_dist_tol', 0.06)
+        self.declare_parameter('lock_xy_tol', 0.03)
+        self.declare_parameter('lock_hold_time', 1.5)
         self.declare_parameter('ee_obj_grip_dist_tol', [0.165, 0.24])
         self.declare_parameter('grip_stall_timeout', 0.5)
         self.declare_parameter('use_dynamic_orientation', True)
@@ -216,6 +222,11 @@ class GlobalPlannerNode(Node):
 
         hover_height = self.p('hover_height')
         target_pos = contact_point + (-approach_dir) * hover_height
+
+        # 手动微调偏移量 (base_link 坐标系)
+        target_pos[0] += self.p('target_offset_x')
+        target_pos[1] += self.p('target_offset_y')
+        target_pos[2] += self.p('target_offset_z')
 
         self.get_logger().info(
             f'[build_track] approach=({approach_dir[0]:.2f},{approach_dir[1]:.2f},{approach_dir[2]:.2f}) '
@@ -625,6 +636,17 @@ class GlobalPlannerNode(Node):
                     self._stable_since = time.monotonic()
                     self._stable_start_obj_pt = obj_pt
 
+        # ── xy 圆形锁定判定: goal 中心与 TCP 的 xy 欧式距离 ──
+        goal_xy_dist = 0.0
+        if ee is not None:
+            dx_xy = ee.pose.position.x - target.pose.position.x
+            dy_xy = ee.pose.position.y - target.pose.position.y
+            goal_xy_dist = math.sqrt(dx_xy * dx_xy + dy_xy * dy_xy)
+            if goal_xy_dist > self.p('lock_xy_tol'):
+                self._lock_xy_since = time.monotonic()
+        if self._lock_xy_since == 0.0:
+            self._lock_xy_since = time.monotonic()
+
         # Check if the target is out of the workspace (cyan bounding box)
         if not self._constraint.check_workspace(target):
             if self._out_of_workspace_since == 0.0:
@@ -678,12 +700,15 @@ class GlobalPlannerNode(Node):
             self._track_last_log = now
 
         if stable_dur > self.p('move_to_stable_timeout'):
+            lock_xy_held = now - self._lock_xy_since
             if debug:
                 self.get_logger().info(
-                    f'[track] stable check: perp_dist={perp_dist:.3f} tol={self.p("ee_is_close_dist_tol"):.3f}')
-            if close_enough:
+                    f'[track] stable check: perp_dist={perp_dist:.3f} tol={self.p("ee_is_close_dist_tol"):.3f} '
+                    f'goal_xy_dist={goal_xy_dist:.3f} tol={self.p("lock_xy_tol"):.3f} '
+                    f'lock_xy_held={lock_xy_held:.1f}s need={self.p("lock_hold_time"):.1f}s')
+            if close_enough and lock_xy_held > self.p('lock_hold_time'):
                 self.get_logger().info(
-                    f'Object stable for {stable_dur:.1f}s → advance')
+                    f'Object stable for {stable_dur:.1f}s, xy locked for {lock_xy_held:.1f}s → advance')
                 self._publish_arm_cmd('stop', PoseStamped())
                 self._advance_act()
                 return
@@ -995,6 +1020,7 @@ class GlobalPlannerNode(Node):
             self._track_count = 0
             self._track_last_log = 0.0
             self._out_of_workspace_since = 0.0
+            self._lock_xy_since = 0.0
             self._moving_start_time = time.monotonic()
             self._warmup_done = False
             self._set_state(State.MOVING)
