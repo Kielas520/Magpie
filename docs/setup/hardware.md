@@ -49,7 +49,7 @@ USB 转 RS-485               Robotiq 2F-140
 | 深度编码 | `32FC1` (米) |
 | 彩色编码 | `bgra` |
 | 接口 | USB-C (3.0) |
-| ROS 2 驱动 | `azure_kinect_ros_driver` |
+| ROS 2 驱动 | `k4a_ros2_bridge` (C++) |
 
 udev 规则需配置才能从非 root 用户访问。
 

@@ -1,13 +1,93 @@
-# 启动指南 (Topic 驱动架构)
+# 启动指南 (FoundationPose 6D 架构)
 
-> 架构版本：v2 — 纯 Topic 驱动，无 ROS Action。
-> 详细架构设计见 [global_planner 设计文档](../design/new_planner_design.md)。
+> 架构版本：v3 — FoundationPose 6D + Cutie 2D 跟踪 + 双源 Kalman 融合。
+> 最后更新: 2026-07-10 — 移除 SSH 隧道，改用直连方式
 
-## 一键启动（全流程）
+---
+
+## 前置: 远程服务启动
+
+在 GPU 服务器 `192.168.10.242` 上依次启动：
+
+```bash
+# 1. FoundationPose ZMQ (port 5555)
+bash /home/tsingtech/magpie_srv/scripts/deploy_foundation_pose.sh start
+
+# 2. SAM-HQ HTTP (port 9003)
+bash /home/tsingtech/magpie_srv/scripts/deploy_sam_hq.sh start
+
+# 3. Hunyuan3D Internal (port 18083, conda:hunyuan3d)
+bash /data1/bodyai2/Hunyuan3D-2.1/deploy_api.sh start
+
+# 4. Hunyuan3D Wrapper (port 18081, conda:magpie_srv)
+bash /home/tsingtech/magpie_srv/scripts/deploy_hunyuan3d.sh start
+
+# 验证
+bash /home/tsingtech/magpie_srv/scripts/deploy_foundation_pose.sh test
+bash /home/tsingtech/magpie_srv/scripts/deploy_sam_hq.sh test
+bash /home/tsingtech/magpie_srv/scripts/deploy_hunyuan3d.sh test
+```
+
+Magpie 本机通过局域网直连 GPU 服务器 `192.168.10.242`，不需要 SSH 隧道。如果端口被防火墙拦截，需要放行 5555/9003/18081/18083 端口。
+
+### VLM (可选)
+
+如果不用 DashScope 云端而用本地 vLLM:
+
+```bash
+# GPU 服务器上已运行 qwen3-vl-30b :12067
+# 或配置 vlm_engine.yaml 使用 DashScope/Zhipu API
+
+---
+
+## 方案 A: 一键启动 (推荐)
 
 ```bash
 source /opt/ros/humble/setup.bash
-source ~/Azure_Kinect_ROS_Driver/install/setup.bash
+source install/setup.bash
+
+ros2 launch magpie_bringup full_pipeline_ur5.launch.py \
+  robot_ip:=192.168.10.174
+```
+
+启动后等待约 10 秒，日志出现 `[global_planner_node]: GOHOME → IDLE` 表示就绪。
+
+1. Coordinator 开始订阅相机帧
+2. `/foundation_pose/init` 服务就绪
+3. VLM 发出命令后自动走首帧管线 (SAM-HQ → Hunyuan3D mesh → FP register → Cutie init)
+4. Kalman 开始双源融合 (FP 6D + Cutie 3D)
+5. GlobalPlanner 收到预测位姿后执行抓取
+
+### 手动触发任务
+
+```bash
+ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
+  "{command: '请帮我把杯子放到篮子里'}"
+```
+
+### FoundationPose 启动了什么
+
+| # | 节点 | 包 | 作用 |
+|---|------|-----|------|
+| 0 | `k4a_bridge` | `k4a_ros2_bridge` | RGB-D 相机 (C++, 1080P 30fps) |
+| 1 | `calibration_visualizer` | `object_pose_pkg` | TF 标定: base_link→rgb_camera_link |
+| 2 | `vlm_robot_node` | `vlm_engine_pkg` | VLM 物体检测 + `/foundation_pose/init` |
+| 3 | **`foundation_pose_coordinator`** | `foundationpose_pkg` | 首帧协调 + 跟踪循环 |
+| 4 | **`kalman_predictor_node`** | `kalman_predictor` | 15D 双源 (FP 6D + Cutie 3D) |
+| 5 | `object_pose_marker_node` | `object_pose_pkg` | RViz 可视化 |
+| 6 | `global_planner_node` | `global_planner_pkg` | 6D 抓取规划 |
+| 7 | `ur_rtde_controller_node` | `ur_rtde_control_pkg` | UR5 控制 |
+| 8 | `robotiq_2f140_node` | `gripper_pkg` | 夹爪 |
+| 9 | `workspace_visualizer` | `ur_rtde_control_pkg` | 工作空间可视化 |
+
+**退役的节点**: `local_tracking_node` (OSTrack), `object_pose_node` (深度投影)
+
+---
+
+## 方案 B: 旧版 3-DoF 管道 (兼容/回退)
+
+```bash
+source /opt/ros/humble/setup.bash
 source install/setup.bash
 
 ros2 launch magpie_bringup full_pipeline_ur5.launch.py \
@@ -17,68 +97,15 @@ ros2 launch magpie_bringup full_pipeline_ur5.launch.py \
   gripper_port:=/dev/ttyUSB0
 ```
 
-**启动后自动行为**：global_planner 自动执行 gohome（moveL 到复位位姿 + 打开夹爪），进入 `IDLE` 等待任务。
+使用 OSTrack + 深度投影 + Kalman3D。不需要远程 GPU 服务。
 
-## 任务调试
+---
 
-```bash
-ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
-  "{command: '请帮我把纸巾盒放到篮子里'}"
-```
-
-VLM 返回 JSON → 自动发布到 `/executor/task_json` → global_planner 接管。fire-and-forget，不阻塞 `/vlm/task_command`。
-
-## 启动参数
-
-| 参数 | 默认值 | 说明 |
-|------|--------|------|
-| `robot_ip` | `192.168.10.174` | UR5 控制柜 IP |
-| `gripper_port` | `/dev/ttyUSB0` | Robotiq 2F-140 串口 |
-| `speed` | `0.50` | moveL 线速度 (m/s)，建议首测用 0.1 |
-| `acceleration` | `1.2` | moveL 加速度 (m/s²) |
-| `timeout_sec` | `30.0` | 单次 moveTo 超时 (s) |
-
-各功能包业务参数见各自 `config/<name>.yaml`，本 launch 不覆写。
-
-## bringup 启动了什么
-
-`full_pipeline_ur5.launch.py` 依次启动以下 11 个节点:
-
-```
-Camera → 标定 → VLM → Tracking → 位姿 → Kalman → Marker → GlobalPlanner → RTDE → 夹爪 → 工作空间可视化
-```
-
-| # | 节点名 | 包 | 作用 |
-|---|--------|-----|------|
-| 0 | `k4a_ros_device_node` | `azure_kinect_ros_driver` | RGB-D 相机驱动 (1080P, 30FPS) |
-| 1 | `calibration_visualizer` | `object_pose_pkg` | 相机外参标定可视化 (TF: camera_base→base_link) |
-| 2 | `vlm_robot_node` | `vlm_engine_pkg` | VLM 推理，发布 `/executor/task_json` |
-| 3 | `local_tracking_node` | `tracking_pkg` | OSTrack 多目标跟踪 (batch mode) |
-| 4 | `object_pose_node` | `object_pose_pkg` | 2D bbox + 深度 → base_link 下 3D 位姿 |
-| 5 | `kalman_predictor_node` | `kalman_predictor` | Kalman6D 预测，`/object_pose/predicted` |
-| 6 | `object_pose_marker_node` | `object_pose_pkg` | RViz 3D 标记可视化 |
-| 7 | `global_planner_node` | `global_planner_pkg` | **核心** 状态机 + Topic 下发 (取代 action_executor) |
-| 8 | `ur_rtde_controller_node` | `ur_rtde_control_pkg` | UR5 RTDE 控制 (servoL/moveL/servoJ)，TF，joint_states |
-| 9 | `robotiq_2f140_node` | `gripper_pkg` | Robotiq 2F-140 夹爪 (激活后自动 release) |
-| 10 | `workspace_visualizer` | `ur_rtde_control_pkg` | RViz 工作空间边界可视化 |
-
-> 另提供 `tracking_test_ur5.launch.py`：将 global_planner 替换为 tracking_test_node，用于连续跟踪调试。
-
-## 逐节点启动（调试用）
+## 逐节点启动 (方案 A 调试用)
 
 ### 0. 相机
 
-```bash
-source ~/Azure_Kinect_ROS_Driver/install/setup.bash
-ros2 run azure_kinect_ros_driver node --ros-args \
-  -p depth_enabled:=true -p depth_unit:='32FC1' -p color_enabled:=true \
-  -p color_format:='bgra' -p color_resolution:='1080P' -p fps:=30 \
-  -p point_cloud:=false -p rgb_point_cloud:=false \
-  -r rgb/image_raw:=/camera/color/image_raw \
-  -r rgb/camera_info:=/camera/color/camera_info \
-  -r depth_to_rgb/image_raw:=/camera/depth/image_raw \
-  -r depth_to_rgb/camera_info:=/camera/depth/camera_info
-```
+Launch 文件自动启动 `k4a_ros2_bridge` (C++)，无需手动操作。
 
 验证:
 ```bash
@@ -90,159 +117,163 @@ ros2 topic hz /camera/depth/image_raw
 
 ```bash
 ros2 run object_pose_pkg calibration_visualizer --ros-args \
-  -p calibration_json:="$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/json/2026-06-24_04-17-01_calibration_cambase.json" \
-  -p camera_frame:=camera_base
+  --params-file "$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/config/object_pose.yaml" \
+  -p calibration_json:="$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/json/2026-07-05_20-26-24_calibration.json" \
+  -p camera_frame:=rgb_camera_link
 ```
 
-### 2. VLM 引擎
+### 2. VLM
 
 ```bash
-ros2 run vlm_engine_pkg vlm_engine --ros-args -r __ns:=/
+ros2 run vlm_engine_pkg vlm_engine --ros-args --params-file "$(ros2 pkg prefix vlm_engine_pkg)/share/vlm_engine_pkg/config/vlm_engine.yaml"
 ```
 
 验证:
 ```bash
 ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand "{command: 'test'}"
-ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
-  "{command: '画面中有什么物体'}"
 ```
 
-### 3. Tracking
+### 3. FoundationPose Coordinator
 
 ```bash
-ros2 run tracking_pkg local_tracking_node --ros-args -r __ns:=/
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True ros2 run foundationpose_pkg foundation_pose_coordinator --ros-args \
+  -p samhq_url:="http://192.168.10.242:9003" \
+  -p fp_address:="tcp://192.168.10.242:5555" \
+  -p hunyuan3d_url:="http://192.168.10.242:18081" \
+  -p camera_frame:=rgb_camera_link \
+  -p cutie_max_internal_size:=480 \
+  -p fp_register_timeout_ms:=300000 \
+  -p gravity_snap:=true
 ```
 
-### 4. 物体位姿
+| 关键新参数 | 默认 | 说明 |
+|-----------|------|------|
+| `fp_register_timeout_ms` | `60000` | **注册超时 (ms)**，首次 init 含 Hunyuan3D 生成需设 300000 |
+| `gravity_snap` | `true` | **重力修正**: 将最近垂直的 mesh 轴 Snap 到世界 Z 轴，修正无纹理物体 scorer 误导的倾角 |
+| `gravity_snap_threshold_deg` | `30.0` | Snap 触发的最大偏离角 (度)，超过则不修正 |
+| `cutie_max_internal_size` | `480` | Cutie 内部分辨率，`-1` 用原生 (需 VRAM > 24G) |
+
+### 4. Kalman
 
 ```bash
-ros2 run object_pose_pkg object_pose_node --ros-args \
-  -p calibration_json:="$(ros2 pkg prefix object_pose_pkg)/share/object_pose_pkg/json/2026-06-24_04-17-01_calibration_cambase.json" \
-  -p camera_frame:=camera_base
+ros2 run kalman_predictor kalman_predictor_node --ros-args \
+  --params-file "$(ros2 pkg prefix kalman_predictor)/share/kalman_predictor/config/kalman_predictor.yaml" \
+  -p target_topic:="/object_pose/target" \
+  -p cutie_pose_topic:="/object_pose/cutie_pos" \
+  -p camera_frame:=rgb_camera_link
 ```
 
-验证:
-```bash
-ros2 topic echo /object_pose/target
-```
-
-### 5. Kalman 预测器
-
-```bash
-ros2 run kalman_predictor kalman_predictor_node --ros-args -r __ns:=/
-```
-
-### 6. RViz Marker
+### 5. Marker
 
 ```bash
 ros2 run object_pose_pkg object_pose_marker_node --ros-args \
   -p topic:=/object_pose/predicted
 ```
 
-### 7. 全局执行器
-
-```bash
-ros2 launch global_planner_pkg global_planner.launch.py
-```
-
-或参数覆盖:
+### 6. GlobalPlanner
 
 ```bash
 ros2 run global_planner_pkg global_planner_node --ros-args \
-  -p ee_obj_grip_dist_tol:="[0.23, 0.29]" \
-  -p track_safe_dist_obj:=0.32 \
-  -p arm_cmd_rate:=50.0
+  --params-file "$(ros2 pkg prefix global_planner_pkg)/share/global_planner_pkg/config/global_planner.yaml" \
+  -p pose_topic:="/object_pose/predicted"
 ```
 
-验证:
-```bash
-ros2 topic echo /executor/state     # 应显示: GOHOME → IDLE
-ros2 topic echo /arm_cmd            # GOHOME 期间持续下发，IDLE 后停止
-```
-
-### 8. UR5 RTDE 控制器
+### 7. UR5
 
 ```bash
 ros2 run ur_rtde_control_pkg ur_rtde_controller_node --ros-args \
-  -p robot_ip:=192.168.10.174 \
-  -p speed:=0.25 \
-  -p acceleration:=0.5
+  --params-file "$(ros2 pkg prefix ur_rtde_control_pkg)/share/ur_rtde_control_pkg/config/ur_rtde_controller.yaml" \
+  -p robot_ip:=192.168.10.174 -p speed:=0.25 -p acceleration:=0.5
 ```
 
 验证:
 ```bash
 ros2 topic echo /ur_rtde_controller/tcp_pose
-ros2 run tf2_tools view_frames
-
-# 手动 goto 测试
-ros2 topic pub --once /arm_cmd magpie_interfaces/msg/ArmCmd \
-  "{target_pose: {header: {frame_id: 'base_link'}, pose: {position: {x: 0.3, y: 0.0, z: 0.5}, orientation: {w: 1.0}}}, mode: 'goto'}"
-
-# 手动 servoL 跟踪测试 (50Hz)
-ros2 topic pub --rate 50 /arm_cmd magpie_interfaces/msg/ArmCmd \
-  "{target_pose: {header: {frame_id: 'base_link'}, pose: {position: {x: 0.4, y: 0.1, z: 0.3}, orientation: {w: 1.0}}}, mode: 'track'}"
 ```
 
-### 9. Robotiq 夹爪
+### 8. 夹爪
 
 ```bash
 ros2 run gripper_pkg robotiq_2f140_node --ros-args \
-  -p serial_port:=/dev/ttyUSB0 \
-  -p baudrate:=115200 \
-  -p slave_address:=9 \
-  -p speed:=128 \
-  -p force:=128
+  --params-file "$(ros2 pkg prefix gripper_pkg)/share/gripper_pkg/config/robotiq_2f140.yaml" \
+  -p serial_port:=/dev/ttyUSB0
 ```
-
-新版本激活后自动 release 打开夹爪。
 
 验证:
 ```bash
-ros2 topic pub /gripper std_msgs/msg/Bool "{data: true}" --once   # 闭合
 ros2 topic pub /gripper std_msgs/msg/Bool "{data: false}" --once  # 张开
 ```
+
+### 9. 工作空间
+
+```bash
+ros2 run ur_rtde_control_pkg workspace_visualizer --ros-args \
+  -p global_planner_yaml:="$(ros2 pkg prefix global_planner_pkg)/share/global_planner_pkg/config/global_planner.yaml"
+```
+
+---
 
 ## 启动后验证
 
 ```bash
-# 1. 节点数检查（应 >= 11）
-ros2 node list | wc -l
+# 1. Coordinator 服务在线
+ros2 service call /foundation_pose/init magpie_interfaces/srv/InitFoundationPose \
+  "{object_names: [], bboxes_xywh: []}" 
+# 注: 正常由 VLM 触发，手动调仅为连通性验证
 
-# 2. 相机图像到达
+# 2. 相机帧到达
 ros2 topic hz /camera/color/image_raw
 
-# 3. TF 树完整
-ros2 run tf2_tools view_frames
-# 确认: camera_base → base_link → right_arm_flange_link
+# 3. Coordinator 就绪
+ros2 topic echo /object_pose/cutie_pos --once   # 需要先有跟踪目标
+ros2 topic echo /object_pose/target --once
 
-# 4. 新架构 Topic 在线
-ros2 topic list | grep -E "executor|arm_cmd"
-# 应包含: /executor/task_json, /executor/state, /arm_cmd
+# 4. Cutie mask 轮廓 (debug)
+ros2 run rqt_image_view rqt_image_view /foundation_pose/debug_mask
 
-# 5. 状态机
+# 5. FP 3D bbox 投影到画面 (debug) — 新版
+ros2 run rqt_image_view rqt_image_view /foundation_pose/debug_fp_bbox
+# 或: ros2 run image_view image_view image:=/foundation_pose/debug_fp_bbox
+
+# 6. Kalman 预测输出 (等待 init 完成后才有)
+ros2 topic echo /object_pose/predicted --once
+
+# 7. Planner 状态
 ros2 topic echo /executor/state --once
 # 应显示: IDLE
 
-# 6. VLM 服务可用
+# 8. VLM 可用
 ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
   "{command: '画面中有什么物体'}"
-
-# 7. 夹爪通信正常
-ros2 topic pub /gripper std_msgs/msg/Bool "{data: false}" --once
 ```
 
-## 常见启动问题
+---
+
+## 关键参数调优
+
+| 参数 | 默认 | 说明 |
+|------|------|------|
+| `fp_interval` | `0.2` | FP track_one 调用间隔 (s) = 5Hz |
+| `fp_register_timeout_ms` | `60000` | **注册超时 (ms)**，首次 init 含 Hunyuan3D 建议 300000 |
+| `hunyuan3d_timeout` | `180` | 首次 mesh 生成超时 (s) |
+| `gravity_snap` | `true` | 重力修正: 修正无纹理物体的倾角 |
+| `gravity_snap_threshold_deg` | `30.0` | Snap 触发最大偏离角 (度) |
+| `gripper_width` | `0.14` | Robotiq 2F-140 最大开口 (m) |
+| `local_approach_z` | `0.28` | 悬停高度 (m) |
+| `grip_depth` | `0.08` | 下探深度 (m) |
+| `r_cutie_z` | `0.03` | Cutie Z 噪声 (m) — 深度不准时加大 |
+| `q_offset` | `1e-6` | 传感器偏差学习率 — 越小越坚持旧值 |
+
+## 常见问题
 
 | 现象 | 原因 | 解决 |
 |------|------|------|
-| 相机只发 `/camera/device_status` | 驱动未 source | `source ~/Azure_Kinect_ROS_Driver/install/setup.bash` |
-| `catkin_pkg` 模块未找到 | pip 包缺 | `pip install catkin_pkg empy` |
-| 节点互相发现不了 | DOMAIN ID 不一致 | `echo $ROS_DOMAIN_ID`，所有终端统一 |
-| UR5 连不上 | IP/RTDE 未开 | `ping <robot_ip>`，Polyscope 中启用 External Control |
-| 状态机卡在 GOHOME | gohome 位姿不正确或 UR5 未连接 | 检查 `/ur_rtde_controller/tcp_pose` |
-| servoL 报错 | RTDE 断连 | ping 确认连接；确认 ExternalControl 在运行 |
-| 物体丢失进 GOHOME | 位姿超时 | 检查 `/object_pose/predicted`；增大 `pose_timeout_sec` |
-| VLM 发命令无反应 | Topic 名不匹配 | `ros2 topic echo /executor/task_json` 确认消息到达 |
-| servoL 抖动 | gain 太高或 lookahead 太短 | 降 `servol_gain` 到 200，升 lookahead 到 0.12 |
-| 夹爪无响应 | 串口权限 | `sudo chmod 666 /dev/ttyUSB0` 或加 udev 规则 |
-| `object_pose_node` 无输出 | 深度编码非 32FC1 | `ros2 topic echo /camera/depth/image_raw --once \| grep encoding` |
+| `/foundation_pose/init` 无服务 | coordinator 未启动 | 确认 coordinator 节点运行 |
+| init 超时 / "ZMQ recv timeout" | FP register 耗时 > `fp_register_timeout_ms` | 加大 `-p fp_register_timeout_ms:=300000` |
+| init 超时 (Hunyuan3D) | Hunyuan3D 未启动 | `bash deploy_hunyuan3d.sh start` |
+| 物体倾角偏大 (如 22°) | 无纹理物体 scorer 区分度不足 | 开启 `gravity_snap:=true`；或服务端降低 `register_iterations` |
+| 物体纹理/颜色不对 | 旧版 OBJ 传输丢失纹理 | 已修复为 GLB 格式，清缓存重试 |
+| cutie_engine 加载失败 | 权重未下载 | 下载至 `models/cutie/` |
+| Kalman 无输出 | 话题名/坐标系不匹配 | 检查 `camera_frame` 参数 |
+| 状态机卡在 GOHOME | UR5 未连接或 gohome 位姿不对 | 检查 robot_ip 和 tcp_pose |
+| debug_fp_bbox 无画面 | 无 active session | 先 VLM 触发 init 创建 session |

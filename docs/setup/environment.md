@@ -46,7 +46,7 @@ EOF
 
 ```bash
 conda activate magpie
-cd ~/Magpie
+cd ~/magpie
 colcon build --symlink-install
 source install/setup.bash
 ```
@@ -73,6 +73,5 @@ python3 -c "from openai import OpenAI; print('OK')"
 |------|------|------|
 | `ModuleNotFoundError: catkin_pkg` | conda site-packages 缺少编译工具 | `pip install catkin_pkg empy` |
 | `ModuleNotFoundError: rclpy` | ROS 2 apt 包路径不在 PYTHONPATH | 添加 ROS 2 site-packages 到 PYTHONPATH |
-| `cannot find -lOrbbecSDK` | Orbbec SDK 的 .so 未创建符号链接 | `ln -sf libOrbbecSDK.so.2 libOrbbecSDK.so` (在 SDK/lib/x64/) |
 | `import rtde_control` 失败 | ur-rtde 未安装 | `pip install ur-rtde` |
 | VLM 调用失败 | .env API Key 未配置 | 在项目根目录创建 `.env` 文件，设置 `TONGYI_API_KEY` / `ZHIPU_API_KEY` |

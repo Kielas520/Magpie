@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-kalman_predictor_node — 结合前馈预测与动态参数热更新的 6D 卡尔曼滤波节点。
+kalman_predictor_node — 双源异步融合 6D 卡尔曼滤波节点。
 
-输入: /object_pose/target     (ObjectPoseArray, 包含低通滤波的原始视觉位姿)
-输出: /object_pose/predicted  (ObjectPoseArray, 状态机拦截/前馈延时补偿后的未来位姿)
+输入: /object_pose/target    (FP 6D, 相机系)
+      /object_pose/cutie_pos (Cutie 3D, 相机系)
+输出: /object_pose/predicted (相机系滤波后 TF→base_link 发布)
 """
 
 import numpy as np
@@ -24,155 +25,135 @@ class KalmanPredictorNode(Node):
     def __init__(self):
         super().__init__("kalman_predictor_node")
 
-        # ── 1. 声明参数（建立与 YAML 的映射通道） ───────────────────────────────
-        self.declare_parameter("predict_mode", "hybrid")         
-        self.declare_parameter("manual_predict_time", 0.1)       
-        self.declare_parameter("lost_timeout_sec", 0.5)          
-        self.declare_parameter("publish_rate", 30.0)             
-        
-        # 平移噪声参数
-        self.declare_parameter("q_pos_xy", 1e-3)                 # XY 位置过程噪声
-        self.declare_parameter("q_pos_z", 1e-3)                  # Z 位置过程噪声
-        self.declare_parameter("q_vel_xy", 0.1)                  # XY 速度过程噪声
-        self.declare_parameter("q_vel_z", 0.1)                   # Z 速度过程噪声
-        self.declare_parameter("r_xy", 5e-3)                     # XY 观测噪声
-        self.declare_parameter("r_z", 1e-2)                      # Z 观测噪声
-        
-        # 旋转噪声参数 (为 6D 版本新增)
-        self.declare_parameter("q_rot", 1e-2)                    # 角度过程噪声
-        self.declare_parameter("q_vel_rot", 0.1)                 # 角速度过程噪声
-        self.declare_parameter("r_rot", 1e-2)                    # 角度观测噪声
-        
-        self.declare_parameter("max_jump_dist", 0.15)            
+        self.declare_parameter("lost_timeout_sec", 0.5)
+        self.declare_parameter("publish_rate", 30.0)
 
-        # 缓存当前参数值
-        self._predict_mode = self.get_parameter("predict_mode").value
-        self._manual_time = self.get_parameter("manual_predict_time").value
+        self.declare_parameter("q_pos_xy", 1e-3)
+        self.declare_parameter("q_pos_z", 1e-3)
+        self.declare_parameter("q_vel_xy", 0.1)
+        self.declare_parameter("q_vel_z", 0.1)
+        self.declare_parameter("r_fp_rot", 1e-2)
+        self.declare_parameter("r_fp_xyz", 1e-2)
+
+        self.declare_parameter("q_rot", 1e-2)
+        self.declare_parameter("q_vel_rot", 0.1)
+
+        self.declare_parameter("r_cutie_xy", 3e-3)
+        self.declare_parameter("r_cutie_z", 3e-2)
+        self.declare_parameter("q_offset", 1e-6)
+
+        self.declare_parameter("max_jump_dist", 0.15)
+        self.declare_parameter("camera_frame", "camera_color_optical_frame")
+        self.declare_parameter("base_frame", "base_link")
+        self.declare_parameter("target_topic", "/object_pose/target")
+        self.declare_parameter("cutie_pose_topic", "/object_pose/cutie_pos")
+
         self._lost_timeout = self.get_parameter("lost_timeout_sec").value
         self._publish_rate = self.get_parameter("publish_rate").value
-        
         self._q_pos_xy = self.get_parameter("q_pos_xy").value
         self._q_pos_z = self.get_parameter("q_pos_z").value
         self._q_vel_xy = self.get_parameter("q_vel_xy").value
         self._q_vel_z = self.get_parameter("q_vel_z").value
-        self._r_xy = self.get_parameter("r_xy").value
-        self._r_z = self.get_parameter("r_z").value
-        
+        self._r_fp_rot = self.get_parameter("r_fp_rot").value
+        self._r_fp_xyz = self.get_parameter("r_fp_xyz").value
         self._q_rot = self.get_parameter("q_rot").value
         self._q_vel_rot = self.get_parameter("q_vel_rot").value
-        self._r_rot = self.get_parameter("r_rot").value
-        
+        self._r_cutie_xy = self.get_parameter("r_cutie_xy").value
+        self._r_cutie_z = self.get_parameter("r_cutie_z").value
+        self._q_offset = self.get_parameter("q_offset").value
         self._max_jump = self.get_parameter("max_jump_dist").value
+        self._camera_frame = self.get_parameter("camera_frame").value
+        self._base_frame = self.get_parameter("base_frame").value
 
-        # ── 2. 注册动态调参回调（支持运行时 rqt_reconfigure 热更新） ───────────────
         self.add_on_set_parameters_callback(self._param_callback)
 
-        # ── 3. 核心状态存储区（严格分离时间戳） ──────────────────────────────────
         self._trackers: dict[str, Kalman6D] = {}
-        # Watchdog: 仅在收到真实视觉数据时更新，用于判定超时消亡
-        self._last_obs_time: dict[str, float] = {}       
-        # Physics dt: 每次物理推演(真实收到或盲推)都会更新，用于计算 Kalman 步长
-        self._last_predict_time: dict[str, float] = {}   
-        
-        self._observed: set = set() # 本周期内收到真实观测的目标集合
+        self._last_obs_time: dict[str, float] = {}
+        self._last_predict_time: dict[str, float] = {}
+        self._observed: set = set()
+        self._dims_cache: dict[str, list] = {}
+        self._innovation_big_count: dict[str, int] = {}
 
-        # ── 4. 通信拓扑构建 ──────────────────────────────────────────────────
-        qos = QoSProfile(
-            reliability=ReliabilityPolicy.RELIABLE,
-            history=HistoryPolicy.KEEP_LAST,
-            depth=10
-        )
-
-        self.create_subscription(
-            ObjectPoseArray, "/object_pose/target",
-            self._on_target, qos,
-        )
-        self._pub = self.create_publisher(
-            ObjectPoseArray, "/object_pose/predicted", qos,
-        )
-        self._timer = self.create_timer(1.0 / self._publish_rate, self._timer_cb)
-
-        # ── 5. 新增服务：停止滤波 / 清空历史 ──────────────────────────────────
-        # 停止保护标志：防止 stop 后新到消息重新创建 tracker（恶性bug修复）
         self._stopped = False
         self._stop_time = 0.0
-        self._stop_resume_timeout = 3.0
-        self._stop_srv = self.create_service(StopTracking, "/kalman/stop", self._stop_callback)
+        self._stop_resume_timeout = 0.0
+        self._pred_log_cnt = 0
+
+        qos = QoSProfile(reliability=ReliabilityPolicy.RELIABLE,
+                         history=HistoryPolicy.KEEP_LAST, depth=10)
+
+        self.create_subscription(ObjectPoseArray,
+                                 self.get_parameter("target_topic").value,
+                                 self._on_target, qos)
+        self.create_subscription(ObjectPoseArray,
+                                 self.get_parameter("cutie_pose_topic").value,
+                                 self._on_cutie_pos, qos)
+
+        self._pub = self.create_publisher(ObjectPoseArray,
+                                          "/object_pose/predicted", qos)
+        self._timer = self.create_timer(1.0 / self._publish_rate, self._timer_cb)
+
+        self._stop_srv = self.create_service(StopTracking, "/kalman/stop",
+                                             self._stop_callback)
+
+        self._marker_pub = self.create_publisher(MarkerArray,
+                                                 "/object_pose/predicted_markers", qos)
+
+        self._last_tf = None
+        try:
+            from tf2_ros import Buffer, TransformListener
+            self._tf_buffer = Buffer()
+            self._tf_listener = TransformListener(self._tf_buffer, self)
+        except ImportError:
+            self._tf_buffer = None
+            self.get_logger().warn("tf2_ros not available; publishing in camera frame")
 
         self.get_logger().info(
-            f"Kalman Predictor Node initialized with 6D setup.\n"
-            f"Mode: {self._predict_mode} | Manual Time: {self._manual_time}s | Rate: {self._publish_rate}Hz"
+            f"Kalman Predictor started | rate={self._publish_rate}Hz | "
+            f"lost_timeout={self._lost_timeout}s | camera={self._camera_frame}"
         )
 
-        # 新增：RViz 可视化发布器
-        self._marker_pub = self.create_publisher(
-            MarkerArray, "/object_pose/predicted_markers", qos,
-        )
+    # ------------------------------------------------------------
+    #  Service
+    # ------------------------------------------------------------
 
     def _stop_callback(self, request, response):
-        """服务回调：清空所有卡尔曼滤波器实例和历史状态，并设置停止标志"""
         count = len(self._trackers)
         self._trackers.clear()
         self._last_obs_time.clear()
         self._last_predict_time.clear()
         self._observed.clear()
-        
+        self._dims_cache.clear()
         self._stopped = True
         self._stop_time = _time.monotonic()
-        
         response.success = True
         response.message = f"Cleared {count} kalman trackers."
         self.get_logger().info(f"Kalman stop requested. {response.message}")
         return response
 
+    # ------------------------------------------------------------
+    #  Parameters
+    # ------------------------------------------------------------
+
     def _param_callback(self, params: list[Parameter]):
-        """处理外部动态参数变更，实时广播至所有存活的卡尔曼状态机中"""
         for p in params:
-            if p.name == "predict_mode":
-                self._predict_mode = p.value
-                for kf in self._trackers.values():
-                    kf.set_predict_mode(mode=self._predict_mode)
-                self.get_logger().info(f"Parameter switch: predict_mode -> {self._predict_mode}")
-
-            elif p.name == "manual_predict_time":
-                self._manual_time = p.value
-                for kf in self._trackers.values():
-                    kf.set_predict_mode(mode=self._predict_mode, manual_time=self._manual_time)
-                self.get_logger().info(f"Parameter switch: manual_predict_time -> {self._manual_time}s")
-
-            elif p.name == "lost_timeout_sec":
-                self._lost_timeout = p.value
-            
-            elif p.name == "publish_rate":
-                self._publish_rate = p.value
+            try:
+                setattr(self, f"_{p.name}", p.value)
+            except AttributeError:
+                pass
+            if p.name == "publish_rate":
                 self._timer.cancel()
-                self._timer = self.create_timer(1.0 / self._publish_rate, self._timer_cb)
-                self.get_logger().info(f"Timer rescheduled: publish_rate -> {self._publish_rate}Hz")
-
-            elif p.name == "q_pos_xy": self._q_pos_xy = p.value
-            elif p.name == "q_pos_z": self._q_pos_z = p.value
-            elif p.name == "q_vel_xy": self._q_vel_xy = p.value
-            elif p.name == "q_vel_z": self._q_vel_z = p.value
-            elif p.name == "r_xy": self._r_xy = p.value
-            elif p.name == "r_z": self._r_z = p.value
-            
-            # 旋转参数热更新
-            elif p.name == "q_rot": self._q_rot = p.value
-            elif p.name == "q_vel_rot": self._q_vel_rot = p.value
-            elif p.name == "r_rot": self._r_rot = p.value
-            
-            elif p.name == "max_jump_dist": self._max_jump = p.value
-
+                self._timer = self.create_timer(1.0 / p.value, self._timer_cb)
         return SetParametersResult(successful=True)
 
-    def _on_target(self, msg: ObjectPoseArray):
-        """订阅回调：处理真实观测帧，推进物理模型并实施滤波校准"""
+    # ------------------------------------------------------------
+    #  Subscriptions
+    # ------------------------------------------------------------
 
-        # 停止保护：stop 后拒绝处理在途/残留消息，防止 tracker 被重新创建
+    def _on_target(self, msg: ObjectPoseArray):
         if self._stopped:
             if _time.monotonic() - self._stop_time > self._stop_resume_timeout:
                 self._stopped = False
-                self.get_logger().info("Kalman predictor auto-resumed (stop timeout elapsed, expecting new session)")
             else:
                 return
 
@@ -180,155 +161,293 @@ class KalmanPredictorNode(Node):
 
         for obj in msg.objects:
             name = obj.item
-            z_pos = np.array([obj.pose.position.x,
-                              obj.pose.position.y,
+            z_pos = np.array([obj.pose.position.x, obj.pose.position.y,
                               obj.pose.position.z], dtype=np.float64)
-            z_quat = np.array([obj.pose.orientation.x,
-                               obj.pose.orientation.y,
-                               obj.pose.orientation.z,
-                               obj.pose.orientation.w], dtype=np.float64)
+            z_quat = np.array([obj.pose.orientation.x, obj.pose.orientation.y,
+                               obj.pose.orientation.z, obj.pose.orientation.w],
+                              dtype=np.float64)
 
             if name not in self._trackers:
-                # ── 新目标: 初始化 ──
                 self._init_new_tracker(name, z_pos, z_quat)
+                self._innovation_big_count[name] = 0
             else:
                 kf = self._trackers[name]
-                # ── 异常保护：计算观测位置与平滑位置(x[0:3])的欧氏距离 ──
-                dist = np.linalg.norm(z_pos - kf.X[np.array([0, 2, 4])])
-                
-                if dist > self._max_jump:
-                    self.get_logger().warning(
-                        f"跳变阻断: [{name}] 瞬移了 {dist:.3f}m (阈值 {self._max_jump}m)! "
-                        f"强制重置该目标状态机..."
-                    )
-                    # 销毁旧实例并原地重建，状态机自动跌回 DETECTING(预热期)
-                    self._init_new_tracker(name, z_pos, z_quat)
-                else:
-                    # ── 正常追踪: 先推演逝去的时间，再用观测点修正 ──
-                    dt = now - self._last_predict_time.get(name, now)
-                    if dt > 0.0:
-                        kf.predict(dt, 
-                                   pos_noise_xy=self._q_pos_xy, pos_noise_z=self._q_pos_z,
-                                   vel_noise_xy=self._q_vel_xy, vel_noise_z=self._q_vel_z,
-                                   rot_noise=self._q_rot, rot_vel_noise=self._q_vel_rot)
-                    
-                    kf.update(z_pos, z_quat, 
-                              meas_noise_xy=self._r_xy, meas_noise_z=self._r_z,
-                              meas_noise_rot=self._r_rot)
+                dt = now - self._last_predict_time.get(name, now)
+                if dt > 0.0:
+                    kf.predict(dt,
+                               pos_noise_xy=self._q_pos_xy,
+                               pos_noise_z=self._q_pos_z,
+                               vel_noise_xy=self._q_vel_xy,
+                               vel_noise_z=self._q_vel_z,
+                               rot_noise=self._q_rot,
+                               rot_vel_noise=self._q_vel_rot,
+                               offset_noise=self._q_offset)
+                kf.update_6d(z_pos, z_quat,
+                             meas_noise_xyz=self._r_fp_xyz,
+                             meas_noise_rot=self._r_fp_rot)
 
-            # ── 统一更新状态字典 ──
-            # 只要进了这个回调，就说明在本周期收到了真实的视觉数据
-            self._last_predict_time[name] = now   # 刷新推演时间戳
-            self._last_obs_time[name] = now       # 刷新存活(看门狗)时间戳
+            self._last_predict_time[name] = now
+            self._last_obs_time[name] = now
             self._observed.add(name)
+            if hasattr(obj, 'dimensions') and len(obj.dimensions) >= 3:
+                self._dims_cache[name] = list(obj.dimensions)
 
-    def _init_new_tracker(self, name: str, z_pos: np.ndarray, z_quat: np.ndarray):
-        """辅助方法：初始化或重启目标追踪器"""
-        self._trackers[name] = Kalman6D(
-            init_pos=z_pos, init_quat=z_quat,
-            predict_mode=self._predict_mode,
-            manual_predict_time=self._manual_time
-        )
+    def _on_cutie_pos(self, msg: ObjectPoseArray):
+        if self._stopped:
+            return
 
-    def _timer_cb(self):
-        """定时器回调：处理超时剔除、短暂丢失时的匀速盲推，并向下游发布最终前馈位姿"""
         now = self.get_clock().now().nanoseconds * 1e-9
 
+        for obj in msg.objects:
+            name = obj.item
+            if name not in self._trackers:
+                continue
+            kf = self._trackers[name]
+            z_pos = np.array([obj.pose.position.x, obj.pose.position.y,
+                              obj.pose.position.z], dtype=np.float64)
+
+            pred = z_pos - (kf.X[np.array([0, 2, 4])] + kf.X[np.array([12, 13, 14])])
+            dist = np.linalg.norm(pred)
+            self._check_innovation_recovery(name, kf, dist)
+
+            dt = now - self._last_predict_time.get(name, now)
+            if dt > 0.0:
+                kf.predict(dt,
+                           pos_noise_xy=self._q_pos_xy,
+                           pos_noise_z=self._q_pos_z,
+                           vel_noise_xy=self._q_vel_xy,
+                           vel_noise_z=self._q_vel_z,
+                           rot_noise=self._q_rot,
+                           rot_vel_noise=self._q_vel_rot,
+                           offset_noise=self._q_offset)
+            kf.update_xyz(z_pos,
+                          meas_noise_xy=self._r_cutie_xy,
+                          meas_noise_z=self._r_cutie_z)
+
+            self._last_predict_time[name] = now
+            self._last_obs_time[name] = now
+            self._observed.add(name)
+            if hasattr(obj, 'dimensions') and len(obj.dimensions) >= 3:
+                self._dims_cache[name] = list(obj.dimensions)
+
+    # ------------------------------------------------------------
+    #  Timer — publish predicted
+    # ------------------------------------------------------------
+
+    def _timer_cb(self):
+        now = self.get_clock().now().nanoseconds * 1e-9
+        stamp = self.get_clock().now().to_msg()
+
         arr = ObjectPoseArray()
-        arr.header.stamp = self.get_clock().now().to_msg()
-        arr.header.frame_id = "base_link"
+        arr.header.stamp = stamp
 
-        # 新增：用于可视化的 Marker 数组
+        camera_tf = self._lookup_tf()
+        ok = camera_tf is not None
+        arr.header.frame_id = self._base_frame if ok else self._camera_frame
+
         marker_arr = MarkerArray()
-
         to_remove = []
 
         for name, kf in list(self._trackers.items()):
-            
-            # ── 1. 生命周期看门狗 (严格使用真实的最后观测时间) ─────────────────
             time_since_obs = now - self._last_obs_time.get(name, now)
             if time_since_obs > self._lost_timeout:
                 to_remove.append(name)
                 continue
 
-            # ── 2. 盲推处理 (触发 TMP_LOST 状态，无真实观测但未彻底超时) ───────
             if name not in self._observed:
                 dt_predict = now - self._last_predict_time.get(name, now)
                 if dt_predict > 0.0:
-                    kf.predict(dt_predict, 
-                               pos_noise_xy=self._q_pos_xy, pos_noise_z=self._q_pos_z,
-                               vel_noise_xy=self._q_vel_xy, vel_noise_z=self._q_vel_z,
-                               rot_noise=self._q_rot, rot_vel_noise=self._q_vel_rot)
-                    self._last_predict_time[name] = now 
+                    kf.predict(dt_predict,
+                               pos_noise_xy=self._q_pos_xy,
+                               pos_noise_z=self._q_pos_z,
+                               vel_noise_xy=self._q_vel_xy,
+                               vel_noise_z=self._q_vel_z,
+                               rot_noise=self._q_rot,
+                               rot_vel_noise=self._q_vel_rot,
+                               offset_noise=self._q_offset)
+                    self._last_predict_time[name] = now
 
-            # ── 3. 提取前馈位姿与透传姿态 ──────────────────────────────────
-            # (底层 Kalman6D 会拦截 DETECTING 状态的预测请求，吐出纯平滑值)
-            future_pos, future_quat = kf.get_future_pose()
+            pos_cam, quat_cam = kf.get_state()
 
-            # ── 4. 装配 ROS 2 总线消息 ───────────────────────────────────
+            if ok:
+                pos_out, quat_out = self._transform(camera_tf, pos_cam, quat_cam)
+            else:
+                pos_out, quat_out = pos_cam, quat_cam
+
             obj_pose = ObjectPose()
-            obj_pose.header = arr.header
-            obj_pose.header.frame_id = "base_link"
+            obj_pose.header.stamp = stamp
+            obj_pose.header.frame_id = arr.header.frame_id
             obj_pose.item = name
-            
-            obj_pose.pose.position.x = float(future_pos[0])
-            obj_pose.pose.position.y = float(future_pos[1])
-            obj_pose.pose.position.z = float(future_pos[2])
-            
-            # 从卡尔曼实例中获取透传的朝向
-            obj_pose.pose.orientation.x = float(future_quat[0])
-            obj_pose.pose.orientation.y = float(future_quat[1])
-            obj_pose.pose.orientation.z = float(future_quat[2])
-            obj_pose.pose.orientation.w = float(future_quat[3])
-                
+            obj_pose.pose.position.x = float(pos_out[0])
+            obj_pose.pose.position.y = float(pos_out[1])
+            obj_pose.pose.position.z = float(pos_out[2])
+            obj_pose.pose.orientation.x = float(quat_out[0])
+            obj_pose.pose.orientation.y = float(quat_out[1])
+            obj_pose.pose.orientation.z = float(quat_out[2])
+            obj_pose.pose.orientation.w = float(quat_out[3])
+
+            if name in self._dims_cache:
+                dims = self._dims_cache[name]
+                obj_pose.dimensions = [float(dims[0]), float(dims[1]), float(dims[2])]
+
             arr.objects.append(obj_pose)
 
-            # 新增：装配正常追踪状态的可视化 Marker (绿色的球体)
-            marker = Marker()
-            marker.header = arr.header
-            marker.ns = "kalman_prediction"
-            marker.id = abs(hash(name)) % 2147483647  # 将字符串名称哈希为唯一的整形 ID
-            marker.type = Marker.SPHERE
-            marker.action = Marker.ADD
-            marker.pose = obj_pose.pose
-            
-            marker.scale.x = 0.1  # 直径 10cm
-            marker.scale.y = 0.1
-            marker.scale.z = 0.1
-            
-            marker.color.r = 0.0
-            marker.color.g = 1.0
-            marker.color.b = 0.0
-            marker.color.a = 0.8
-            
-            # 双保险：即使节点崩溃未发 DELETE 指令，RViz 也会在略高于超时时间后自动清理它
-            marker.lifetime.sec = int(self._lost_timeout) + 1
-            
-            marker_arr.markers.append(marker)
+            bid = abs(hash(name)) % 1000000
 
-        # ── 5. 统一清理消亡目标 ─────────────────────────────────────────
+            box = Marker()
+            box.header = arr.header
+            box.ns = "kalman_bbox"
+            box.id = bid
+            box.type = Marker.CUBE
+            box.action = Marker.ADD
+            box.pose = obj_pose.pose
+            if name in self._dims_cache:
+                dims = self._dims_cache[name]
+                box.scale.x = float(dims[0])
+                box.scale.y = float(dims[1])
+                box.scale.z = float(dims[2])
+            else:
+                box.scale.x = box.scale.y = box.scale.z = 0.05
+            box.color.r = 0.0; box.color.g = 1.0; box.color.b = 0.0
+            box.color.a = 0.5
+            box.lifetime.sec = int(self._lost_timeout) + 1
+            marker_arr.markers.append(box)
+
+            for axis, ax_color, q_rot in [
+                (0, (1.0, 0.0, 0.0), np.array([0.0, 0.0, 0.0, 1.0])),
+                (1, (0.0, 1.0, 0.0), np.array([0.0, 0.0, 0.70710678, 0.70710678])),
+                (2, (0.0, 0.0, 1.0), np.array([0.0, -0.70710678, 0.0, 0.70710678])),
+            ]:
+                arrow = Marker()
+                arrow.header = arr.header
+                arrow.ns = f"kalman_axis_{axis}"
+                arrow.id = bid + 100000 * (axis + 1)
+                arrow.type = Marker.ARROW
+                arrow.action = Marker.ADD
+                arrow.pose.position = obj_pose.pose.position
+                q_axis = _quat_multiply(
+                    np.array([obj_pose.pose.orientation.x, obj_pose.pose.orientation.y,
+                              obj_pose.pose.orientation.z, obj_pose.pose.orientation.w]),
+                    q_rot)
+                arrow.pose.orientation.x = float(q_axis[0])
+                arrow.pose.orientation.y = float(q_axis[1])
+                arrow.pose.orientation.z = float(q_axis[2])
+                arrow.pose.orientation.w = float(q_axis[3])
+                arrow.scale.x = 0.08
+                arrow.scale.y = 0.01
+                arrow.scale.z = 0.02
+                arrow.color.r = ax_color[0]
+                arrow.color.g = ax_color[1]
+                arrow.color.b = ax_color[2]
+                arrow.color.a = 0.9
+                arrow.lifetime.sec = int(self._lost_timeout) + 1
+                marker_arr.markers.append(arrow)
+
+            box = None
+            arrow = None
+
         for name in to_remove:
-            
-            # 新增：装配清理指令 Marker
-            del_marker = Marker()
-            del_marker.header = arr.header
-            del_marker.ns = "kalman_prediction"
-            del_marker.id = abs(hash(name)) % 2147483647
-            del_marker.action = Marker.DELETE
-            marker_arr.markers.append(del_marker)
-
-            del self._trackers[name]
+            bid = abs(hash(name)) % 1000000
+            for ns, mid in [
+                ("kalman_bbox", bid),
+                ("kalman_axis_0", bid + 100000),
+                ("kalman_axis_1", bid + 200000),
+                ("kalman_axis_2", bid + 300000),
+            ]:
+                dm = Marker()
+                dm.header = arr.header
+                dm.ns = ns
+                dm.id = mid
+                dm.action = Marker.DELETE
+                marker_arr.markers.append(dm)
+            self._trackers.pop(name, None)
             self._last_predict_time.pop(name, None)
             self._last_obs_time.pop(name, None)
+            self._dims_cache.pop(name, None)
 
-        # 数据下发
         if arr.objects:
             self._pub.publish(arr)
-            
+            self._pred_log_cnt += 1
+            if self._pred_log_cnt % 100 == 1:
+                obj0 = arr.objects[0]
+                self.get_logger().info(
+                    f'[predicted] frame_id={arr.header.frame_id} '
+                    f'{obj0.item}=({obj0.pose.position.x:.4f},{obj0.pose.position.y:.4f},{obj0.pose.position.z:.4f})')
         if marker_arr.markers:
             self._marker_pub.publish(marker_arr)
 
         self._observed.clear()
+
+    # ------------------------------------------------------------
+    #  Helpers
+    # ------------------------------------------------------------
+
+    def _check_innovation_recovery(self, name: str, kf, dist: float, threshold: float = 0.3):
+        cnt = self._innovation_big_count.get(name, 0)
+        if dist > threshold:
+            cnt = min(cnt + 1, 10)
+        else:
+            cnt = max(cnt - 1, 0)
+        self._innovation_big_count[name] = cnt
+
+        if cnt >= 3:
+            inflate = min(10.0, 1.0 + cnt * 3.0)
+            kf.P[0, 0] *= inflate; kf.P[2, 2] *= inflate; kf.P[4, 4] *= inflate
+            kf.P[1, 1] *= inflate; kf.P[3, 3] *= inflate; kf.P[5, 5] *= inflate
+            self.get_logger().info(
+                f"[{name}] innovation recovery: {dist:.3f}m x{cnt}, P inflated {inflate:.1f}x",
+                throttle_duration_sec=2.0)
+
+    def _init_new_tracker(self, name, z_pos, z_quat):
+        self._trackers[name] = Kalman6D(init_pos=z_pos, init_quat=z_quat)
+        self._innovation_big_count[name] = 0
+
+    def _lookup_tf(self):
+        if self._tf_buffer is None:
+            return None
+        try:
+            t = self._tf_buffer.lookup_transform(
+                self._base_frame, self._camera_frame,
+                rclpy.time.Time(),
+                timeout=rclpy.duration.Duration(seconds=1.0))
+            self._last_tf = t.transform
+            return t.transform
+        except Exception:
+            return self._last_tf
+
+    @staticmethod
+    def _transform(camera_tf, pos, quat):
+        t = camera_tf.translation
+        r = camera_tf.rotation
+        pos = np.array([pos[0], pos[1], pos[2], 1.0], dtype=np.float64)
+        M = np.eye(4, dtype=np.float64)
+        M[0, 0] = 1.0 - 2.0*(r.y*r.y + r.z*r.z)
+        M[0, 1] = 2.0*(r.x*r.y - r.z*r.w)
+        M[0, 2] = 2.0*(r.x*r.z + r.y*r.w)
+        M[0, 3] = t.x
+        M[1, 0] = 2.0*(r.x*r.y + r.z*r.w)
+        M[1, 1] = 1.0 - 2.0*(r.x*r.x + r.z*r.z)
+        M[1, 2] = 2.0*(r.y*r.z - r.x*r.w)
+        M[1, 3] = t.y
+        M[2, 0] = 2.0*(r.x*r.z - r.y*r.w)
+        M[2, 1] = 2.0*(r.y*r.z + r.x*r.w)
+        M[2, 2] = 1.0 - 2.0*(r.x*r.x + r.y*r.y)
+        M[2, 3] = t.z
+        p_out = M @ pos
+        q_in = np.array([quat[0], quat[1], quat[2], quat[3]])
+        q_tf = np.array([r.x, r.y, r.z, r.w])
+        q_out = _quat_multiply(q_tf, q_in)
+        return p_out[:3], q_out
+
+def _quat_multiply(q1, q2):
+    x1, y1, z1, w1 = q1
+    x2, y2, z2, w2 = q2
+    return np.array([
+        w1*x2 + x1*w2 + y1*z2 - z1*y2,
+        w1*y2 - x1*z2 + y1*w2 + z1*x2,
+        w1*z2 + x1*y2 - y1*x2 + z1*w2,
+        w1*w2 - x1*x2 - y1*y2 - z1*z2,
+    ])
 
 
 def main(args=None):
@@ -340,8 +459,5 @@ def main(args=None):
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
-
-
 if __name__ == "__main__":
     main()

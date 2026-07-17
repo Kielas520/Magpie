@@ -1,18 +1,21 @@
-/foundation_pose_node:
+/foundation_pose_coordinator:
   ros__parameters:
-    zmq_server: "tcp://127.0.0.1:5555"
-    zmq_timeout_ms: 5000
-    text_prompt: ""
-    mesh_path: ""
-    color_topic: "/camera/color/image_raw"
-    depth_topic: "/camera/depth/image_raw"
-    camera_info_topic: "/camera/color/camera_info"
-    sync_queue_size: 10
-    sync_slop_sec: 0.05
-    depth_scale_to_mm: 1000.0
-    depth_max_mm: 65535.0
-    pose_topic: "/foundation_pose/pose"
-    pose_frame_id: "camera_link"
-    publish_tf: false
-    object_frame_id: "foundation_pose_object"
-    max_update_rate_hz: 0.0
+    fp_address: "tcp://192.168.10.242:5555"
+    samhq_url: "http://192.168.10.242:9003"
+    hunyuan3d_url: "http://192.168.10.242:18081"
+    camera_frame: "rgb_camera_link"
+
+    fp_interval: 0.15                # FP track 间隔 (s), ≈7Hz
+    fp_register_timeout_ms: 300000
+    fp_register_iterations: 10       # 默认25，降低加速~2x
+    hunyuan3d_timeout: 180.0
+
+    fp_warmup_ping_retries: 20
+    fp_warmup_ping_interval: 3.0
+
+    cutie_max_internal_size: 480
+    cutie_fast: false
+    debug_timing: true
+    debug_display: true
+    gravity_snap: true
+    gravity_snap_threshold_deg: 30.0

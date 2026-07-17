@@ -1,6 +1,143 @@
 # 开发变更日志
 
-> 最近更新：2026-06-26
+> 最近更新: 2026-07-10
+
+---
+
+## 2026-07-10 (下午) — 全局规划器双轴架构重构 + 多 Bug 修复
+
+### 全局规划器双轴架构（axis_align.py 重写）
+
+- **两种对齐概念严格分离**：`approach_axis_idx`（下探轴）和 `gripper_axis`（夹爪朝向轴）通过 YAML 参数显式定义，第三轴正交补全
+- **`compute_approach_dir`** 替代旧的 `compute_approach_axis_v3`/`compute_approach_axis`：选物体最接近垂直的轴 + TCP→obj 投影决定方向符号，免疫 FP 四元数帧间翻转
+- **`build_grip_pose`** 重写为双轴参数化：三个 EE 轴任意分配，右手系正交化 + yaw 180° 翻转
+- **`grasp_from_bbox_projection`** 新增：桌面物体 bbox 8 顶点 → 投影到 approach 法平面 → 凸包 → 最短边方向，替代旧的轴投影近似
+- **桌面物体垂直下探**：`is_on_table` 检测 → `approach_dir = [0,0,-1]`，抓取方向从凸包最短边取
+- **跟踪阶段提前旋转 EE**：`_build_track_pose` 输出完整 6DoF，不在 GRIPPING 才突变姿态
+- **Re-orthogonalize 修复**：cross product 顺序错误导致行列式 -1（镜像），已修正
+- **RViz TCP 目标位姿可视化**：`debug_target_pose` 参数控制，橙色方块 + 红绿蓝三轴箭头
+
+### 卡尔曼 TF 变换修复
+
+- **Kalman 不再做 TF 查询**：输出 `frame_id = rgb_camera_link`（相机帧），避免 base_link 不存在时查询失败
+- **规划器 `_get_obj_in_base_link`** 做二层兜底：读 frame_id，非 base_link 则自己做 TF 变换
+- **PoseManager 新增 `get_dims()`、`get_frame()`**：缓存物体包围盒和坐标系信息
+
+### 卡尔曼预热修复
+
+- **从帧计数改为时间等待**：旧 `kalman_warmup_frames=10` 在 60Hz 下仅等 0.16 秒 → 改为 `1.5s` 时间等待，确保 Kalman 收敛后有真实数据再执行
+- **`_warmup_done` 标志位**：防止 warmup complete 日志刷屏
+
+### VLM 异步化
+
+- **`command_callback` 移除 `time.sleep(2)` 和 `time.sleep(1)`**：消除 ROS service handler 阻塞
+- **`_init_foundation_pose` → `_init_foundation_pose_async`**：去除 `rclpy.spin_until_future_complete(timeout_sec=120)` 阻塞，改为 `call_async` + `add_done_callback`，任务 JSON 在 FP init 完成后自动发送
+- **多次 VLM 调用不阻塞**：`command_callback` 1-2 秒返回
+
+### FP Coordinator / Cutie / Kalman 停服链路
+
+- **FP coordinator 新增 `/foundation_pose/stop` 服务**：任务完成时清理所有 session（关 FP socket + reset Cutie）
+- **规划器 `_stop_tracking` 新增 FP stop client**：任务正常结束时完整停服（tracking → kalman → object_pose → FP）
+- **`_on_task` 用 `stop_tracking=False`**：新任务抢占时不停止 Kalman，保持底层管线运行
+- **`fp_client._send_recv` 加 `_sock is None` 检查**：防止 stop 后残留 track_one 报错
+
+### 原子动作修复
+
+- **`_build_track_pose` 去掉抓取可行性判断**：`moveTo` 只做跟踪定位，不下探决策
+- **`_step_gripping` phase 0 加可行性判断**：不可抓时 `_advance_act()` 跳过，不中止任务
+- **GOHOME 不随意开夹爪**：判断最后动作是否 `grip`，若是则保持夹爪闭合
+- **`moveOut` 动作支持**：VLM 返回的未知动作改为跳过继续，不中止
+- **`is_on_table` → `approach_dir = [0,0,-1]`**：桌面物体垂直下探
+
+### FoundationPose 抓取稳定性
+
+- **FP track_one 用 Cutie 3D 位置补偿**：`init_pose[:3, 3]` 和 `result[:3, 3]` 用 `sess.cutie_last_pos` 覆盖，FP 只负责旋转跟踪，位置锚定在 Cutie 稳定质心上
+
+### 受影响文件
+
+- 重写：`axis_align.py`、`global_planner_node.py`
+- 修改：`kalman_predictor_node.py`、`pose_manager.py`、`vlm_engine_pkg/magpie_inference.py`、`foundation_pose_coordinator.py`、`fp_client.py`
+- 配置：`global_planner.yaml`（新增 `approach_axis_idx`、`debug_target_pose`，删除 `orientation_change_threshold`）
+- 文档：新增 `docs/design/global_planner_dual_axis_refactor.md`
+
+---
+
+## 2026-07-10 (上午) — FP 预热等待机制
+
+### FoundationPose Coordinator
+
+- **预热 Ping 轮询**：`_init_callback` 中 register 前新增 `fp_warmup_ping_retries` 次 ping 轮询（默认 20 次，间隔 3 秒）
+  - 用 2 秒超时的 `fp.ping()` 检测服务器就绪，避免服务器预热期间直接进入 5 分钟 register 超时
+  - 日志带 `throttle_duration_sec` 限流，避免刷屏
+  - 全部 ping 失败后跳过该物体而非卡死
+- **新增参数**：
+  - `fp_warmup_ping_retries`（默认 20）：预热 ping 最大尝试次数
+  - `fp_warmup_ping_interval`（默认 3.0）：ping 间隔（秒）
+
+### 受影响文件
+
+- 修改：`foundation_pose_coordinator.py`、`foundation_pose.yaml`
+- 文档：更新 `CLAUDE.md`（参数表、生命周期、已知问题）
+
+---
+
+## 2026-07-09 — FoundationPose 6D 全管线集成 + Cutie 2D 跟踪 + Kalman 15D 双源融合
+
+### FoundationPose Coordinator 节点
+
+- **新增 `foundation_pose_coordinator.py`**: 替代 tracking_pkg + object_pose_pkg 的 v3 管线协调器
+  - 首帧管线: VLM bbox → SAM-HQ 分割 → Hunyuan3D mesh 生成 → FP register → Cutie init → Kalman 融合
+  - 跟踪循环: Cutie 30Hz 2D mask + FP 5Hz 异步 6D
+  - 多物体支持: 每个物体独立 `ObjectSession`，共享 Cutie 单例模型
+  - `/foundation_pose/init` 服务供 VLM 触发
+
+### 客户端模块
+
+- **`fp_client.py`**: FP ZMQ REQ/REP 客户端 (ping/register/track_one/track_seq/reset)
+- **`samhq_client.py`**: SAM-HQ HTTP /segment 客户端，bbox prompt 分割
+- **`hunyuan3d_client.py`**: Hunyuan3D 异步网格生成 + 轮询进度，180s 超时
+- **`glb_utils.py`**: GLB mesh 缓存 (MD5 去重)、GLB→OBJ 转换 (trimesh)、尺寸估算、缩放
+- **`cutie_engine.py`**: Cutie VOS 模型封装，单例共享，BGR→RGB，可配置内部分辨率
+
+### Kalman 15D 升级
+
+- **`kalman6D.py`**: 状态从 12D 升级到 15D，新增 `ox, oy, oz` offset 学习
+  - 双测量源: `update_6d()` (FP 位姿) + `update_xyz()` (Cutie 位置)
+  - 新增噪声参数: `r_cutie_xy`, `r_cutie_z`, `q_offset`
+  - numba JIT 加速，滤波在 camera_frame 系执行
+- **`kalman_predictor_node.py`**: 双源订阅 + 双源融合逻辑
+  - 订阅 `/object_pose/target` (FP 6D) + `/object_pose/cutie_pos` (Cutie 3D)
+  - 移除 feedforward prediction (`get_future_pose`, `predict_mode`, `manual_predict_time`)
+
+### GlobalPlanner 6D
+
+- **`axis_align.py`**: 新增动态抓取轴计算
+  - 从物体 6D 朝向多候选匹配 approach axis
+  - 抓取可行性检查 (mesh 截面 vs gripper_width)
+  - 构建 6D grip pose (rotation matrix → quaternion)
+- **`global_planner_node.py`**: `use_dynamic_orientation` 参数控制 6D 抓取
+
+### 其他
+
+- **gravity_snap**: 自动修正无纹理物体 scorer 倾角 (默认开启, 阈值 30°)
+- **debug_fp_bbox**: FP 3D bbox 投影到图像的点调试话题
+- **`foundation_pose_bridge.py`**: 标记为 deprecated 的 PUSH/SUB bridge
+- 新版 `meshes/` 分布式 mesh 缓存 (按物体名 + 内容哈希)
+- **`magpie_inference.py`**: 新增 `/foundation_pose/init` 服务调用 (VLM 检测后自动触发 6D 管线)
+
+### 退役 (v2 回退仍可用)
+
+- `local_tracking_node` (OSTrack)、`object_pose_node` (深度投影) 在 v3 中不再运行
+- `action_executor_pkg`、`voice_command_pkg` 已从源码树中移除
+
+### 受影响文件
+
+- 新增: `foundation_pose_coordinator.py`, `cutie_engine.py`, `fp_client.py`, `samhq_client.py`, `hunyuan3d_client.py`, `glb_utils.py`
+- 重写: `kalman6D.py`, `kalman_predictor_node.py`, `kalman_predictor.yaml`
+- 修改: `magpie_inference.py`, `global_planner_node.py`, `axis_align.py`, `global_planner.yaml`, `magpie_interfaces/msg/ObjectPose.msg`
+- 废弃: `foundation_pose_bridge.py` (deprecated), `remote_foundation_pose_client.py`
+- 移除: `action_executor_pkg/`, `voice_command_pkg/`
+- 文档: 新增 `docs/architecture/foundationpose_pipeline.md`
 
 ---
 

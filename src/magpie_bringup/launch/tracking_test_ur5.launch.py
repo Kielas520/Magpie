@@ -15,7 +15,7 @@ from launch_ros.actions import Node
 def generate_launch_description():
     calib_json = os.path.join(
         get_package_share_directory('object_pose_pkg'),
-        'json/2026-06-09_22-18-43_calibration_cambase.json'
+        'json/2026-06-09_22-18-43_calibration.json'
     )
 
     return LaunchDescription([

@@ -2,7 +2,7 @@
   ros__parameters:
     update_rate: 30.0
     ostrack_config: "vitb_256_mae_ce_32x4_ep300"
-    ostrack_checkpoint: "/home/tsingtech/OSTrack/output/checkpoints/train/ostrack/pytorch_model.bin"
+    ostrack_checkpoint: "/home/zun/OSTrack/output/checkpoints/train/ostrack/pytorch_model.bin"
     ostrack_device: "cuda"
     # FP16 autocast: DO NOT enable on GTX 1660 (no Tensor Cores → 4x slower)
     use_fp16: false

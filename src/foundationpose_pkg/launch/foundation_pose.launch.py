@@ -1,108 +1,212 @@
+"""FoundationPose 6D 全链路 launch: Coordinator + Cutie + Kalman + Planner。
+
+替换旧版 tracking_pkg (OSTrack) + object_pose_pkg (深度投影)。
+
+用法:
+  ros2 launch foundationpose_pkg foundation_pose.launch.py \
+    robot_ip:=192.168.10.174 gripper_port:=/dev/ttyUSB0
+
+远程服务配置:
+  fp_address:=tcp://192.168.10.242:5555
+  samhq_url:=http://192.168.10.242:9003
+  hunyuan3d_url:=http://192.168.10.242:18081
+"""
+
+import os
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, SetEnvironmentVariable
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 
-def generate_launch_description() -> LaunchDescription:
-    return LaunchDescription(
-        [
-            DeclareLaunchArgument(
-                "zmq_server",
-                default_value="tcp://127.0.0.1:5555",
-                description="FoundationPose ZMQ 服务端地址",
-            ),
-            DeclareLaunchArgument(
-                "zmq_timeout_ms",
-                default_value="5000",
-                description="ZMQ 收发超时（毫秒）",
-            ),
-            DeclareLaunchArgument(
-                "text_prompt",
-                default_value="",
-                description="初始化文本提示词（与服务端一致）",
-            ),
-            DeclareLaunchArgument(
-                "mesh_path",
-                default_value="",
-                description="mesh 文件名（相对 share/meshes）或绝对路径",
-            ),
-            DeclareLaunchArgument(
-                "color_topic",
-                default_value="/camera/color/image_raw",
-                description="彩色图像话题",
-            ),
-            DeclareLaunchArgument(
-                "depth_topic",
-                default_value="/camera/depth/image_raw",
-                description="深度图像话题（与彩色对齐、同分辨率）",
-            ),
-            DeclareLaunchArgument(
-                "camera_info_topic",
-                default_value="/camera/color/camera_info",
-                description="相机内参（建议与对齐深度配套的彩色 camera_info）",
-            ),
-            DeclareLaunchArgument(
-                "pose_topic",
-                default_value="/foundation_pose/pose",
-                description="输出 PoseStamped 话题",
-            ),
-            DeclareLaunchArgument(
-                "pose_frame_id",
-                default_value="camera_link",
-                description="输出位姿的 frame_id",
-            ),
-            DeclareLaunchArgument(
-                "publish_tf",
-                default_value="false",
-                description="是否发布 pose_frame_id -> object_frame_id 的 TF",
-            ),
-            DeclareLaunchArgument(
-                "object_frame_id",
-                default_value="foundation_pose_object",
-                description="物体 TF child frame",
-            ),
-            DeclareLaunchArgument(
-                "sync_slop_sec",
-                default_value="0.05",
-                description="彩色与深度近似时间同步容差（秒）",
-            ),
-            DeclareLaunchArgument(
-                "depth_scale_to_mm",
-                default_value="1000.0",
-                description="深度为 32FC1（米）时乘以该系数再转 uint16（默认毫米）",
-            ),
-            Node(
-                package="foundationpose_pkg",
-                executable="foundation_pose_node",
-                name="foundation_pose_node",
-                output="screen",
-                parameters=[
-                    {
-                        "zmq_server": LaunchConfiguration("zmq_server"),
-                        "zmq_timeout_ms": ParameterValue(
-                            LaunchConfiguration("zmq_timeout_ms"), value_type=int
-                        ),
-                        "text_prompt": LaunchConfiguration("text_prompt"),
-                        "mesh_path": LaunchConfiguration("mesh_path"),
-                        "color_topic": LaunchConfiguration("color_topic"),
-                        "depth_topic": LaunchConfiguration("depth_topic"),
-                        "camera_info_topic": LaunchConfiguration("camera_info_topic"),
-                        "pose_topic": LaunchConfiguration("pose_topic"),
-                        "pose_frame_id": LaunchConfiguration("pose_frame_id"),
-                        "publish_tf": ParameterValue(
-                            LaunchConfiguration("publish_tf"), value_type=bool
-                        ),
-                        "object_frame_id": LaunchConfiguration("object_frame_id"),
-                        "sync_slop_sec": ParameterValue(
-                            LaunchConfiguration("sync_slop_sec"), value_type=float
-                        ),
-                        "depth_scale_to_mm": ParameterValue(
-                            LaunchConfiguration("depth_scale_to_mm"), value_type=float
-                        ),
-                    }
-                ],
-            ),
-        ]
+def generate_launch_description():
+    calib_json = os.path.join(
+        get_package_share_directory("object_pose_pkg"),
+        "json", "2026-07-05_20-26-24_calibration.json",
     )
+
+    return LaunchDescription([
+        SetEnvironmentVariable("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True"),
+        DeclareLaunchArgument("robot_ip", default_value="192.168.10.174",
+                              description="UR5 控制柜 IP"),
+        DeclareLaunchArgument("gripper_port", default_value="/dev/ttyUSB0",
+                              description="夹爪串口"),
+        DeclareLaunchArgument("speed", default_value="0.50",
+                              description="moveL 线速度 (m/s)"),
+        DeclareLaunchArgument("acceleration", default_value="1.2",
+                              description="moveL 加速度 (m/s²)"),
+        DeclareLaunchArgument("fp_address", default_value="tcp://192.168.10.242:5555",
+                              description="FoundationPose ZMQ 地址"),
+        DeclareLaunchArgument("samhq_url", default_value="http://192.168.10.242:9003",
+                              description="SAM-HQ HTTP 地址"),
+        DeclareLaunchArgument("hunyuan3d_url", default_value="http://192.168.10.242:18081",
+                              description="Hunyuan3D HTTP 地址"),
+        DeclareLaunchArgument("camera_frame", default_value="rgb_camera_link",
+                              description="相机坐标系名称"),
+        DeclareLaunchArgument("cutie_max_internal_size", default_value="480",
+                               description="Cutie internal resize (reduces VRAM, -1 for native)"),
+        DeclareLaunchArgument("cutie_fast", default_value="false",
+                               description="Cutie fast mode: fewer mem frames, lower top_k"),
+        DeclareLaunchArgument("debug_timing", default_value="true",
+                              description="Log per-frame timing breakdown every 30 frames"),
+        DeclareLaunchArgument("debug_display", default_value="true",
+                              description="Publish debug mask and FP bbox overlay images"),
+
+        # ── 0. Kinect ────────────────────────────────────────────────
+        Node(
+            package="azure_kinect_ros_driver", executable="node",
+            output="screen",
+            parameters=[{
+                "depth_enabled": True, "depth_unit": "32FC1",
+                "color_enabled": True, "color_format": "bgra",
+                "color_resolution": "1080P", "fps": 30,
+                "point_cloud": False, "rgb_point_cloud": False,
+            }],
+            remappings=[
+                ("rgb/image_raw", "/camera/color/image_raw"),
+                ("rgb/camera_info", "/camera/color/camera_info"),
+                ("depth_to_rgb/image_raw", "/camera/depth/image_raw"),
+                ("depth_to_rgb/camera_info", "/camera/depth/camera_info"),
+            ],
+        ),
+
+        # ── 1. 标定可视化 ──────────────────────────────────────────
+        Node(
+            package="object_pose_pkg", executable="calibration_visualizer",
+            name="calibration_visualizer", output="screen",
+            parameters=[
+                os.path.join(get_package_share_directory("object_pose_pkg"),
+                             "config", "object_pose.yaml"),
+                {"calibration_json": calib_json,
+                 "camera_frame": LaunchConfiguration("camera_frame")},
+            ],
+        ),
+
+        # ── 2. VLM ─────────────────────────────────────────────────
+        Node(
+            package="vlm_engine_pkg", executable="vlm_engine",
+            name="vlm_robot_node", output="screen",
+            parameters=[
+                os.path.join(get_package_share_directory("vlm_engine_pkg"),
+                             "config", "vlm_engine.yaml"),
+            ],
+        ),
+
+        # ── 3. FoundationPose Coordinator ──────────────────────────
+        Node(
+            package="foundationpose_pkg",
+            executable="foundation_pose_coordinator",
+            name="foundation_pose_coordinator", output="screen",
+            parameters=[
+                {
+                    "samhq_url": LaunchConfiguration("samhq_url"),
+                    "fp_address": LaunchConfiguration("fp_address"),
+                    "hunyuan3d_url": LaunchConfiguration("hunyuan3d_url"),
+                    "camera_frame": LaunchConfiguration("camera_frame"),
+                    "fp_interval": 0.2,
+                    "fp_register_timeout_ms": 300000,
+                    "hunyuan3d_timeout": 600.0,
+                    "cutie_seg_threshold": 0.1,
+                    "cutie_max_internal_size": ParameterValue(
+                        LaunchConfiguration("cutie_max_internal_size"),
+                        value_type=int),
+                    "cutie_fast": ParameterValue(
+                        LaunchConfiguration("cutie_fast"),
+                        value_type=bool),
+                    "debug_timing": ParameterValue(
+                        LaunchConfiguration("debug_timing"),
+                        value_type=bool),
+                    "debug_display": ParameterValue(
+                        LaunchConfiguration("debug_display"),
+                        value_type=bool),
+                    "depth_min_valid_pixels": 5,
+                    "color_topic": "/camera/color/image_raw",
+                    "depth_topic": "/camera/depth/image_raw",
+                    "camera_info_topic": "/camera/color/camera_info",
+                    "target_topic": "/object_pose/target",
+                    "cutie_pose_topic": "/object_pose/cutie_pos",
+                    "gravity_snap": True,
+                    "gravity_frame": "base_link",
+                    "gravity_direction": [0.0, 0.0, 1.0],
+                    "gravity_snap_threshold_deg": 30.0,
+                }
+            ],
+        ),
+
+        # ── 4. Kalman ──────────────────────────────────────────────
+        Node(
+            package="kalman_predictor",
+            executable="kalman_predictor_node",
+            name="kalman_predictor_node", output="screen",
+            parameters=[
+                os.path.join(get_package_share_directory("kalman_predictor"),
+                             "config", "kalman_predictor.yaml"),
+                {
+                    "target_topic": "/object_pose/target",
+                    "cutie_pose_topic": "/object_pose/cutie_pos",
+                    "camera_frame": LaunchConfiguration("camera_frame"),
+                },
+            ],
+        ),
+
+        # ── 5. Marker ─────────────────────────────────────────────
+        Node(
+            package="object_pose_pkg", executable="object_pose_marker_node",
+            name="object_pose_marker_node", output="screen",
+            parameters=[
+                os.path.join(get_package_share_directory("object_pose_pkg"),
+                             "config", "object_pose.yaml"),
+            ],
+        ),
+
+        # ── 6. GlobalPlanner (6D) ─────────────────────────────────
+        Node(
+            package="global_planner_pkg",
+            executable="global_planner_node",
+            name="global_planner_node", output="screen",
+            parameters=[
+                os.path.join(get_package_share_directory("global_planner_pkg"),
+                             "config", "global_planner.yaml"),
+            ],
+        ),
+
+        # ── 7. UR5 RTDE ──────────────────────────────────────────
+        Node(
+            package="ur_rtde_control_pkg",
+            executable="ur_rtde_controller_node",
+            name="ur_rtde_controller_node", output="screen",
+            parameters=[
+                os.path.join(get_package_share_directory("ur_rtde_control_pkg"),
+                             "config", "ur_rtde_controller.yaml"),
+                {
+                    "robot_ip": LaunchConfiguration("robot_ip"),
+                    "speed": LaunchConfiguration("speed"),
+                    "acceleration": LaunchConfiguration("acceleration"),
+                },
+            ],
+        ),
+
+        # ── 8. Gripper ────────────────────────────────────────────
+        Node(
+            package="gripper_pkg", executable="robotiq_2f140_node",
+            name="robotiq_2f140_node", output="screen",
+            parameters=[
+                os.path.join(get_package_share_directory("gripper_pkg"),
+                             "config", "robotiq_2f140.yaml"),
+                {"serial_port": LaunchConfiguration("gripper_port")},
+            ],
+        ),
+
+        # ── 9. Workspace ──────────────────────────────────────────
+        Node(
+            package="ur_rtde_control_pkg", executable="workspace_visualizer",
+            name="workspace_visualizer", output="screen",
+            parameters=[{
+                "global_planner_yaml": os.path.join(
+                    get_package_share_directory("global_planner_pkg"),
+                    "config", "global_planner.yaml"),
+            }],
+        ),
+    ])

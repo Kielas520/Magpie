@@ -5,41 +5,50 @@
     pose_topic_fallback: "/object_pose/target"  # 备用 (object_pose 原始)
     use_predicted_pose: true
 
-    # ── 悬停与逼近 ──
-    track_safe_dist_obj: 0.32       # MOVING 时沿对齐轴方向离物体中心的距离 (m)
-    ee_is_close_dist_tol: 0.06      # 法平面内垂轴误差阈值，≤ 此值判定逼近到位 (m)
+    # ── 预热 ──
+    kalman_warmup_frames: 10          # MOVING 开始前等待 Kalman 稳定帧数
+
+    # ── 逼近轴 ──
+    hover_height: 0.28                # 悬停高度：从 bbox 表面沿 approach 偏移 (m)
+    target_offset_x: 0.0              # 目标位置 X 方向微调 (m)，base_link 坐标系
+    target_offset_y: 0.03              # 目标位置 Y 方向微调 (m)，base_link 坐标系
+    target_offset_z: 0.0              # 目标位置 Z 方向微调 (m)，base_link 坐标系
+    max_approach_tilt_deg: 45.0       # 逼近轴最大偏离垂直的角度，桌面物体强制垂直
+
+    # ── 双轴架构 ──
+    approach_axis_idx: 2              # 下探轴对应的 EE 轴: 0=X, 1=Y, 2=Z (必须 ≠ gripper_axis)
+    gripper_axis: 0                   # 夹爪朝向对应的 EE 轴: 0=X, 1=Y, 2=Z
 
     # ── 抓取: 下探 → 夹紧 → 抬升 ──
-    ee_obj_grip_dist_tol: [0.20, 0.28]  # 沿轴 1D 距离范围 [min, max] (m)
-    grip_stall_timeout: 1.0         # hit_max 时 d_para 无新低后等待时间 (s)，限位截断时跳过此等待
-    lift_z_margin: 0.0             # 抓取完成后抬升量 (m)，加在抓取记录的实际下探量上
+    gripper_width: 0.14               # Robotiq 2F-140 最大开口 (m)
+    ee_obj_grip_dist_tol: [0.22, 0.24]  # TCP→bbox表面欧氏距离触发范围 [min, max] (m)
+    grip_stall_timeout: 0.5           # hit_max 时 d_surface 无新低后等待时间 (s)
+    grip_target_overshoot: 0.5        # 下探目标超调量，workspace 会截停 (m)
 
-    # ── 末端接近偏移 ──
-    approach_x_offset: -0.05       # 从物体前表面向中心补偿的 X 偏移 (m)
-    approach_y_offset: 0.05        # Y 偏移 (m)
-
-    # ── 姿态控制 ──
-    use_dynamic_orientation: true  # 是否启用基于 6D 预测的动态姿态对齐
-    orientation_change_threshold: 0.1 # 四元数变化率阈值，防止执行器突变
+    # ── 抬升 ──
+    table_lift_margin: 0.10           # 桌面物体抓取后额外抬升量 (m)
+    table_z: 0.0                      # 桌面在 base_link 下的 Z 高度 (m)
 
     # ── 超时 ──
-    pose_timeout_sec: 3.0          # 位姿过期时间 (s)
-    pose_wait_timeout_sec: 5.0     # 等位姿超时 (s)，超时判定物体丢失
-    move_to_timeout_sec: 20.0      # 单次 moveTo 超时 (s)
-    move_to_stable_thresh: 0.03    # 物体移动超过此距离 (m) 重置稳定计时
-    move_to_stable_timeout: 1.0    # 物体稳定此时间 (s) 后退出跟踪
+    pose_timeout_sec: 3.0             # 位姿过期时间 (s)
+    pose_wait_timeout_sec: 5.0        # 等位姿超时 (s)，超时判定物体丢失
+    move_to_timeout_sec: 20.0         # 单次 moveTo 超时 (s)
+    move_to_stable_thresh: 0.03       # 物体移动超过此距离 (m) 重置稳定计时
+    move_to_stable_timeout: 0.5       # 物体稳定此时间 (s) 后退出跟踪
+
+    # ── 姿态控制 ──
+    use_dynamic_orientation: true     # 是否启用基于 6D 预测的动态姿态对齐
 
     # ── 伺服 ──
-    arm_cmd_rate: 100.0            # arm_cmd 发布频率 (Hz)
+    arm_cmd_rate: 100.0               # arm_cmd 发布频率 (Hz)
+
+    # ── MOVING 稳定判定 ──
+    ee_is_close_dist_tol: 0.06        # 法平面内垂轴误差阈值 (m)
+    lock_xy_tol: 0.03                 # 锁定判定: goal 与 TCP 的 xy 欧氏距离阈值 (m)
+    lock_hold_time: 1.5               # 锁定判定: xy 距离在阈值内需保持的时间 (s)
 
     # ── gohome ──
     ur5_gohome_pose: [-0.0078, -0.1653, 0.4332, -0.3864, -0.9223, -0.0093, 0.0005]  # [x,y,z,qx,qy,qz,qw]
-
-    # ── 末端朝下姿态 (UR5 四元数) ──
-    ee_down_orientation_x: 0.0
-    ee_down_orientation_y: -1.0
-    ee_down_orientation_z: 0.0
-    ee_down_orientation_w: 0.0
 
     # ── 工作空间 (底面4点+顶面4点, 逆时针, 展平24元素) ──
     workspace_corners: [-0.3724, 0.2048, 0.2432, -0.7329, -0.2841, 0.2408, -0.1775, -0.7654, 0.2431, 0.2839, -0.3947, 0.2358, -0.3333, 0.1067, 0.6848, -0.7153, -0.2671, 0.4390, -0.1458, -0.7442, 0.4741, 0.2589, -0.4047, 0.5994]
@@ -58,3 +67,7 @@
     # ── 调试 ──
     debug_tracking: false
     debug_timing: false    # 打印每帧时延: 感知→规划→伺服
+
+    # ── 调试可视化 ──
+    debug_target_pose: true          # 在 RViz 中显示 TCP 目标位姿三轴箭头
+    debug_target_pose_topic: "/global_planner/target_pose_marker"
