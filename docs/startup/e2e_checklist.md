@@ -110,6 +110,20 @@ ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
     "{command: '把chili拿起来放basket里'}"
   ```
 
+- demo-list
+  - box
+  - basket
+  - corn
+  - chili
+  ```bash
+  ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
+    "{command: 'box'}"
+  ```
+  ```bash
+  ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
+    "{command: '把拿起来放basket里'}"
+  ```
+
 - [ ] 观察 coordinator 日志:
   ```
   [INFO] [red_cup] starting init pipeline...
