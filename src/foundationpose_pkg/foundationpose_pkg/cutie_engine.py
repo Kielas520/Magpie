@@ -36,7 +36,7 @@ def _build_eval_cfg(fast: bool = False) -> DictConfig:
         "top_k": 10 if fast else 30,
         "save_aux": False,
         "use_long_term": False,
-        "amp": False,
+        "amp": True,
         "long_term": {
             "count_usage": True,
             "max_mem_frames": 10,
