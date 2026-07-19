@@ -7,7 +7,7 @@
     robot_ip:=192.168.10.174 gripper_port:=/dev/ttyUSB0
 
 远程服务配置:
-  fp_address:=tcp://192.168.10.242:5555
+  fp_address:=tcp://127.0.0.1:5555    (本地 FP)
   samhq_url:=http://192.168.10.242:9003
   hunyuan3d_url:=http://192.168.10.242:18081
 """
@@ -37,7 +37,7 @@ def generate_launch_description():
                               description="moveL 线速度 (m/s)"),
         DeclareLaunchArgument("acceleration", default_value="1.2",
                               description="moveL 加速度 (m/s²)"),
-        DeclareLaunchArgument("fp_address", default_value="tcp://192.168.10.242:5555",
+        DeclareLaunchArgument("fp_address", default_value="tcp://127.0.0.1:5555",
                               description="FoundationPose ZMQ 地址"),
         DeclareLaunchArgument("samhq_url", default_value="http://192.168.10.242:9003",
                               description="SAM-HQ HTTP 地址"),

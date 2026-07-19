@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(bash srv/scripts/deploy.sh check)",
+      "Bash(conda env *)",
+      "Bash(conda run *)",
+      "Read(//tmp/**)",
+      "Bash(find /home/zun -maxdepth 4 -iname '*magpie*srv*' -o -iname '*magpiesrv*' 2>/dev/null | head -10)",
+      "Read(//home/zun/**)",
+      "Read(//home/zun/magpie_srv/**)",
+      "Read(//home/zun/magpie_srv/docs/**)",
+      "Read(//home/zun/magpie_srv/docs/setup/**)",
+      "Read(//home/zun/magpie_srv/docs/troubleshooting/**)",
+      "Bash(git checkout *)",
+      "Bash(git add *)",
+      "Bash(git rebase *)"
+    ]
+  }
+}
