@@ -34,7 +34,8 @@ class Kalman6D:
       update_xyz(pos)       — Cutie+mask+depth 3D point (camera frame)
     """
 
-    def __init__(self, init_pos: np.ndarray, init_quat: np.ndarray):
+    def __init__(self, init_pos: np.ndarray, init_quat: np.ndarray,
+                 min_updates: int = 10):
         init_euler = self.quat_to_euler(init_quat)
 
         self.X = np.zeros(15, dtype=np.float64)
@@ -58,6 +59,10 @@ class Kalman6D:
             self.H_6d[i, i * 2] = 1.0
         self.R_6d = np.zeros((6, 6), dtype=np.float64)
         self.I_15 = np.eye(15, dtype=np.float64)
+
+        # DETECTING 阶段: 速度状态从 0 收敛前抑制对外发布
+        self.update_count = 0
+        self.MIN_UPDATES = min_updates
 
         self._warmup_jit()
 
@@ -127,6 +132,7 @@ class Kalman6D:
                 Y[i] += 2.0 * np.pi
 
         _fast_ekf_update_inplace(self.X, self.P, H_rot, R_rot, Y, self.I_15)
+        self.update_count += 1
 
     # ---------------------------------------------------------------
     #  Update — FoundationPose 6D (pos + rot)
@@ -152,6 +158,7 @@ class Kalman6D:
                 Y[i] += 2.0 * np.pi
 
         _fast_ekf_update_inplace(self.X, self.P, self.H_6d, self.R_6d, Y, self.I_15)
+        self.update_count += 1
 
     # ---------------------------------------------------------------
     #  Update — Cutie 3D position  (x+ox, y+oy, z+oz)
@@ -174,10 +181,15 @@ class Kalman6D:
         Y = Z - H_xyz @ self.X
         _fast_ekf_update_inplace(self.X, self.P, H_xyz, R_xyz, Y,
                                  np.eye(15, dtype=np.float64))
+        self.update_count += 1
 
     # ---------------------------------------------------------------
     #  Output
     # ---------------------------------------------------------------
+
+    def is_ready(self) -> bool:
+        """DETECTING 阶段结束后返回 True，允许对外发布预测."""
+        return self.update_count >= self.MIN_UPDATES
 
     def get_state(self) -> tuple[np.ndarray, np.ndarray]:
         pos = np.array([self.X[0], self.X[2], self.X[4]], dtype=np.float64)

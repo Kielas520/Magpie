@@ -1,6 +1,6 @@
 {
   "basket": {
-    "key": "15634e492a75abaa",
+    "key": "e80e04df3e60ea4a",
     "mesh_path": "b431894496e5ca09.glb",
     "dims": [
       0.23640232533216476,
@@ -67,7 +67,30 @@
     "b7da5e8b3a724c05": "chili",
     "97613a6794bccf16": "basket",
     "d19c3b89f2ab2d27": "box",
-    "15634e492a75abaa": "basket"
+    "15634e492a75abaa": "basket",
+    "478577d1136de2f7": "box",
+    "9a39398d26fef41f": "basket",
+    "1346fdf8dad21158": "box",
+    "772c7fbaeb2619f5": "box",
+    "bf929b1a701f15ed": "basket",
+    "7055066b290c411a": "box",
+    "b75e54c491c7e5bf": "basket",
+    "24f2eca7fc5d57a7": "box",
+    "4641cb504bd961b6": "basket",
+    "36aa7d532a9adf53": "box",
+    "ee39f48c000cf693": "basket",
+    "2188834b4fbb458e": "box",
+    "f0b124d0d55fabb6": "basket",
+    "b30b3a5e5dc77c41": "basket",
+    "1f6af5647f99b12f": "box",
+    "7acfea2480423cec": "box",
+    "f98c7da5df40ba75": "basket",
+    "bdf1ad3670931d4e": "box",
+    "713b38debef70a8e": "basket",
+    "2a68dd1fb8d36dcb": "box",
+    "23eca76639f11bb1": "basket",
+    "31c340ff6a6fbc96": "box",
+    "e80e04df3e60ea4a": "basket"
   },
   "corn": {
     "key": "6707b3304d205d30",
@@ -88,12 +111,12 @@
     ]
   },
   "box": {
-    "key": "d19c3b89f2ab2d27",
+    "key": "31c340ff6a6fbc96",
     "mesh_path": "93d2ccc3bd9a0286.glb",
     "dims": [
-      0.06517109274864197,
-      0.07173831015825272,
-      0.18455377966165543
+      0.057844385504722595,
+      0.06367329508066177,
+      0.16380575299263
     ]
   }
 }

@@ -3,6 +3,7 @@
     # 生命周期
     lost_timeout_sec: 3.0
     publish_rate: 60.0
+    min_updates: 10                 # DETECTING 阶段最少观测帧数，收敛前不对外发布
 
     # 平移过程噪声
     q_pos_xy: 0.01

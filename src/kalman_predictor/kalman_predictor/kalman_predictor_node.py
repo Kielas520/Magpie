@@ -42,6 +42,7 @@ class KalmanPredictorNode(Node):
         self.declare_parameter("r_cutie_z", 3e-2)
         self.declare_parameter("q_offset", 1e-6)
 
+        self.declare_parameter("min_updates", 10)
         self.declare_parameter("max_jump_dist", 0.15)
         self.declare_parameter("camera_frame", "camera_color_optical_frame")
         self.declare_parameter("base_frame", "base_link")
@@ -62,6 +63,7 @@ class KalmanPredictorNode(Node):
         self._r_cutie_z = self.get_parameter("r_cutie_z").value
         self._q_offset = self.get_parameter("q_offset").value
         self._max_jump = self.get_parameter("max_jump_dist").value
+        self._min_updates = self.get_parameter("min_updates").value
         self._camera_frame = self.get_parameter("camera_frame").value
         self._base_frame = self.get_parameter("base_frame").value
 
@@ -254,6 +256,10 @@ class KalmanPredictorNode(Node):
                 to_remove.append(name)
                 continue
 
+            # DETECTING 阶段: 速度状态未收敛，暂不发布预测
+            if not kf.is_ready():
+                continue
+
             if name not in self._observed:
                 dt_predict = now - self._last_predict_time.get(name, now)
                 if dt_predict > 0.0:
@@ -399,7 +405,8 @@ class KalmanPredictorNode(Node):
                 throttle_duration_sec=2.0)
 
     def _init_new_tracker(self, name, z_pos, z_quat):
-        self._trackers[name] = Kalman6D(init_pos=z_pos, init_quat=z_quat)
+        self._trackers[name] = Kalman6D(init_pos=z_pos, init_quat=z_quat,
+                                        min_updates=self._min_updates)
         self._innovation_big_count[name] = 0
 
     def _lookup_tf(self):

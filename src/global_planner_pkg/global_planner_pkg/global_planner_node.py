@@ -79,9 +79,6 @@ class GlobalPlannerNode(Node):
         self._stable_start_obj_pt: Point | None = None  # 稳定窗口起始的物体位置
         self._out_of_workspace_since = 0.0
         self._lock_xy_since = 0.0
-        self._moving_start_time = 0.0
-        self._last_warmup_log_time = 0.0
-        self._warmup_done = False
 
         self._actual_descent = 0.0
         self._grip_start_d_surface = 0.0
@@ -137,7 +134,6 @@ class GlobalPlannerNode(Node):
         self.declare_parameter('target_offset_z', 0.0)
         self.declare_parameter('grip_depth', 0.0)
         self.declare_parameter('gripper_width', 0.14)
-        self.declare_parameter('kalman_warmup_frames', 10)
         self.declare_parameter('gripper_axis', 0)
         self.declare_parameter('approach_axis_idx', 2)
         self.declare_parameter('grip_target_overshoot', 0.5)
@@ -538,24 +534,6 @@ class GlobalPlannerNode(Node):
     def _step_moving(self):
         debug = self.p('debug_tracking')
         debug_timing = self.p('debug_timing')
-
-        # ── Kalman warmup: wait for 1.5 seconds for Kalman filter to stabilize with FP/Cutie ──
-        if not self._warmup_done:
-            elapsed_moving = time.monotonic() - self._moving_start_time
-            warmup_time = 1.5
-            if elapsed_moving < warmup_time:
-                obj_pose = self._pose_manager.get_pose(
-                    self._current_target_name, self.p('pose_timeout_sec'))
-                if obj_pose is not None:
-                    self._last_pose_time = time.monotonic()
-                
-                now = time.monotonic()
-                if now - self._last_warmup_log_time > 1.0:
-                    self.get_logger().info(f'Kalman warmup: waiting for FP/Cutie to stabilize... ({elapsed_moving:.1f}s/{warmup_time}s)')
-                    self._last_warmup_log_time = now
-                return
-            self._warmup_done = True
-            self.get_logger().info('Kalman warmup complete, starting moveTo')
 
         if time.monotonic() > self._deadline:
             self.get_logger().warning('moveTo timeout')
@@ -1021,8 +999,6 @@ class GlobalPlannerNode(Node):
             self._track_last_log = 0.0
             self._out_of_workspace_since = 0.0
             self._lock_xy_since = 0.0
-            self._moving_start_time = time.monotonic()
-            self._warmup_done = False
             self._set_state(State.MOVING)
         elif action_type == 'grip':
             self._set_state(State.GRIPPING)

@@ -5,9 +5,6 @@
     pose_topic_fallback: "/object_pose/target"  # 备用 (object_pose 原始)
     use_predicted_pose: true
 
-    # ── 预热 ──
-    kalman_warmup_frames: 10          # MOVING 开始前等待 Kalman 稳定帧数
-
     # ── 逼近轴 ──
     hover_height: 0.28                # 悬停高度：从 bbox 表面沿 approach 偏移 (m)
     target_offset_x: 0.02              # 目标位置 X 方向微调 (m)，base_link 坐标系
