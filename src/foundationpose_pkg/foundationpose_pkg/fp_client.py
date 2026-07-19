@@ -83,7 +83,11 @@ class FoundationPoseClient:
             raw = self._sock.recv_string()
             return json.loads(raw)
         except zmq.error.Again:
+            self._connect()  # re-create socket on timeout (REQ state corrupted)
             raise TimeoutError(f"ZMQ recv timeout for cmd={msg.get('cmd', '?')}")
+        except Exception:
+            self._connect()  # re-create socket on any error
+            raise
         finally:
             if timeout_ms is not None:
                 self._sock.setsockopt(zmq.RCVTIMEO, self._sock_timeout_ms)

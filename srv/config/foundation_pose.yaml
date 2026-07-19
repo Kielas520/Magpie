@@ -1,0 +1,37 @@
+# ============================================================
+# 本地 FP++ FoundationPose 服务配置
+# 从 magpie_srv/config/foundation_pose.yaml 适配
+# 环境: conda srv (Python 3.11)
+# ============================================================
+
+logging:
+  file: /home/zun/magpie/srv/fp_server.log
+  level: INFO
+
+model:
+  gpu_id: 0
+  compile: false
+  device: cuda
+  refiner_weights: ~/magpie_models/FoundationPose/weights/2023-10-28-18-33-37
+  scorer_weights: ~/magpie_models/FoundationPose/weights/2024-01-11-20-02-45
+  register_iterations: 10
+  # ---- 推理加速 ----
+  backend: "pytorch"              # pytorch | trt
+  trt_onnx_dir: "/tmp/fp_onnx"    # TRT ONNX 模型目录 (暂不使用)
+  static_fp16: false
+  concurrent_streams: 1
+
+server:
+  pid_file: /tmp/fp_local.pid
+  port: 5555
+  zmq_linger: 1000
+
+session:
+  inplane_step: 60
+  mesh_cache_max: 10
+  mesh_root: /home/zun/magpie_models/meshes
+  min_n_views: 30
+  register_iterations: 10
+  reregister_every: 0
+  timeout: 300
+  track_iterations: 4

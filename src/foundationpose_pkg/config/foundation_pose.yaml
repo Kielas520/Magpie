@@ -1,6 +1,6 @@
 /foundation_pose_coordinator:
   ros__parameters:
-    fp_address: "tcp://192.168.10.242:5555"
+    fp_address: "tcp://127.0.0.1:5555"
     samhq_url: "http://192.168.10.242:9003"
     hunyuan3d_url: "http://192.168.10.242:18081"
     camera_frame: "rgb_camera_link"
