@@ -13,7 +13,11 @@
       "Read(//home/zun/magpie_srv/docs/troubleshooting/**)",
       "Bash(git checkout *)",
       "Bash(git add *)",
-      "Bash(git rebase *)"
+      "Bash(git rebase *)",
+      "Bash(nvidia-smi --query-gpu=utilization.gpu,utilization.memory,power.draw,temperature.gpu --format=csv,noheader)",
+      "Bash(top -bn1)",
+      "Bash(mpstat 1 2)",
+      "Bash(ps aux *)"
     ]
   }
 }

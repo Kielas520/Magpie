@@ -5,7 +5,7 @@
     hunyuan3d_url: "http://192.168.10.242:18081"
     camera_frame: "rgb_camera_link"
 
-    fp_interval: 0.15                # FP track 间隔 (s), ≈7Hz
+    fp_interval: 0.08                # FP track 间隔 (s), ≈7Hz
     fp_register_timeout_ms: 300000
     fp_register_iterations: 10       # 默认25，降低加速~2x
     hunyuan3d_timeout: 180.0

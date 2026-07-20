@@ -1,5 +1,5 @@
 /**:
   ros__parameters:
-    color_resolution: "1080P"
-    fps: 30
+    color_resolution: "720P"
+    fps: 15
     color_frame_id: "rgb_camera_link"

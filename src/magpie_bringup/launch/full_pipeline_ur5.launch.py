@@ -56,8 +56,8 @@ def generate_launch_description():
             parameters=[
                 k4a_config,
                 {
-                    'color_resolution': '1080P',
-                    'fps': 30,
+                    'color_resolution': '720P',
+                    'fps': 15,
                 },
             ],
         ),
