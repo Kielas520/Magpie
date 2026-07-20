@@ -111,10 +111,10 @@ ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
   ```
 
 - demo-list
-  - box
+  - brown_box
   - basket
   - corn
-  - chili
+  - green_chili
   ```bash
   ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
     "{command: 'box'}"
