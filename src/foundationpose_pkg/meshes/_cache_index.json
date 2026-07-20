@@ -1,73 +1,44 @@
 {
-  "basket": {
-    "key": "a8be3872fef315d2",
-    "mesh_path": "419d0d7f0b1966b8.glb",
+  "brown_box": {
+    "key": "f9e0d7fe2976cc67",
+    "mesh_path": "f9e0d7fe2976cc67.glb",
     "dims": [
-      0.2590170353651047,
-      0.14932860434055328,
-      0.29968130588531494
+      0.0706861778777031,
+      0.06045314586840839,
+      0.1729433745483461
     ]
   },
   "by_key": {
-    "419d0d7f0b1966b8": "basket",
-    "506362984c4c860d": "brown_box",
-    "d36174911bf7e018": "corn",
-    "e7b8fec099e38229": "green_chili",
-    "d6f4f3f7f2277d62": "brown_box",
-    "199c675e65bc6c50": "brown_box",
-    "1e945f7a36daa3f1": "brown_box",
-    "ee10f5d7e3bdcdee": "brown_box",
-    "c32710f34bfea179": "brown_box",
-    "03ed9684e8a9871e": "brown_box",
-    "8ba835708f705953": "brown_box",
-    "af572db4b98b6922": "brown_box",
-    "6f768f08ba40a996": "basket",
-    "f98546d832db2ba4": "brown_box",
-    "43c87bdfe19c089f": "basket",
-    "d9afb5ba98aae6e6": "brown_box",
-    "206297bcfd6a893b": "basket",
-    "01a74e777ee71fad": "brown_box",
-    "45535958e34f42ab": "basket",
-    "2a527661c9c52dc4": "corn",
-    "d8b32b7f9c1615ef": "basket",
-    "dec5b981f33648a0": "corn",
-    "4be6e6b7641be07c": "basket",
-    "d13084f6ef7928c3": "brown_box",
-    "cb1f47eb0665aa80": "basket",
-    "e82554d65f1aa6d1": "green_chili",
-    "750b9c28ccf49130": "basket",
-    "d5035b32f353d41a": "green_chili",
-    "d2b6400e7c5b1f66": "basket",
-    "1ca6152f46c9eb87": "corn",
-    "3334ea2b14c65206": "basket",
-    "27c32a0d5033a4b6": "brown_box",
-    "a8be3872fef315d2": "basket"
+    "f9e0d7fe2976cc67": "brown_box",
+    "942e904e945e7481": "basket",
+    "b7f8fdc67d44480c": "corn",
+    "c7c24115d0ce5847": "green_chili"
+  },
+  "basket": {
+    "key": "942e904e945e7481",
+    "mesh_path": "942e904e945e7481.glb",
+    "dims": [
+      0.3390511497009441,
+      0.102166833514036,
+      0.3402473986758358
+    ]
   },
   "corn": {
-    "key": "1ca6152f46c9eb87",
-    "mesh_path": "d36174911bf7e018.glb",
+    "key": "b7f8fdc67d44480c",
+    "mesh_path": "b7f8fdc67d44480c.glb",
     "dims": [
-      0.034675179143336315,
-      0.03676157130088244,
-      0.09624000133573687
+      0.13410549934493662,
+      0.04820377712342674,
+      0.0504530952783441
     ]
   },
   "green_chili": {
-    "key": "d5035b32f353d41a",
-    "mesh_path": "e7b8fec099e38229.glb",
+    "key": "c7c24115d0ce5847",
+    "mesh_path": "c7c24115d0ce5847.glb",
     "dims": [
-      0.05835138280050864,
-      0.027178177869191886,
-      0.16385747984457066
-    ]
-  },
-  "brown_box": {
-    "key": "27c32a0d5033a4b6",
-    "mesh_path": "d9afb5ba98aae6e6.glb",
-    "dims": [
-      0.07987171993632633,
-      0.12745791123448486,
-      0.17945299564135384
+      0.17206361611284005,
+      0.11391816910615228,
+      0.03226250441151908
     ]
   }
 }

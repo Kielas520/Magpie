@@ -4,6 +4,7 @@ import os
 import time
 import uuid
 from collections import deque
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Optional
@@ -403,15 +404,16 @@ class FoundationPoseCoordinator(Node):
                 real_size = estimate_real_size(mask, depth_mm_val, K)
                 self.get_logger().info(
                     f"[{name}] estimated real object size: {real_size:.3f}m")
-                dims = scale_mesh(mesh_path, real_size)
+                cached_mesh_path = mesh_path  # original — never modified
+                mesh_path, dims = scale_mesh(cached_mesh_path, real_size)
 
             except Exception as e:
                 self.get_logger().warn(f"[{name}] mesh generation failed: {e}")
                 continue
 
-            # Save/re-save cache with corrected dims
+            # Save/re-save cache pointing to the ORIGINAL (unscaled) mesh
             try:
-                save_mesh_cache(rgba_bytes, name, mesh_path, dims)
+                save_mesh_cache(rgba_bytes, name, cached_mesh_path, dims)
             except Exception:
                 pass
 
@@ -437,6 +439,7 @@ class FoundationPoseCoordinator(Node):
                 fp.close()
                 self.get_logger().warn(
                     f"[{name}] FP server not reachable after {self._fp_warmup_ping_retries} pings")
+                _cleanup_scaled(mesh_path, cached_mesh_path)
                 continue
 
             try:
@@ -446,6 +449,8 @@ class FoundationPoseCoordinator(Node):
                 self.get_logger().warn(f"[{name}] FP register failed: {e}")
                 fp.close()
                 continue
+            finally:
+                _cleanup_scaled(mesh_path, cached_mesh_path)
 
             # 4. Cutie initialize
             def _gpu_mem():
@@ -726,6 +731,12 @@ class FoundationPoseCoordinator(Node):
             torch.cuda.empty_cache()
         gc.collect()
         os._exit(0)
+
+
+def _cleanup_scaled(mesh_path: str, orig_path: str):
+    """Remove scaled temp file if it differs from the original."""
+    if mesh_path != orig_path:
+        Path(mesh_path).unlink(missing_ok=True)
 
 
 def _rotmat_to_quat(R: np.ndarray) -> tuple:

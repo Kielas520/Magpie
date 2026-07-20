@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import logging
+import tempfile
 from pathlib import Path
 
 import cv2
@@ -169,11 +170,14 @@ def estimate_real_size(mask: np.ndarray, depth_mm: np.ndarray,
     return max(raw_size, 0.02)
 
 
-def scale_mesh(mesh_path: str, target_size_m: float) -> list:
-    """Scale mesh so its longest dimension equals target_size_m. Returns new dims [dx,dy,dz].
+def scale_mesh(mesh_path: str, target_size_m: float) -> tuple[str, list]:
+    """Scale mesh so its longest dimension equals target_size_m.
+
+    Returns (mesh_path, dims) where dims is [dx, dy, dz].
+    The original file is NEVER modified. If scaling is needed the scaled
+    mesh is saved to a temp file — the caller should unlink it after use.
 
     Handles both .glb (self-contained with texture) and legacy .obj files.
-    Output preserves the same format as input.
     """
     loaded = trimesh.load(mesh_path)
     mesh = _extract_mesh(loaded)
@@ -181,13 +185,21 @@ def scale_mesh(mesh_path: str, target_size_m: float) -> list:
     extents = mesh.bounding_box.extents
     max_dim = float(max(extents))
     if max_dim <= 0 or target_size_m <= 0:
-        return extents.tolist()
+        return mesh_path, extents.tolist()
     scale = target_size_m / max_dim
     if 0.9 < scale < 1.1:
-        return extents.tolist()
+        return mesh_path, extents.tolist()
+
     mesh.apply_scale(scale)
-    mesh.export(mesh_path)
     new_dims = mesh.bounding_box.extents.tolist()
-    logger.info("mesh scaled %.3fx (%.3fm → %.3fm) dims=%s → %s saved to %s",
-                scale, max_dim, target_size_m, extents.tolist(), new_dims, mesh_path)
-    return new_dims
+
+    # Save to a temp file — never touch the original
+    tmp = tempfile.NamedTemporaryFile(suffix=".glb", delete=False)
+    try:
+        mesh.export(tmp.name)
+    except Exception:
+        Path(tmp.name).unlink(missing_ok=True)
+        raise
+    logger.info("mesh scaled %.3fx (%.3fm → %.3fm) dims=%s → %s tmp=%s",
+                scale, max_dim, target_size_m, extents.tolist(), new_dims, tmp.name)
+    return tmp.name, new_dims
