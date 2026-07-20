@@ -27,11 +27,11 @@ server:
   zmq_linger: 1000
 
 session:
-  inplane_step: 60
+  inplane_step: 30
   mesh_cache_max: 10
   mesh_root: /home/zun/magpie_models/meshes
-  min_n_views: 30
+  min_n_views: 80
   register_iterations: 10
   reregister_every: 0
   timeout: 300
-  track_iterations: 4
+  track_iterations: 5

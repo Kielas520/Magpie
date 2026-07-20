@@ -121,7 +121,7 @@ ros2 launch magpie_bringup full_pipeline_ur5.launch.py robot_ip:=192.168.10.174
   ```
   ```bash
   ros2 service call /vlm/task_command magpie_interfaces/srv/VlmCommand \
-    "{command: '把拿起来放basket里'}"
+    "{command: '把brown_box拿起来放basket里'}"
   ```
 
 - [ ] 观察 coordinator 日志:

@@ -44,7 +44,14 @@
       "Bash(nvidia-xconfig --help)",
       "Bash(sudo nvidia-xconfig)",
       "Bash(sudo -S nvidia-xconfig)",
-      "Read(//etc/X11/**)"
+      "Read(//etc/X11/**)",
+      "Bash(/home/zun/miniconda3/envs/kielas/bin/python --version)",
+      "Bash(/home/zun/miniconda3/envs/srv/bin/python --version)",
+      "Bash(colcon build *)",
+      "Bash(ls -lt ~/.ros/log/ 2>&1 | head -3 && echo \"===\" && find ~/.ros/log -name \"*.log\" -mmin -10 2>/dev/null | head -3)",
+      "Read(//home/zun/.ros/log/**)",
+      "Bash(echo \"=== 本地 \\(srv/config\\) ===\" && grep -E 'track_iterations|inplane_step|min_n_views|register_iterations' /home/zun/magpie/srv/config/foundation_pose.yaml && echo \"\" && echo \"=== 服务器 \\(magpie_srv\\) ===\" && grep -E 'track_iterations|inplane_step|min_n_views|register_iterations' /home/zun/magpie_srv/config/foundation_pose.yaml)",
+      "Read(//home/zun/magpie_srv/config/**)"
     ]
   }
 }
