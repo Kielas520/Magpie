@@ -6,7 +6,7 @@
     use_predicted_pose: true
 
     # ── 逼近轴 ──
-    hover_height: 0.34                # 悬停高度：从 bbox 表面沿 approach 偏移 (m)
+    hover_height: 0.30                # 悬停高度：从 bbox 表面沿 approach 偏移 (m)
     target_offset_x: 0.02              # 目标位置 X 方向微调 (m)，base_link 坐标系
     target_offset_y: 0.05              # 目标位置 Y 方向微调 (m)，base_link 坐标系
     target_offset_z: 0.0              # 目标位置 Z 方向微调 (m)，base_link 坐标系
