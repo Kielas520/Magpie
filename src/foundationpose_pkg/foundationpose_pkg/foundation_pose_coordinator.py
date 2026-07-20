@@ -186,7 +186,8 @@ class FoundationPoseCoordinator(Node):
         self.get_logger().info(f"K cached from {msg.header.frame_id}")
 
     def _on_color(self, msg: Image):
-        self._latest_rgb = self._bridge.imgmsg_to_cv2(msg, "bgr8")
+        bgra = self._bridge.imgmsg_to_cv2(msg, "bgra8")
+        self._latest_rgb = cv2.cvtColor(bgra, cv2.COLOR_BGRA2BGR)
         self._latest_rgb_header = msg.header
         self._new_frame = True
 

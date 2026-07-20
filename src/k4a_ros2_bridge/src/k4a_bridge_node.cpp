@@ -155,19 +155,17 @@ private:
     int h      = k4a_image_get_height_pixels(img);
     int stride = k4a_image_get_stride_bytes(img);
 
-    cv::Mat bgra(h, w, CV_8UC4, k4a_image_get_buffer(img), stride);
-    cv::Mat bgr;
-    cv::cvtColor(bgra, bgr, cv::COLOR_BGRA2BGR);
-
     auto msg          = std::make_unique<sensor_msgs::msg::Image>();
     msg->header.stamp = stamp;
     msg->header.frame_id = frame_id_;
     msg->height       = h;
     msg->width        = w;
-    msg->encoding     = "bgr8";
+    msg->encoding     = "bgra8";
     msg->is_bigendian = false;
-    msg->step         = w * 3;
-    msg->data.assign(bgr.data, bgr.data + bgr.total() * bgr.elemSize());
+    msg->step         = stride;
+    // zero-copy: use k4a buffer directly; ROS serializes immediately after publish
+    msg->data.assign(reinterpret_cast<uint8_t *>(k4a_image_get_buffer(img)),
+                     reinterpret_cast<uint8_t *>(k4a_image_get_buffer(img)) + stride * h);
     color_pub_->publish(std::move(msg));
 
     k4a_image_release(img);
